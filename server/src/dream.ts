@@ -1,22 +1,35 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { claudeProjectDirName } from "./agentFallback";
+import { branchState, countDreamBranches, createDreamBranch, DreamError, git, gitSucceeds, readDreamTree, resolveBase, withRepoLock } from "./dreamBranch";
 
-export class DreamError extends Error {
-  constructor(message: string, readonly exitCode: number = 1) {
-    super(message);
-  }
-}
+export { DreamError } from "./dreamBranch";
 
 // Closed vocabulary: the only words a model can contribute to anything the script writes.
 export const CATEGORIES = ["test-gap", "error-handling", "security", "performance", "scope-creep", "ambiguity", "edge-case", "data-contract", "docs", "tooling", "process", "other"] as const;
-const LABELS = ["transcripts read", "transcripts skipped over budget", "instances", "server log errors", "analyzer replies ok", "analyzer replies dropped", "findings kept", "quarantined", "calls", "calls without cost", "cost usd"];
+const KINDS = ["test", "rule", "review-line"] as const;
+type Kind = (typeof KINDS)[number];
+const PROPOSAL_TEXT: Record<Kind, (category: string) => string> = {
+  test: (category) => `Add a test that covers ${category} issues`,
+  rule: (category) => `Add a mechanical check for ${category} issues`,
+  "review-line": (category) => `REVIEW.md: Check ${category} before approving a change`,
+};
+const LABELS = ["transcripts read", "transcripts skipped over budget", "instances", "server log errors", "analyzer replies ok", "analyzer replies dropped", "findings kept", "entries updated", "conflicts", "superseded lines", "proposals added", "quarantined", "dream branches present", "calls", "calls without cost", "cost usd"];
+const CAT: string = CATEGORIES.join("|");
 const DATE_RE = "\\d{4}-\\d{2}-\\d{2}";
-const LINE_RE = { report: new RegExp(`^(# Dream ${DATE_RE}|- (${LABELS.join("|")}): \\d+(\\.\\d+)?|)$`) };
+const COUNTS = "(\\d{1,4}) sessions, (\\d{1,4}) reverts";
+const ENTRY_RE = new RegExp(`^- (${CAT}) \\| seen ${COUNTS} \\| as of (${DATE_RE})( \\| CONFLICT)?$`);
+const PROPOSAL_RE = new RegExp(`^- (?:Add a test that covers (${CAT}) issues|Add a mechanical check for (${CAT}) issues|REVIEW\\.md: Check (${CAT}) before approving a change) \\(seen in ${COUNTS}\\)$`);
+const LINE_RE = {
+  learnings: new RegExp(`^(# Dream learnings|## Superseded ${DATE_RE}|${ENTRY_RE.source.slice(1, -1)}|)$`),
+  proposals: new RegExp(`^(# Dream proposals|## (test|rule|review-line)|${PROPOSAL_RE.source.slice(1, -1)}|)$`),
+  report: new RegExp(`^(# Dream ${DATE_RE}|- (${LABELS.join("|")}): \\d+(\\.\\d+)?|)$`),
+};
+const MAX_COUNT = 9999;
 const MAX_COST = 1e9;
 const DIGEST_LIMIT = 20000;
 const CALL_TIMEOUT_MS = 600000;
@@ -34,13 +47,14 @@ export interface DreamOptions {
   claudeBin?: string;
   managedSettingsDir?: string;
   analyzerModel?: string;
+  organizerModel?: string;
   effort?: string;
   maxCalls?: number;
   dryRun?: boolean;
 }
 
 export interface DreamOutcome {
-  status: "dry-run" | "exists" | "no-units" | "no-findings" | "reported";
+  status: "dry-run" | "exists" | "published" | "no-units" | "no-findings" | "branch";
   calls: number;
   costUsd: number;
   units: number;
@@ -178,21 +192,96 @@ function parseJson(text: string): any {
   }
 }
 
-function renderReport(date: string, figures: Record<string, number>): string {
-  const lines: string[] = [`# Dream ${date}`, "", ...LABELS.map((label) => `- ${label}: ${label === "cost usd" ? (figures[label] ?? 0).toFixed(4) : Math.trunc(figures[label] ?? 0)}`)];
-  const text: string = lines.join("\n") + "\n";
-  if (!lines.every((line) => isAllowedLine("report", line))) {
-    throw new DreamError("generated report failed the privacy gate");
+interface Entry {
+  sessions: number;
+  reverts: number;
+  date: string;
+  conflict: boolean;
+}
+
+// The live table is what precedes the first Superseded heading; superseded lines are kept, never summed.
+function parseLearnings(text: string, bad: string[]): { live: Map<string, Entry>; superseded: Map<string, Map<string, Entry>> } {
+  const live = new Map<string, Entry>();
+  const superseded = new Map<string, Map<string, Entry>>();
+  let section: Map<string, Entry> = live;
+  for (const line of text.split("\n")) {
+    const heading = /^## Superseded (\d{4}-\d{2}-\d{2})$/.exec(line);
+    const match = ENTRY_RE.exec(line);
+    if (heading) {
+      section = superseded.get(heading[1]) ?? new Map();
+      superseded.set(heading[1], section);
+    } else if (match && Number(match[2]) >= Number(match[3]) && !(section === live && live.has(match[1]))) {
+      section.set(section === live ? match[1] : `${match[1]}|${section.size}`, { sessions: Number(match[2]), reverts: Number(match[3]), date: match[4], conflict: !!match[5] });
+    } else if (line.trim() && !line.startsWith("# ")) {
+      bad.push(line);
+    }
   }
+  return { live, superseded };
+}
+
+const entryLine = (key: string, entry: Entry): string => `- ${key.split("|")[0]} | seen ${entry.sessions} sessions, ${entry.reverts} reverts | as of ${entry.date}${entry.conflict ? " | CONFLICT" : ""}`;
+
+function mergeLearnings(previous: string, tally: Map<string, { sessions: number; reverts: number }>, status: Map<string, boolean>, date: string, bad: string[]): { text: string; live: Map<string, Entry>; superseded: number } {
+  const { live, superseded } = parseLearnings(previous, bad);
+  const replaced = new Map<string, Entry>();
+  for (const [category, counts] of tally) {
+    const old = live.get(category);
+    if (old) {
+      replaced.set(`${category}|${replaced.size}`, old);
+    }
+    live.set(category, { sessions: Math.min(MAX_COUNT, (old?.sessions ?? 0) + counts.sessions), reverts: Math.min(MAX_COUNT, (old?.reverts ?? 0) + counts.reverts), date, conflict: status.get(category) ?? false });
+  }
+  if (replaced.size) {
+    superseded.set(date, replaced);
+  }
+  const order: string[] = [...superseded.keys()].sort((first, second) => (first === date ? -1 : second === date ? 1 : 0));
+  const lines: string[] = ["# Dream learnings", "", ...[...live].sort().map(([category, entry]) => entryLine(category, entry))];
+  for (const sectionDate of order) {
+    lines.push("", `## Superseded ${sectionDate}`, "", ...[...superseded.get(sectionDate)!].map(([key, entry]) => entryLine(key, entry)));
+  }
+  return { text: lines.join("\n") + "\n", live, superseded: replaced.size };
+}
+
+// Only the script decides eligibility; the organizer can only pick a kind for a category seen tonight.
+function mergeProposals(previous: string, wanted: Array<{ kind: Kind; category: string }>, live: Map<string, Entry>, tonight: Set<string>, bad: string[]): { text: string; added: number } {
+  const byKind = new Map<Kind, string[]>(KINDS.map((kind) => [kind, []]));
+  const known = new Set<string>();
+  let kind: Kind | null = null;
+  for (const line of previous.split("\n")) {
+    const heading = /^## (test|rule|review-line)$/.exec(line);
+    const match = PROPOSAL_RE.exec(line);
+    if (heading) {
+      kind = heading[1] as Kind;
+    } else if (match && kind && Number(match[4]) >= Number(match[5])) {
+      const category: string = match[1] ?? match[2] ?? match[3];
+      known.add(`${kind}|${category}`);
+      byKind.get(kind)!.push(`- ${PROPOSAL_TEXT[kind](category)} (seen in ${match[4]} sessions, ${match[5]} reverts)`);
+    } else if (line.trim() && !line.startsWith("# ")) {
+      bad.push(line);
+    }
+  }
+  let added = 0;
+  for (const { kind: wantedKind, category } of wanted) {
+    const entry = live.get(category);
+    if (entry && tonight.has(category) && (entry.sessions >= 2 || entry.reverts >= 1) && !known.has(`${wantedKind}|${category}`)) {
+      known.add(`${wantedKind}|${category}`);
+      byKind.get(wantedKind)!.push(`- ${PROPOSAL_TEXT[wantedKind](category)} (seen in ${entry.sessions} sessions, ${entry.reverts} reverts)`);
+      added += 1;
+    }
+  }
+  return { text: ["# Dream proposals", ...KINDS.flatMap((each) => ["", `## ${each}`, "", ...byKind.get(each)!])].join("\n") + "\n", added };
+}
+
+function renderReport(date: string, figures: Record<string, number>): string {
+  const text: string = [`# Dream ${date}`, "", ...LABELS.map((label) => `- ${label}: ${label === "cost usd" ? (figures[label] ?? 0).toFixed(4) : Math.trunc(figures[label] ?? 0)}`)].join("\n") + "\n";
+  gate("report", text);
   return text;
 }
 
-function gitSucceeds(repo: string, args: string[]): boolean {
-  try {
-    execFileSync("git", ["-C", repo, ...args], { stdio: "ignore", env: { PATH: process.env.PATH, HOME: process.env.HOME } });
-    return true;
-  } catch {
-    return false;
+// Every byte that can reach git must match a strict template, line by line.
+function gate(kind: keyof typeof LINE_RE, text: string): void {
+  if (!text.endsWith("\n") || !text.slice(0, -1).split("\n").every((line) => isAllowedLine(kind, line))) {
+    throw new DreamError(`generated ${kind} file failed the privacy gate`);
   }
 }
 
@@ -211,7 +300,7 @@ async function privateWrite(options: DreamOptions, name: string, content: string
   if (existing && (!existing.isFile() || existing.isSymbolicLink() || existing.nlink !== 1)) {
     throw new DreamError("local target is not a plain file");
   }
-  const top: string = await fs.realpath(execFileSync("git", ["-C", options.repo, "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim());
+  const top: string = await fs.realpath(git(options.repo, ["rev-parse", "--show-toplevel"]).trim());
   if (directory.startsWith(top + path.sep) && (!gitSucceeds(options.repo, ["check-ignore", "-q", target]) || gitSucceeds(options.repo, ["ls-files", "--error-unmatch", target]))) {
     throw new DreamError("local target is inside the repo and not ignored");
   }
@@ -226,15 +315,41 @@ async function privateWrite(options: DreamOptions, name: string, content: string
 }
 
 export async function runDream(options: DreamOptions): Promise<DreamOutcome> {
-  const { date } = options;
   const maxCalls: number = options.maxCalls ?? 12;
-  if (!isRealDate(date) || !Number.isInteger(maxCalls) || maxCalls < 2) {
+  if (!isRealDate(options.date) || !Number.isInteger(maxCalls) || maxCalls < 2) {
     throw new DreamError("invalid --date or --max-calls", 2);
   }
+  return options.dryRun ? dream(options, maxCalls) : withRepoLock(options.repo, () => dream(options, maxCalls));
+}
+
+async function dream(options: DreamOptions, maxCalls: number): Promise<DreamOutcome> {
+  const { date, repo } = options;
   const window: DayWindow = localDayWindow(date);
   const outcome: DreamOutcome = { status: "no-units", calls: 0, costUsd: 0, units: 0, skippedOverBudget: 0, droppedReplies: 0, tally: new Map() };
-  if (await fs.lstat(path.join(options.dataDir, "dreams", `${date}.md`)).then(() => true, () => false)) {
+  // A night already on a branch or on main is never counted twice; its local copy is repaired if missing.
+  const repairCopy = async (report: string | undefined): Promise<void> => {
+    gate("report", report ?? "");
+    if (!options.dryRun && !(await fs.lstat(path.join(options.dataDir, "dreams", `${date}.md`)).then(() => true, () => false))) {
+      await privateWrite(options, `${date}.md`, report!, false);
+    }
+  };
+  if (branchState(repo, date) === "exists") {
+    await repairCopy(readDreamTree(repo, `refs/heads/dream/${date}`).get(`report-${date}.md`));
     return { ...outcome, status: "exists" };
+  }
+  const baseSha: string = resolveBase(repo);
+  const base: Map<string, string> = readDreamTree(repo, baseSha);
+  const published: string[] = [...base.keys()].map((name) => /^report-(\d{4}-\d{2}-\d{2})\.md$/.exec(name)?.[1] ?? "").filter((found) => found >= date && isRealDate(found || "0000-00-00")).sort();
+  if (published.length) {
+    const latest: string = published[published.length - 1];
+    gate("report", base.get(`report-${latest}.md`) ?? "");
+    if (!base.get(`report-${latest}.md`)!.startsWith(`# Dream ${latest}\n`)) {
+      throw new DreamError("published report has the wrong header");
+    }
+    if (latest === date) {
+      await repairCopy(base.get(`report-${date}.md`));
+    }
+    return { ...outcome, status: "published" };
   }
   const state: unknown = await fs.readFile(path.join(options.dataDir, "instances.json"), "utf8").then((text) => parseJson(text), () => null);
   const locations: string[] = collectLocations(state);
@@ -255,10 +370,13 @@ export async function runDream(options: DreamOptions): Promise<DreamOutcome> {
   for (const name of ["server.log", "server-dev.log"]) {
     logErrors += countServerLogErrors(await fs.readFile(path.join(options.dataDir, name), "utf8").catch(() => ""), window);
   }
-  const figures: Record<string, number> = { "transcripts read": units.length, "transcripts skipped over budget": outcome.skippedOverBudget, instances: locations.length, "server log errors": logErrors };
+  const figures: Record<string, number> = { "transcripts read": units.length, "transcripts skipped over budget": outcome.skippedOverBudget, instances: locations.length, "server log errors": logErrors, "dream branches present": countDreamBranches(repo) };
+  let report = "";
+  // The counts-only report goes to the local copy first; the branch is created only after it.
   const finish = async (status: DreamOutcome["status"]): Promise<DreamOutcome> => {
     Object.assign(figures, { calls: outcome.calls, "cost usd": outcome.costUsd, "analyzer replies dropped": outcome.droppedReplies });
-    await privateWrite(options, `${date}.md`, renderReport(date, figures), false);
+    report = renderReport(date, figures);
+    await privateWrite(options, `${date}.md`, report, false);
     return { ...outcome, status };
   };
   if (units.length === 0) {
@@ -284,10 +402,10 @@ export async function runDream(options: DreamOptions): Promise<DreamOutcome> {
     };
     let withoutCost = 0;
     let repliesOk = 0;
-    for (const unit of units) {
+    // Fatal on a failed call or is_error (quota included); returns "" when the cost or result is unusable.
+    const call = async (model: string, prompt: string): Promise<string> => {
       outcome.calls += 1;
-      const prompt = `Classify the problems seen in this coding session digest. Reply with JSON only: {"findings":[{"category":"<one of ${CATEGORIES.join(", ")}>","revert":<true if work was undone>}]}\n\n${unit.digest}`;
-      const { code, stdout } = await runProcess(claudeBin, buildClaudeArgs(options.analyzerModel ?? "haiku", options.effort ?? "low"), prompt, workDirectory);
+      const { code, stdout } = await runProcess(claudeBin, buildClaudeArgs(model, options.effort ?? "low"), prompt, workDirectory);
       const reply = parseJson(stdout);
       if (code !== 0 || !reply || reply.is_error === true) {
         await quarantine("fatal call", stdout);
@@ -300,10 +418,14 @@ export async function runDream(options: DreamOptions): Promise<DreamOutcome> {
       } else if (costValid) {
         outcome.costUsd += cost as number;
       }
-      const parsed = (cost === undefined || costValid) && typeof reply.result === "string" ? parseJson(reply.result) : null;
+      return (cost === undefined || costValid) && typeof reply.result === "string" ? reply.result : "";
+    };
+    for (const unit of units) {
+      const reply: string = await call(options.analyzerModel ?? "haiku", `Classify the problems seen in this coding session digest. Reply with JSON only: {"findings":[{"category":"<one of ${CATEGORIES.join(", ")}>","revert":<true if work was undone>}]}\n\n${unit.digest}`);
+      const parsed = parseJson(reply);
       if (!Array.isArray(parsed?.findings)) {
         outcome.droppedReplies += 1;
-        await quarantine("analyzer reply", reply.result);
+        await quarantine("analyzer reply", reply);
         continue;
       }
       repliesOk += 1;
@@ -321,7 +443,45 @@ export async function runDream(options: DreamOptions): Promise<DreamOutcome> {
       }
     }
     Object.assign(figures, { "analyzer replies ok": repliesOk, "findings kept": [...outcome.tally.values()].reduce((sum, counts) => sum + counts.sessions, 0), "calls without cost": withoutCost, quarantined });
-    return await finish(outcome.tally.size === 0 ? "no-findings" : "reported");
+    if (outcome.tally.size === 0) {
+      return await finish("no-findings");
+    }
+
+    const previousLearnings: string = base.get("learnings.md") ?? "";
+    const bad: string[] = [];
+    const organizerReply: string = await call(options.organizerModel ?? "sonnet", `Decide for each category whether tonight's tally conflicts with the table and which proposals fit. Reply with JSON only: {"entries":[{"category":"...","status":"ok|conflict"}],"proposals":[{"kind":"test|rule|review-line","category":"..."}]}\n\nTonight:\n${[...outcome.tally].map(([category, counts]) => `${category}: ${counts.sessions} sessions, ${counts.reverts} reverts`).join("\n")}\n\nTable:\n${previousLearnings}`);
+    const answer = parseJson(organizerReply);
+    if (!Array.isArray(answer?.entries) || !Array.isArray(answer?.proposals)) {
+      await quarantine("organizer reply", organizerReply);
+      throw new DreamError("organizer reply is invalid");
+    }
+    const status = new Map<string, boolean>();
+    for (const entry of answer.entries) {
+      if (outcome.tally.has(entry?.category) && !status.has(entry.category) && (entry.status === "ok" || entry.status === "conflict")) {
+        status.set(entry.category, entry.status === "conflict");
+      } else {
+        await quarantine("organizer entry", entry);
+      }
+    }
+    const wanted: Array<{ kind: Kind; category: string }> = [];
+    for (const proposal of answer.proposals) {
+      if ((KINDS as readonly string[]).includes(proposal?.kind) && outcome.tally.has(proposal.category)) {
+        wanted.push(proposal);
+      } else {
+        await quarantine("organizer proposal", proposal);
+      }
+    }
+    const learnings = mergeLearnings(previousLearnings, outcome.tally, status, date, bad);
+    const proposals = mergeProposals(base.get("proposals.md") ?? "", wanted, learnings.live, new Set(outcome.tally.keys()), bad);
+    for (const line of bad) {
+      await quarantine("base line", line);
+    }
+    Object.assign(figures, { "entries updated": outcome.tally.size, conflicts: [...status.values()].filter(Boolean).length, "superseded lines": learnings.superseded, "proposals added": proposals.added, quarantined });
+    await finish("branch");
+    gate("learnings", learnings.text);
+    gate("proposals", proposals.text);
+    await createDreamBranch(repo, date, baseSha, { "learnings.md": learnings.text, "proposals.md": proposals.text, [`report-${date}.md`]: report });
+    return { ...outcome, status: "branch" };
   } finally {
     await fs.rm(workDirectory, { recursive: true, force: true });
   }
@@ -331,12 +491,14 @@ export async function runDream(options: DreamOptions): Promise<DreamOutcome> {
 async function main(): Promise<void> {
   const root: string = path.resolve(import.meta.dirname, "../..");
   const { values } = parseArgs({
-    options: { date: { type: "string" }, repo: { type: "string" }, "data-dir": { type: "string" }, "projects-dir": { type: "string" }, "claude-bin": { type: "string" }, "analyzer-model": { type: "string" }, effort: { type: "string" }, "max-calls": { type: "string" }, "dry-run": { type: "boolean" } },
+    options: { date: { type: "string" }, repo: { type: "string" }, "data-dir": { type: "string" }, "projects-dir": { type: "string" }, "claude-bin": { type: "string" }, "analyzer-model": { type: "string" }, "organizer-model": { type: "string" }, effort: { type: "string" }, "max-calls": { type: "string" }, "dry-run": { type: "boolean" } },
   });
   const yesterday = new Date(Date.now() - 24 * 3600 * 1000);
   const pad = (value: number): string => String(value).padStart(2, "0");
-  if (values["analyzer-model"] !== undefined && !/^[A-Za-z0-9._-]{1,60}$/.test(values["analyzer-model"])) {
-    throw new DreamError("invalid model id", 2);
+  for (const model of [values["analyzer-model"], values["organizer-model"]]) {
+    if (model !== undefined && !/^[A-Za-z0-9._-]{1,60}$/.test(model)) {
+      throw new DreamError("invalid model id", 2);
+    }
   }
   if (values.effort !== undefined && !["low", "medium", "high", "xhigh", "max"].includes(values.effort)) {
     throw new DreamError("invalid effort", 2);
@@ -348,6 +510,7 @@ async function main(): Promise<void> {
     projectsDir: values["projects-dir"] ?? path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude"), "projects"),
     claudeBin: values["claude-bin"],
     analyzerModel: values["analyzer-model"],
+    organizerModel: values["organizer-model"],
     effort: values.effort,
     maxCalls: values["max-calls"] === undefined ? undefined : Number(values["max-calls"]),
     dryRun: values["dry-run"],
