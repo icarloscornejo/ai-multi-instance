@@ -89,3 +89,5 @@ password ever goes away.
   service, running it by hand, updates, Quick and Named tunnels.
 - [How it works](docs/how-it-works.md): tmux bridge, providers, resume, live
   data, the password gate, the tunnels and the Jira ticket queue inside.
+- [Nightly dream](docs/nightly-dream.md): a nightly report of what the day's
+  sessions struggled with, with a launchd example.
