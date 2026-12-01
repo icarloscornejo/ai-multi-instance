@@ -40,6 +40,7 @@ import {
 } from "./git";
 import { reviewRequestFor, type ReviewRequest } from "./reviewRequests";
 import { claudeFallback, codexFallback, enrichCodexStatus, findCodexSessionFile } from "./agentFallback";
+import { loadQueueFromEnvironment, ticketQueueHandler } from "./ticketQueue";
 import {
   listSiblingSnapshots,
   ownedSessionIds,
@@ -1165,6 +1166,10 @@ apiRouter.get(
     response.json(state.instances);
   })
 );
+
+// Jira work queue (ready / blocked / sequenced) for KESTRA, behind requireAuth. The handler owns
+// its error bodies so no Jira detail reaches the caller.
+apiRouter.get("/ticket-queue", wrapAsync(ticketQueueHandler(loadQueueFromEnvironment)));
 
 // Read-only and behind requireAuth only: the phone reads it over the tunnel. State is written
 // by the hook script straight to disk, so no route accepts it.

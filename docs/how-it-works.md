@@ -63,3 +63,26 @@ The architecture behind the [README](../README.md).
   requests to the public hostname are refused (`server/src/requestHost.ts`),
   the auth cookie is issued `Secure` on that host, and the tunnel controls
   themselves are locked to local and LAN callers server-side.
+- **Ticket queue** (`server/src/ticketQueue.ts`): `GET /api/ticket-queue?project=KEY`,
+  behind the same password as every other route, reads the open tickets of one
+  Jira project and answers JSON with three lists. `ready` is what an instance
+  may start now. `blocked` has an open `Blocks` link and names its blockers
+  (a blocker whose status Jira does not report counts as open, and a ticket
+  already in progress with an open blocker is listed here too). `sequenced`
+  touches a file that a ticket in progress, or an earlier ready ticket, also
+  touches, and says which ticket it waits for. Tickets are walked in numeric key
+  order (`MI-2` before `MI-10`). The guarantee holds within one answer: ready
+  tickets never overlap each other nor tickets seen in progress, so the caller
+  must move a ticket out of "to do" in Jira before asking again, because Jira
+  search can lag a moment. Files come only from the ticket text (paths like
+  `dir/file.ext` and bare names with a common extension; `Caddyfile`-style
+  names are missed, and `server/a.ts` is not matched with a bare `a.ts`), never from a branch diff; a ticket that names no file
+  overlaps nothing. Jira access reads `.doer/config.json` in the repo (base
+  URL, auth email, and the name of the variable that holds the API token) and
+  the token itself from that variable in the server's environment, usually
+  `JIRA_PERSONAL_TOKEN`. Without them the route answers 503, and any Jira
+  failure, including more than ten pages of results, answers 502 with a fixed
+  message, never the URL or the token. The token lives in the server's
+  environment, so the terminal and agent processes it starts inherit it like
+  any other variable. When a dashboard password is set, callers such as
+  KESTRA's `estado.sh` need its cookie.
