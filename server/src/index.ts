@@ -25,6 +25,7 @@ import {
 import { createAttachBuffer } from "./attachBuffer";
 import { registerHeartbeat, startHeartbeat } from "./heartbeat";
 import { startPrEventsPoller } from "./prEventsPoller";
+import { historyStore, nextLocalMidnight } from "./history";
 import { countSystemDynamicPtys, getPtmxMax } from "./ptyCapacity";
 import { apiRouter } from "./routes";
 import { waitForRestartsToFinish } from "./sessionRestart";
@@ -351,4 +352,17 @@ httpServer.listen(serverPort, serverHost, () => {
     console.error(`[tunnel] protocol migration failed: ${describeError(error)}`);
   });
   startPrEventsPoller();
+  scheduleHistoryPurge();
 });
+
+// Purge once now and then at every next local midnight, which is the Mac's day for every device.
+// A failed purge is logged and the next one is still scheduled: the handler above exits on a rejection.
+function scheduleHistoryPurge(): void {
+  historyStore
+    .purge()
+    .catch((error: unknown) => console.error(`[history] purge failed: ${describeError(error)}`))
+    .finally(() => {
+      const delayMs: number = Math.max(1_000, nextLocalMidnight(Date.now()) - Date.now());
+      setTimeout(scheduleHistoryPurge, delayMs).unref();
+    });
+}
