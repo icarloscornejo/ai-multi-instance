@@ -38,7 +38,7 @@ import {
   type CloseResult,
 } from "./orchestrator";
 import { deliverInitialMessage } from "./childMessage";
-import { DEFAULT_RETENTION_DAYS, historyStore, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter, type NewActivity } from "./history";
+import { DEFAULT_RETENTION_DAYS, historyStore, localCutoff, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter, type NewActivity } from "./history";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
 import { PASTED_IMAGE_EXTENSIONS, savePastedImage } from "./pastedImages";
@@ -2425,7 +2425,8 @@ function parseHistoryFilter(query: Request["query"]): HistoryFilter | { error: s
     if (sent === undefined) continue;
     if (typeof sent !== "string") return { error: `Send ${key} once, as text.` };
     // The day belongs to the Mac running MI, so a viewing device cannot name it itself.
-    const value: string = (key === "from" || key === "to") && sent === "today" ? localDayName(Date.now()) : sent;
+    const daysBack: number | undefined = sent === "today" ? 0 : sent === "yesterday" ? 1 : undefined;
+    const value: string = (key === "from" || key === "to") && daysBack !== undefined ? localDayName(localCutoff(Date.now(), daysBack)) : sent;
     if ((key === "from" || key === "to") && parseLocalDay(value) === null) return { error: `${key} must be a real day as YYYY-MM-DD.` };
     if (key === "result" && !RESULT_FILTERS.includes(value)) return { error: "result must be completed, failed, cancelled or closed." };
     if (key === "result") filter.result = value as HistoryResultFilter;

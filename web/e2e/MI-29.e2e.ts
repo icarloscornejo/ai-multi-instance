@@ -5,6 +5,9 @@ import { FIXED_ISO, THEMES, mockApi, stubTerminalSocket } from "./fixtures";
 
 const BASE: HistoryRecord = {
   recordId: "r1",
+  id: "checkout-1",
+  parentId: "kestra-1",
+  parentCreatedAt: "2026-03-01T00:00:00.000Z",
   label: "checkout-flow",
   tag: { label: "MI-12" },
   repo: "/Users/dev/projects/shop",
@@ -20,6 +23,9 @@ const RECORDS: HistoryRecord[] = [
   {
     ...BASE,
     recordId: "r2",
+    id: "scratch-1",
+    parentId: null,
+    parentCreatedAt: null,
     label: "scratch-notes",
     tag: null,
     repo: "/Users/dev/projects/api",

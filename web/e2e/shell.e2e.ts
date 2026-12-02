@@ -103,7 +103,8 @@ test("the breakpoint is 1150 px and an open overlay does not come back after cro
   await expect(page.locator("aside")).toHaveCount(2);
   const docked = await boxOf(inspector(page));
   expect(docked.width).toBe(286);
-  expect((await boxOf(page.getByRole("banner"))).width).toBeLessThan(1151 - 248);
+  // Polled: under load the header can still have its old width right after the inspector docks.
+  await expect.poll(async () => (await boxOf(page.getByRole("banner"))).width).toBeLessThan(1151 - 248);
 
   await page.setViewportSize({ width: 1150, height: HEIGHT });
   await expect(page.locator("aside")).toHaveCount(1);

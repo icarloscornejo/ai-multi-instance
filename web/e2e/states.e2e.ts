@@ -96,7 +96,8 @@ async function expectNoNewAxeRules(page: Page, key: string, include: string): Pr
     console.log(`AXE ${JSON.stringify({ [key]: violated })}`);
     return;
   }
-  const known = AXE_BASELINE[key] ?? [];
+  // Only these two are still open; older entries for fixed rules no longer excuse anything.
+  const known: string[] = (AXE_BASELINE[key] ?? []).filter((rule) => rule === "color-contrast" || rule === "region");
   expect(violated.filter((ruleId) => !known.includes(ruleId)), "accessibility rules newly violated").toEqual([]);
 }
 

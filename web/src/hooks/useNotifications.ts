@@ -38,10 +38,8 @@ export function useNotifications(
       }
       if (inFlight) return;
       inFlight = true;
-      // ponytail: today only (the server's day), so a close between the last tick and midnight is
-      // missed; ask from yesterday if that ever matters.
       api
-        .getHistoryToday(AbortSignal.timeout(HISTORY_TIMEOUT_MS))
+        .getHistorySinceYesterday(AbortSignal.timeout(HISTORY_TIMEOUT_MS))
         .then((records) => {
           if (cancelled) return;
           const { seen, fresh } = takeFresh(seenClosesRef.current, closeEvents(records));

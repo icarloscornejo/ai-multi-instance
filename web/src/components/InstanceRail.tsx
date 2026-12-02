@@ -127,7 +127,8 @@ function RailRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      {...attributes}
+      // No dnd-kit attributes: they make the row a role=button around other buttons. Dragging is
+      // pointer only; the keyboard selects through the button below, whose click bubbles here.
       {...(isEditing ? {} : listeners)}
       onClick={() => onSelect(instance.id)}
       onDoubleClick={startEditing}
@@ -150,19 +151,21 @@ function RailRow({
           className="min-w-0 bg-transparent text-[13px] outline-none"
         />
       ) : (
-        <span
-          ref={labelSpanRef}
-          className="min-w-0 flex-1 truncate cursor-text select-none"
-          title={renameTitle(instance.label)}
-        >
-          {instance.label}
-        </span>
-      )}
-      {!isEditing && <PrBadge pending={prEventsPending} provider={prEventsProvider} />}
-      {!isEditing && agentState !== undefined && (
-        <span className={`shrink-0 text-[11px] font-semibold ${agentStateTone(agentState)}`}>
-          {agentStateLabel(agentState)}
-        </span>
+        <button type="button" aria-current={isActive || undefined} className="flex h-full min-w-0 flex-1 items-center gap-[8px] text-left">
+          <span
+            ref={labelSpanRef}
+            className="min-w-0 flex-1 truncate cursor-text select-none"
+            title={renameTitle(instance.label)}
+          >
+            {instance.label}
+          </span>
+          <PrBadge pending={prEventsPending} provider={prEventsProvider} />
+          {agentState !== undefined && (
+            <span className={`shrink-0 text-[11px] font-semibold ${agentStateTone(agentState)}`}>
+              {agentStateLabel(agentState)}
+            </span>
+          )}
+        </button>
       )}
       {!isEditing && <CloseButton onClose={() => onCloseRequest(instance)} />}
     </div>
@@ -263,6 +266,7 @@ function GroupRow({
         <>
           <button
             type="button"
+            aria-current={isActive || undefined}
             onClick={onSelect}
             onDoubleClick={onStartEditing}
             className={`flex h-full min-w-0 flex-1 items-center gap-[6px] text-left ${isChild ? "pl-[27px]" : "pl-[6px]"}`}
@@ -539,6 +543,7 @@ export function InstanceRail({
 
   return (
     <aside
+      aria-label="Instances"
       className="relative flex shrink-0 flex-col border-r border-border bg-surface p-[14px_12px]"
       style={{ width: `${width}px` }}
     >

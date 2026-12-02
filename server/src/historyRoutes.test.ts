@@ -457,6 +457,26 @@ describe("the history API", () => {
     }
   });
 
+  it("reads yesterday as the server's previous local day, on both routes", async () => {
+    const now = new Date();
+    const midnight: number = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const twoDaysAgo: number = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime() - 1;
+    const base = { tag: null, branch: null, repo: "/work/a", result: null, costUsd: null, retentionDays: 30 } as const;
+    stateHolder.current = baseState([makeBoss("secret", "orch0001", "boss")]);
+    const family = { parentId: "orch0001", parentCreatedAt: savedState().instances[0].createdAt, parentName: "boss" };
+    for (const [id, endedMs] of [["older", twoDaysAgo], ["yesterday", midnight - 1], ["today", midnight]] as const) {
+      const at: string = new Date(endedMs).toISOString();
+      await historyStore.recordClosed({ ...base, ...family, id, label: id, startedAt: at, endedAt: at });
+    }
+
+    for (const [path, headers] of [["/history", COOKIE], ["/orchestrator/children/history", BOSS_HEADERS]] as const) {
+      const since = await getJson(`${path}?from=yesterday`, headers);
+      expect(since.body.map((record: HistoryRecord) => record.id), path).toEqual(["today", "yesterday"]);
+      const until = await getJson(`${path}?to=yesterday`, headers);
+      expect(until.body.map((record: HistoryRecord) => record.id), path).toEqual(["yesterday", "older"]);
+    }
+  });
+
   it("deletes one record by its record id only with confirmation, 404 when missing, and never touches live instances", async () => {
     await seed();
     stateHolder.current = baseState([makeInstance()]);

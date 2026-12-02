@@ -277,8 +277,9 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
         </div>
 
         <div>
-          <label className={fieldLabelClassName}>Name</label>
+          <label className={fieldLabelClassName} htmlFor="new-instance-name">Name</label>
           <input
+            id="new-instance-name"
             className={nameTaken ? inputErrorClassName : inputClassName}
             value={label}
             placeholder="instance-name"
@@ -345,8 +346,9 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
             <div className="text-[11.5px] font-semibold text-txt-secondary">Advanced launch options</div>
             <div className="mt-[12px] flex flex-col gap-[12px]">
               <div>
-                <label className={fieldLabelClassName}>{provider === "custom" ? "Command" : `${providerLabel} executable`}</label>
+                <label className={fieldLabelClassName} htmlFor="new-instance-command">{provider === "custom" ? "Command" : `${providerLabel} executable`}</label>
                 <input
+                  id="new-instance-command"
                   className={inputClassName}
                   value={command}
                   placeholder={provider === "custom" ? "your-cli --interactive" : PROVIDER_OPTIONS.find((option) => option.value === provider)?.command}
@@ -365,8 +367,9 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
               </div>
               {provider !== "custom" && <div className="flex gap-[10px]">
                 <div className="flex-1">
-                  <label className={fieldLabelClassName}>Model</label>
+                  <label className={fieldLabelClassName} htmlFor="new-instance-model">Model</label>
                   <input
+                    id="new-instance-model"
                     className={inputClassName}
                     value={model}
                     placeholder="Inherit from CLI config"
@@ -374,8 +377,9 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
                   />
                 </div>
                 {provider === "claude" && <div className="flex-1">
-                  <label className={fieldLabelClassName}>Effort</label>
+                  <label className={fieldLabelClassName} htmlFor="new-instance-effort">Effort</label>
                   <select
+                    id="new-instance-effort"
                     className={inputClassName}
                     value={effort}
                     onChange={(event) => setEffort(event.target.value)}

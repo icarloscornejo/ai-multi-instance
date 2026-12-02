@@ -184,6 +184,8 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
         page.getByTitle("New instance").click(),
       ]);
       await expect(page.getByRole("dialog", { name: "New instance" })).toBeVisible();
+      // The capture includes the focus ring, so wait for it.
+      await expect(page.getByPlaceholder("instance-name")).toBeFocused();
     },
   },
 };
@@ -397,7 +399,8 @@ for (const [screenName, screen] of Object.entries({ ...SCREENS, ...MODAL_SCREENS
           console.log(`AXE ${JSON.stringify({ [axeKey]: violated })}`);
           return;
         }
-        const known = AXE_BASELINE[axeKey] ?? [];
+        // Only these two are still open; older entries for fixed rules no longer excuse anything.
+        const known: string[] = (AXE_BASELINE[axeKey] ?? []).filter((rule) => rule === "color-contrast" || rule === "region");
         expect(
           violated.filter((ruleId) => !known.includes(ruleId)),
           "accessibility rules newly violated",

@@ -163,15 +163,15 @@ test("the desktop terminal has only floating A- and A+, and the zoom persists", 
   await expect(page.locator(".xterm-rows:visible")).toContainText(`history line ${HISTORY_LINES}`);
   // The app forwards wheel ticks to the pane, so the local viewport is scrolled directly.
   const scrollToBottom: Locator = page.getByRole("button", { name: "Scroll to bottom" });
-  // Retried: under load xterm can still be syncing its scroll position from the new output when
-  // the first scroll lands, and that sync snaps it back to the bottom.
+  // Retried, alternating the position: xterm can swallow a scroll event after syncing its own
+  // scrollTop, and writing the same value again emits no new event.
   await expect
     .poll(
       async () => {
         await page.evaluate(() => {
           const viewports = [...document.querySelectorAll<HTMLElement>(".xterm-viewport")];
           const viewport = viewports.find((candidate) => candidate.getClientRects().length > 0);
-          if (viewport !== undefined) viewport.scrollTop = 0;
+          if (viewport !== undefined) viewport.scrollTop = viewport.scrollTop === 0 ? 100 : 0;
         });
         return scrollToBottom.isVisible();
       },

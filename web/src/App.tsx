@@ -1008,9 +1008,9 @@ export function App() {
         <div className="relative flex min-w-0 flex-1 flex-col">
           {/* Covers the column; the terminals stay mounted underneath. Above MobileHome (z-10). */}
           {view !== null && (
-            <div className="absolute inset-0 z-20 bg-app">
+            <main className="absolute inset-0 z-20 bg-app">
               {view === "needs" ? <NeedsYou needs={needs} onOpen={openPanel} onClose={closeView} /> : <HistoryView onClose={closeView} />}
-            </div>
+            </main>
           )}
           {!isMobile && activeInstance !== undefined && (
             <WorkspaceHeader
@@ -1029,9 +1029,18 @@ export function App() {
           )}
           {/* bg-terminal only while there are terminals: the empty state sits on the app
               background. Only classes change here, the pool keeps its position in the tree. */}
+          {/* Exactly one main: this container, or the view above while it covers it. */}
           <div
+            role={view === null ? "main" : undefined}
             className={`relative flex min-h-0 flex-1 ${!isMobile && instances.length > 0 ? "bg-terminal pt-[10px]" : ""}`}
           >
+            <h1 className="sr-only">AI Multi-Instance</h1>
+            {/* Always mounted, so a change is announced even when the count stays the same. */}
+            <div data-needs-announcer="" aria-live="polite" className="sr-only">
+              {needs
+                .map(({ instance, kind, parent }) => `${instance.label} ${kind}${parent === undefined ? "" : ` in ${parent.label}`}`)
+                .join(", ")}
+            </div>
             {/* The terminal pool: always rendered at this exact tree position, only its
                 className toggles, so xterm never remounts when crossing the mobile/desktop
                 breakpoint or navigating between the mobile home and terminal screens. */}

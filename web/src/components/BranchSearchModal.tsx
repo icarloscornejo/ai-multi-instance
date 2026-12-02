@@ -233,6 +233,7 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                           <span className="font-semibold text-txt-bright">{trimmedSearch}</span>
                           <span className="text-txt-dimmer">from</span>
                           <select
+                            aria-label="Base branch"
                             className="rounded-sm border border-border-strong bg-app px-[6px] py-[3px] font-mono text-[11.5px] text-txt-body outline-none focus:border-accent-border"
                             value={createBaseBranch}
                             onChange={(event) => setCreateBaseBranch(event.target.value)}

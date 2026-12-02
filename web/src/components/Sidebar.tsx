@@ -398,7 +398,9 @@ export function InspectorContent({
 
 export function Sidebar(props: SidebarProps) {
   return (
-    <aside className="flex w-[286px] flex-none flex-col gap-[14px] overflow-y-auto border-l border-border bg-surface p-[18px_16px]">
+    <aside aria-label="Inspector" className="flex w-[286px] flex-none flex-col gap-[14px] overflow-y-auto border-l border-border bg-surface p-[18px_16px]">
+      {/* Keeps the heading levels in order between the page h1 and the section h3s. */}
+      <h2 className="sr-only">Inspector</h2>
       <InspectorContent {...props} />
     </aside>
   );

@@ -32,6 +32,7 @@ export function GateScreen({ onUnlocked }: GateScreenProps) {
 
   return (
     <main className="flex h-screen items-center justify-center bg-app p-[20px]">
+      <h1 className="sr-only">AI Multi-Instance</h1>
       <form onSubmit={handleSubmit} className="flex w-[min(340px,100%)] flex-col items-stretch gap-[12px]">
         <input
           type="password"

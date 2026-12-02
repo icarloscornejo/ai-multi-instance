@@ -151,7 +151,8 @@ body {
 
 input::placeholder,
 textarea::placeholder {
-  color: var(--color-txt-placeholder);
+  /* Placeholders are small text, where text3 does not reach AA. */
+  color: var(--color-txt-secondary);
 }
 
 /* Los campos de la sidebar son notas, no un formulario: sin cajas ni bordes */

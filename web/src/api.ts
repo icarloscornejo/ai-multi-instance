@@ -106,6 +106,10 @@ export const api = {
 
   getHistoryToday: (signal?: AbortSignal): Promise<HistoryRecord[]> => requestJson("/api/history?from=today", { signal }),
 
+  // For notifications: a close right before midnight is still there on the next poll.
+  getHistorySinceYesterday: (signal?: AbortSignal): Promise<HistoryRecord[]> =>
+    requestJson("/api/history?from=yesterday", { signal }),
+
   getSessionData: (instanceId: string, signal?: AbortSignal): Promise<SessionData> =>
     requestJson(`/api/instances/${instanceId}/session-data`, { signal }),
 
