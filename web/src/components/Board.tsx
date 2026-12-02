@@ -149,7 +149,7 @@ function QueueErrors({ errors }: { errors: string[] }) {
 }
 
 // Every child's events, newest first. A failed request keeps the last list.
-function useActivity(): ActivityEntry[] {
+export function useActivity(): ActivityEntry[] {
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
   useEffect(() => {
     const cleanup = new AbortController();

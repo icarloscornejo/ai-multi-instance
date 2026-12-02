@@ -113,8 +113,9 @@ test("lists closed sessions with every field", async ({ page }) => {
   }
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
-  // The inspector belongs to the live session underneath, not to the history.
-  await expect(page.locator("aside")).toHaveCount(1);
+  // The rail plus the Workspace inspector: History never shows a live session's own.
+  await expect(page.locator("aside")).toHaveCount(2);
+  await expect(page.getByRole("complementary", { name: "Inspector" }).getByRole("heading", { name: "Workspace" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(view(page)).toHaveCount(0);
 });

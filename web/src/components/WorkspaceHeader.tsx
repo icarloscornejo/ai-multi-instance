@@ -17,7 +17,7 @@ export type WorkspaceView = "terminal" | "board";
 export function ViewSwitch({ view, onViewChange }: { view: WorkspaceView; onViewChange: (view: WorkspaceView) => void }) {
   return (
     // On mobile the V4 switch spans the width with taller buttons.
-    <div className="max-md:w-full max-md:px-[12px] [&_button]:min-w-[60px] max-md:[&_button]:min-h-[35px] max-md:[&_button]:flex-1">
+    <div className="max-md:w-full max-md:[&>*]:flex max-md:[&>*]:w-full [&_button]:min-w-[60px] max-md:[&_button]:min-h-[35px] max-md:[&_button]:flex-1">
       <SegmentedControl
         label="View"
         options={[{ value: "terminal", label: "Terminal" }, { value: "board", label: "Board" }]}

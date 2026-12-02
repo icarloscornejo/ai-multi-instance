@@ -124,7 +124,7 @@ test("the exit shortcut leaves the terminal without typing, plain Tab still goes
   await expect.poll(() => world.keys).toEqual(["\t"]);
   await expect(textarea(page)).toBeFocused();
   await page.keyboard.press(EXIT);
-  await expect(page.getByRole("banner").locator("button[aria-expanded]")).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Terminal" })).toBeFocused();
   expect(world.keys).toEqual(["\t"]);
 });
 
@@ -201,7 +201,7 @@ test("focus cycles inside the side panel and returns to the opener", async ({ pa
   const card: Locator = await openPanel(page);
   const open: Locator = panel(page);
   const first: Locator = button(open, "Previous session");
-  const last: Locator = open.locator("button:visible").filter({ hasText: "A+" });
+  const last: Locator = open.locator("button:visible").filter({ hasText: "⋯" });
 
   // The title has nothing before it: Shift+Tab wraps to the last control.
   await page.keyboard.press("Shift+Tab");

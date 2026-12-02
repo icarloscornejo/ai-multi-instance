@@ -128,10 +128,6 @@ export function NeedsYou({ needs, onOpen, onClose }: { needs: Need[]; onOpen: (i
             </h2>
             <p className="mt-[7px] text-[12px] text-txt-secondary">Every session that needs your input, oldest first.</p>
           </div>
-          {/* Mobile only: this view covers the whole screen and has no top bar to leave it. */}
-          <Button className="md:hidden" onClick={onClose}>
-            Close
-          </Button>
         </div>
         <div>
           <h3 className="mb-[11px] text-[16px] font-[650] tracking-[-.02em] text-txt-bright">

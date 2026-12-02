@@ -19,6 +19,9 @@ interface MobileHomeProps {
   needCount: number;
   onNeedsClick: () => void;
   onHistoryClick: () => void;
+  stalledIds?: ReadonlySet<string>;
+  // The desktop Workspace view: App draws its top bar, and the rail already has History.
+  embedded?: boolean;
 }
 
 // V4 ghost: the secondary button without fill or border. Topbar buttons are 40 px tall on mobile.
@@ -51,6 +54,8 @@ export function MobileHome({
   needCount,
   onNeedsClick,
   onHistoryClick,
+  stalledIds,
+  embedded = false,
 }: MobileHomeProps) {
   const [longPressedInstance, setLongPressedInstance] = useState<Instance | null>(null);
 
@@ -61,12 +66,16 @@ export function MobileHome({
     (instance) => instance.orchestrator === undefined && !ids.has(instance.parentId ?? ""),
   );
 
+  // The V4's .home-grid: as many columns as fit on desktop, one on a phone.
+  const cardsClassName: string = embedded ? "grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-[9px]" : "flex flex-col gap-[9px]";
+
   const card = (instance: Instance, subtitle?: string) => (
     <InstanceCard
       key={instance.id}
       instance={instance}
       subtitle={subtitle}
       agentState={agentStates[instance.id]}
+      stalled={stalledIds?.has(instance.id)}
       prEventsPending={prEvents?.[instance.id]?.pending}
       prEventsProvider={prEvents?.[instance.id]?.provider}
       onOpen={() => onOpenInstance(instance.id)}
@@ -77,21 +86,29 @@ export function MobileHome({
   return (
     <div className="flex h-full flex-col">
       {/* Not a header element: it sits inside main, where a banner landmark is not allowed. */}
-      <div className="flex min-h-[58px] shrink-0 items-center gap-[6px] border-b border-border bg-surface px-[12px] py-[8px]">
-        <span className="min-w-0 flex-1 truncate text-[14px] font-[650] text-txt-bright">Workspace</span>
-        <button type="button" onClick={onNeedsClick} aria-label={`Needs you, ${needCount} sessions`} className={topbarButton}>
-          <LineIcon>
-            <path d="M3 5h18v14H3zM3 13h5l2 3h4l2-3h5" />
-          </LineIcon>
-          {needCount}
-        </button>
-        <button type="button" onClick={onSettingsClick} title="Settings" aria-label="Settings" className={topbarButton}>
-          ⚙
-        </button>
-      </div>
+      {!embedded && (
+        <div className="flex min-h-[58px] shrink-0 items-center gap-[6px] border-b border-border bg-surface px-[12px] py-[8px]">
+          <span className="min-w-0 flex-1 truncate text-[14px] font-[650] text-txt-bright">Workspace</span>
+          <button type="button" onClick={onNeedsClick} aria-label={`Needs you, ${needCount} sessions`} className={topbarButton}>
+            <LineIcon>
+              <path d="M3 5h18v14H3zM3 13h5l2 3h4l2-3h5" />
+            </LineIcon>
+            {needCount}
+          </button>
+          <button type="button" onClick={onSettingsClick} title="Settings" aria-label="Settings" className={topbarButton}>
+            ⚙
+          </button>
+        </div>
+      )}
 
-      <div className="flex flex-1 flex-col gap-[22px] overflow-y-auto px-[14px] pb-[28px] pt-[19px]">
-        <div className="flex flex-wrap items-start gap-[14px]">
+      <div
+        className={`flex flex-1 flex-col overflow-y-auto ${
+          embedded
+            ? "mx-auto w-full max-w-[1450px] gap-[25px] p-[28px_28px_36px] *:shrink-0 max-[1150px]:p-[24px_22px]"
+            : "gap-[22px] px-[14px] pb-[28px] pt-[19px]"
+        }`}
+      >
+        <div className={`flex flex-wrap gap-[14px] ${embedded ? "items-end" : "items-start"}`}>
           <div>
             <div className="text-[10px] font-bold uppercase leading-[normal] tracking-[.09em] text-txt-secondary">Local workspace</div>
             <h2 className="mt-[7px] text-[26px] font-[650] leading-[1.15] tracking-[-.045em] text-txt-bright">Your sessions</h2>
@@ -126,7 +143,7 @@ export function MobileHome({
 
         {orchestrators.length > 0 && (
           <Section title="Orchestrators">
-            <div className="flex flex-col gap-[9px]">
+            <div className={cardsClassName}>
               {sortByWaiting(orchestrators, agentStates).map((orchestrator) => {
                 const childCount: number = instances.filter((instance) => instance.parentId === orchestrator.id).length;
                 const needingCount: number = needs.filter((need) => need.instance.parentId === orchestrator.id).length;
@@ -137,7 +154,7 @@ export function MobileHome({
         )}
 
         <Section title="Instances">
-          <div className="flex flex-col gap-[9px]">
+          <div className={cardsClassName}>
             {standalone.length === 0 ? (
               <div className={emptyBox}>No standalone instances.</div>
             ) : (
@@ -147,9 +164,11 @@ export function MobileHome({
         </Section>
 
         {/* At the end of the list: the header has no room for it at 375 px. */}
-        <button type="button" onClick={onHistoryClick} className="shrink-0 py-[10px] text-[13px] font-semibold text-txt-secondary">
-          History
-        </button>
+        {!embedded && (
+          <button type="button" onClick={onHistoryClick} className="shrink-0 py-[10px] text-[13px] font-semibold text-txt-secondary">
+            History
+          </button>
+        )}
       </div>
 
       {longPressedInstance !== null && (

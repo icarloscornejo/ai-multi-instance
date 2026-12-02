@@ -113,10 +113,10 @@ test("nothing needs you: empty state, left through the rail", async ({ page }) =
   await expect(view(page)).toHaveCount(0);
 });
 
-test("mobile: Close returns home and the row action opens the terminal", async ({ page }) => {
+test("mobile: the top bar's Back returns home and the row action opens the terminal", async ({ page }) => {
   await openApp(page, 390);
   await entry(page, 2).click();
-  await view(page).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(view(page)).toHaveCount(0);
   await entry(page, 2).click();
   await rows(page).first().getByRole("button", { name: "Inspect" }).click();
@@ -138,9 +138,9 @@ test("mobile: Back closes the view and leaves no dead history entry", async ({ p
   await expect(view(page)).toHaveCount(0);
   await expect(entry(page, 2)).toBeVisible();
 
-  // Close consumes the same entry Back would.
+  // The top bar's Back consumes the same entry the browser's would.
   await entry(page, 2).click();
-  await view(page).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(view(page)).toHaveCount(0);
   await expect.poll(historyState).toBeNull();
 

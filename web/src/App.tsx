@@ -8,7 +8,9 @@ import { HistoryView } from "./components/HistoryView";
 import { InstanceRail } from "./components/InstanceRail";
 import { MobileHome } from "./components/MobileHome";
 import { MobileKeyBar } from "./components/MobileKeyBar";
-import { MobileTerminalChrome } from "./components/MobileTerminalChrome";
+import { MobileTerminalChrome, SwitcherDialog } from "./components/MobileTerminalChrome";
+import { SessionActions } from "./components/SessionActions";
+import { DetailsTab, SessionTabs, ViewTopbar, WorkspaceInspector } from "./components/WorkspaceViews";
 import { NeedsYou } from "./components/NeedsYou";
 import { isOpenOldestKey, listNeeds, type Need } from "./needsYou";
 import { NewInstanceModal } from "./components/NewInstanceModal";
@@ -16,7 +18,7 @@ import { RequiredUpdateBanner } from "./components/RequiredUpdateBanner";
 import { RestartConfirmModal } from "./components/RestartConfirmModal";
 import { ServerErrorScreen } from "./components/ServerErrorScreen";
 import { SetupScreen } from "./components/SetupScreen";
-import { Sidebar } from "./components/Sidebar";
+import { InspectorContent, Sidebar } from "./components/Sidebar";
 import { TerminalView, type TerminalViewHandle } from "./components/TerminalView";
 import { UpdateScreen } from "./components/UpdateScreen";
 import { useIsMobile, useMediaQuery } from "./hooks/useIsMobile";
@@ -26,7 +28,7 @@ import {
   setHostBoardOrchestrators,
   setHostInspectorVisible,
 } from "./hostPrefs";
-import { ViewSwitch, WorkspaceHeader, type WorkspaceView } from "./components/WorkspaceHeader";
+import { WorkspaceHeader,type WorkspaceView } from "./components/WorkspaceHeader";
 import { Board } from "./components/Board";
 import { SessionPanel } from "./components/SessionPanel";
 import { useFocusCycle } from "./focus";
@@ -222,7 +224,18 @@ export function App() {
   const needs: Need[] = listNeeds(agentEntries, instances);
   // The view covering the terminals. On mobile it owns a browser history entry, so Back closes it.
   // Read here to survive a reload.
-  const [view, setView] = useState<"needs" | "history" | null>(() => window.history.state?.view ?? null);
+  const [view, setView] = useState<"needs" | "history" | "workspace" | null>(() => window.history.state?.view ?? null);
+  // The orchestrator whose Board opened History; undefined from the rail or the mobile home. Kept
+  // as an id in the history entry too, so a reload keeps the scope.
+  const [historyParentId, setHistoryParentId] = useState<string | undefined>(() => window.history.state?.historyParent);
+  const historyParent: Instance | undefined = instances.find((candidate) => candidate.id === historyParentId);
+  // The session whose Details tab is selected; any other session shows its terminal.
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  // The session whose "Session actions" menu is open, and the phone's instance switcher.
+  const [actionsId, setActionsId] = useState<string | null>(null);
+  const [switcherOpen, setSwitcherOpen] = useState<boolean>(false);
+  const closeActions = useCallback((): void => setActionsId(null), []);
+  const stalledIds: ReadonlySet<string> = new Set(needs.filter((need) => need.kind === "stalled").map((need) => need.instance.id));
 
   // Orchestrators this device shows as Board. The board only covers the terminal, never unmounts it.
   const [boardIds, setBoardIds] = useState<string[]>(getHostBoardOrchestrators);
@@ -241,11 +254,16 @@ export function App() {
     activeOrchestrator === undefined ? undefined : boardIds.includes(activeOrchestrator.id) ? "board" : "terminal";
   const boardShown: boolean = workspaceView === "board" && view === null && (!isMobile || mobileScreen === "terminal");
 
+  // The terminal screen of the active session, where the Terminal and Details tabs live.
+  const sessionShown: boolean =
+    view === null && !boardShown && (!isMobile || mobileScreen === "terminal") && instances.some((candidate) => candidate.id === activeInstanceId);
+  const detailsShown: boolean = sessionShown && detailsId === activeInstanceId;
+
   // Single live-status poll for the active instance, shared by the inspector (Sidebar) and the
   // board. Off on mobile unless the board shows: InstanceSettingsSheet runs its own scoped poll.
   const { liveStatus: activeLiveStatus, gitBranch: activeGitBranch } = useLiveStatus(
     activeInstanceId ?? "",
-    activeInstanceId !== null && (!isMobile || boardShown)
+    activeInstanceId !== null && (!isMobile || boardShown || detailsShown)
   );
   const prEvents = usePrEvents(instancesLoaded);
 
@@ -600,8 +618,11 @@ export function App() {
   // "home": that old behavior made Forward, after a Back out of a terminal, do nothing useful.
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
-      const state = event.state as { mobileScreen?: unknown; instanceId?: unknown; view?: "needs" | "history"; panel?: string } | null;
+      const state = event.state as
+        | { mobileScreen?: unknown; instanceId?: unknown; view?: "needs" | "history"; historyParent?: string; panel?: string }
+        | null;
       setView(state?.view ?? null);
+      setHistoryParentId(state?.historyParent);
       setPanelId(state?.panel ?? null);
       if (state?.mobileScreen === "terminal") {
         setMobileScreen("terminal");
@@ -663,6 +684,7 @@ export function App() {
     (instanceId: string): void => {
       setView(null);
       setPanelId(null);
+      setDetailsId(null);
       if (isMobileRef.current) {
         // The view's or panel's entry becomes the terminal's, so Back skips what was left.
         if (window.history.state?.view !== undefined || window.history.state?.panel !== undefined) {
@@ -755,9 +777,19 @@ export function App() {
     },
   );
 
-  const openMobileView = (opened: "needs" | "history"): void => {
-    window.history.pushState({ view: opened }, "");
+  const openMobileView = (opened: "needs" | "history", parentId?: string): void => {
+    window.history.pushState({ view: opened, historyParent: parentId }, "");
+    setHistoryParentId(parentId);
     setView(opened);
+  };
+
+  const openNeedsView = (): void => (isMobile ? openMobileView("needs") : setView("needs"));
+  const openHistoryView = (parentId?: string): void => {
+    if (isMobile) openMobileView("history", parentId);
+    else {
+      setHistoryParentId(parentId);
+      setView("history");
+    }
   };
 
   // Close and Escape consume the same entry Back would; popstate then closes the view.
@@ -959,8 +991,8 @@ export function App() {
           instance={activeInstance}
           instances={instances}
           onBack={closeMobileTerminal}
-          onSelectInstance={openSession}
-          onNewInstance={() => setIsNewInstanceModalOpen(true)}
+          view={view === null ? workspaceView : undefined}
+          onViewChange={(next) => setWorkspaceView(activeInstance.id, next)}
           onUpdate={updateInstance}
           onCloseRequest={setDeleteRequest}
           agentState={agentStates[activeInstance.id]}
@@ -973,6 +1005,28 @@ export function App() {
         />
       )}
 
+      {/* Before main: the settings sheet's section headings must not follow the page's h1. */}
+      {instances
+        .filter((candidate) => candidate.id === actionsId)
+        .map((target) => (
+          <SessionActions
+            key={target.id}
+            instance={target}
+            agentState={agentStates[target.id]}
+            restartPending={restartingInstanceIds.has(target.id)}
+            activeChildren={instances.filter((candidate) => candidate.parentId === target.id).length}
+            prEventsInfo={prEvents[target.id]}
+            onUpdate={updateInstance}
+            onRestartRequest={setRestartRequest}
+            onCloseRequest={(closing) => {
+              // From the side panel the dialog outlives the child, see deleteFromPanel.
+              if (closing.id === panelChild?.id) setDeleteFromPanel(true);
+              setDeleteRequest(closing);
+            }}
+            onClose={closeActions}
+          />
+        ))}
+
       <div className="relative flex min-h-0 flex-1">
         {/* Desktop rail and inspector are fixed sibling slots ({!isMobile && ...}), never a
             wrapper the terminal pool itself moves in or out of: see the pool's own comment
@@ -980,7 +1034,7 @@ export function App() {
         {!isMobile && (
           <InstanceRail
             instances={instances}
-            activeInstanceId={activeInstanceId}
+            activeInstanceId={view === "workspace" ? null : activeInstanceId}
             agentStates={agentStates}
             prEvents={prEvents}
             updateStatus={updateStatus}
@@ -992,7 +1046,13 @@ export function App() {
             needsOpen={view === "needs"}
             onToggleNeeds={() => setView((open) => (open === "needs" ? null : "needs"))}
             historyOpen={view === "history"}
-            onToggleHistory={() => setView((open) => (open === "history" ? null : "history"))}
+            onToggleHistory={() => {
+              setHistoryParentId(undefined);
+              setView((open) => (open === "history" ? null : "history"));
+            }}
+            onWorkspaceClick={() => setView((open) => (open === "workspace" ? null : "workspace"))}
+            workspaceOpen={view === "workspace"}
+            stalledIds={stalledIds}
             onRename={(instanceId, newLabel) => updateInstance(instanceId, { label: newLabel })}
             onReorder={reorderInstances}
             onAddClick={() => setIsNewInstanceModalOpen(true)}
@@ -1014,11 +1074,47 @@ export function App() {
         <div className="relative flex min-w-0 flex-1 flex-col">
           {/* Covers the column; the terminals stay mounted underneath. Above MobileHome (z-10). */}
           {view !== null && (
-            <main className="absolute inset-0 z-20 bg-app">
-              {view === "needs" ? <NeedsYou needs={needs} onOpen={openPanel} onClose={closeView} /> : <HistoryView onClose={closeView} />}
+            <main className="absolute inset-0 z-20 flex flex-col bg-app">
+              <ViewTopbar
+                title={view === "needs" ? "Needs you" : view === "history" ? (historyParent?.label ?? "History") : "Workspace"}
+                mobile={
+                  isMobile
+                    ? { onBack: closeView, needCount: needs.length, onNeedsClick: openNeedsView, onSettingsClick: () => setSettingsOpen(true) }
+                    : undefined
+                }
+                inspector={isMobile ? undefined : { open: inspectorOpen, onToggle: toggleInspector }}
+              />
+              <div className="min-h-0 flex-1">
+                {view === "needs" ? (
+                  <NeedsYou needs={needs} onOpen={openPanel} onClose={closeView} />
+                ) : view === "history" ? (
+                  <HistoryView key={historyParent?.id ?? "all"} onClose={closeView} parent={historyParent} />
+                ) : (
+                  <MobileHome
+                    embedded
+                    instances={instances}
+                    agentStates={agentStates}
+                    stalledIds={stalledIds}
+                    prEvents={prEvents}
+                    onOpenInstance={(instanceId) => {
+                      if (instances.find((candidate) => candidate.id === instanceId)?.orchestrator !== undefined) {
+                        setWorkspaceView(instanceId, "board");
+                      }
+                      openSession(instanceId);
+                    }}
+                    onNewInstance={() => setIsNewInstanceModalOpen(true)}
+                    onSettingsClick={() => setSettingsOpen(true)}
+                    onDeleteRequest={setDeleteRequest}
+                    needs={needs}
+                    needCount={needs.length}
+                    onNeedsClick={openNeedsView}
+                    onHistoryClick={() => openHistoryView()}
+                  />
+                )}
+              </div>
             </main>
           )}
-          {!isMobile && activeInstance !== undefined && (
+          {!isMobile && activeInstance !== undefined && view === null && (
             <WorkspaceHeader
               label={activeInstance.label}
               agentState={agentStates[activeInstance.id]}
@@ -1028,10 +1124,11 @@ export function App() {
               onViewChange={(next) => setWorkspaceView(activeInstance.id, next)}
             />
           )}
-          {isMobile && mobileScreen === "terminal" && workspaceView !== undefined && view === null && activeInstance !== undefined && (
-            <div className="flex shrink-0 justify-center border-b border-border py-[6px]">
-              <ViewSwitch view={workspaceView} onViewChange={(next) => setWorkspaceView(activeInstance.id, next)} />
-            </div>
+          {sessionShown && (
+            <SessionTabs
+              value={detailsShown ? "details" : "terminal"}
+              onChange={(next) => setDetailsId(next === "details" ? activeInstanceId : null)}
+            />
           )}
           {/* bg-terminal only while there are terminals: the empty state sits on the app
               background. Only classes change here, the pool keeps its position in the tree. */}
@@ -1065,7 +1162,9 @@ export function App() {
               className={
                 panelChild !== undefined
                   ? `fixed bottom-0 right-0 top-0 z-40 flex min-w-0 flex-col bg-terminal shadow-modal ${
-                      isMobile ? "left-0" : panelWide ? "w-[96vw]" : "w-[min(790px,96vw)]"
+                      isMobile
+                        ? "left-0"
+                        : `overflow-hidden rounded-l-[16px] border border-border-strong ${panelWide ? "w-[96vw]" : "w-[min(790px,96vw)]"}`
                     }`
                   : isMobile && mobileScreen !== "terminal"
                     ? "hidden"
@@ -1076,6 +1175,7 @@ export function App() {
                 <SessionPanel
                   key={panelChild.id}
                   child={panelChild}
+                  parentName={instances.find((candidate) => candidate.id === panelChild.parentId)?.label}
                   entry={agentEntries[panelChild.id]}
                   restartPending={restartingInstanceIds.has(panelChild.id)}
                   isMobile={isMobile}
@@ -1110,8 +1210,9 @@ export function App() {
                     visible={
                       panelChild !== undefined
                         ? instance.id === panelChild.id
-                        : instance.id === activeInstanceId && view === null && !boardShown
+                        : instance.id === activeInstanceId && view === null && !boardShown && !detailsShown
                     }
+                    onActions={() => setActionsId(instance.id)}
                     zoomScope={panelChild?.id === instance.id ? "panel" : "main"}
                     theme={theme}
                     focusOnVisible={!isMobile && panelChild === undefined}
@@ -1120,8 +1221,29 @@ export function App() {
                   />
                 ))
               )}
+              {detailsShown && panelChild === undefined && activeInstance !== undefined && (
+                <DetailsTab key={activeInstance.id} instanceId={activeInstance.id}>
+                  <InspectorContent
+                    instance={activeInstance}
+                    liveStatus={activeLiveStatus}
+                    gitBranch={activeGitBranch}
+                    onUpdate={updateInstance}
+                    onDeleteRequest={setDeleteRequest}
+                    agentState={agentStates[activeInstance.id]}
+                    restartPending={restartingInstanceIds.has(activeInstance.id)}
+                    onRestartRequest={setRestartRequest}
+                    prEventsInfo={prEvents[activeInstance.id]}
+                    activeChildren={instances.filter((candidate) => candidate.parentId === activeInstance.id).length}
+                  />
+                </DetailsTab>
+              )}
               {panelChild !== undefined && isMobile && (
-                <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToPanel} />
+                <MobileKeyBar
+                  prefs={keyBarPrefs}
+                  onSendKey={sendKeyToPanel}
+                  onSwitch={() => setSwitcherOpen(true)}
+                  onActions={() => setActionsId(panelChild.id)}
+                />
               )}
             </div>
 
@@ -1136,7 +1258,8 @@ export function App() {
                   liveStatus={activeLiveStatus}
                   onOpen={openPanel}
                   onOpenTerminal={() => setWorkspaceView(activeOrchestrator.id, "terminal")}
-                  onOpenHistory={() => (isMobile ? openMobileView("history") : setView("history"))}
+                  onOpenHistory={() => openHistoryView(activeOrchestrator.id)}
+                  onOpenNeeds={openNeedsView}
                   // No confirmation: nothing is running, so there is no turn to cut.
                   onRestart={() => void runRestart(activeOrchestrator)}
                   restarting={restartingInstanceIds.has(activeOrchestrator.id)}
@@ -1149,6 +1272,7 @@ export function App() {
                 <MobileHome
                   instances={instances}
                   agentStates={agentStates}
+                  stalledIds={stalledIds}
                   prEvents={prEvents}
                   onOpenInstance={enterMobileTerminal}
                   onNewInstance={() => setIsNewInstanceModalOpen(true)}
@@ -1167,7 +1291,16 @@ export function App() {
         {/* Always a flex box so the inspector's own aside stretches to a bounded height and keeps
             its vertical scroll. The overlay starts under the 58 px header so the toggle stays
             reachable. */}
-        {!isMobile && activeInstance !== undefined && inspectorOpen && view === null && (
+        {!isMobile && inspectorOpen && view !== null && !(view === "history" && historyParent !== undefined && historyParent.id === activeInstanceId) && (
+          <div className={`flex min-h-0 ${isNarrowDesktop ? "absolute bottom-0 right-0 top-[58px] z-30 shadow-modal" : ""}`}>
+            <WorkspaceInspector
+              active={instances.length}
+              needCount={needs.length}
+              orchestrators={instances.filter((candidate) => candidate.orchestrator !== undefined).length}
+            />
+          </div>
+        )}
+        {!isMobile && activeInstance !== undefined && inspectorOpen && (view === null || (view === "history" && historyParent?.id === activeInstance.id)) && (
           <div
             className={`flex min-h-0 ${isNarrowDesktop ? "absolute bottom-0 right-0 top-[58px] z-20 shadow-modal" : ""}`}
           >
@@ -1187,8 +1320,23 @@ export function App() {
         )}
       </div>
 
-      {isMobile && mobileScreen === "terminal" && activeInstance !== undefined && view === null && !boardShown && panelChild === undefined && (
-        <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToActiveTerminal} />
+      {isMobile && sessionShown && !detailsShown && activeInstance !== undefined && panelChild === undefined && (
+        <MobileKeyBar
+          prefs={keyBarPrefs}
+          onSendKey={sendKeyToActiveTerminal}
+          onSwitch={() => setSwitcherOpen(true)}
+          onActions={() => setActionsId(activeInstance.id)}
+        />
+      )}
+
+      {switcherOpen && (
+        <SwitcherDialog
+          instances={instances}
+          currentId={panelChild?.id ?? activeInstanceId ?? ""}
+          onSelect={openSession}
+          onNewInstance={() => setIsNewInstanceModalOpen(true)}
+          onClose={() => setSwitcherOpen(false)}
+        />
       )}
 
       {isNewInstanceModalOpen && (
@@ -1207,7 +1355,8 @@ export function App() {
       {restartNoticeShown !== null && (
         <div
           role="status"
-          className={`fixed bottom-[16px] right-[16px] z-50 max-w-[360px] rounded-[8px] border border-border-strong bg-surface px-[12px] py-[8px] text-[12px] leading-[1.5] shadow-lg ${
+          // At the top on a phone: at the bottom it would cover the terminal's key bar.
+          className={`fixed bottom-[16px] right-[16px] z-50 max-w-[360px] rounded-[10px] border border-border-strong bg-surface px-[12px] py-[8px] text-[12px] leading-[1.5] shadow-[var(--shadow-2)] max-md:bottom-auto max-md:left-[16px] max-md:top-[16px] ${
             restartNoticeShown.tone === "ok" ? "text-txt-body" : restartNoticeShown.tone === "warn" ? "text-status-warn" : "text-diff-removed"
           }`}
         >
@@ -1219,7 +1368,7 @@ export function App() {
         <DeleteConfirmModal
           instance={deleteRequest}
           childCount={instances.filter((candidate) => candidate.parentId === deleteRequest.id).length}
-          cancelSession={deleteFromPanel}
+          cancelSession={deleteRequest.parentId !== undefined}
           onConfirm={confirmDelete}
           onClose={() => {
             setDeleteRequest(null);

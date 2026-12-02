@@ -52,6 +52,8 @@ export function LineIcon({ children }: { children: React.ReactNode }) {
 interface InstanceCardProps {
   instance: Instance;
   agentState?: AgentState;
+  // Idle past its orchestrator's threshold: shown instead of the hook's state.
+  stalled?: boolean;
   // Replaces the "provider · repo" line (the orchestrator's child summary).
   subtitle?: string;
   prEventsPending?: number;
@@ -60,7 +62,7 @@ interface InstanceCardProps {
   onLongPress: () => void;
 }
 
-export function InstanceCard({ instance, agentState, subtitle, prEventsPending, prEventsProvider, onOpen, onLongPress }: InstanceCardProps) {
+export function InstanceCard({ instance, agentState, stalled,subtitle, prEventsPending, prEventsProvider, onOpen, onLongPress }: InstanceCardProps) {
   // A worktree's own folder is named after the session, so the source repo is the useful name.
   const repo: string = worktreeLabel(instance)?.sourceName ?? instance.locationPath.split("/").filter(Boolean).pop() ?? instance.locationPath;
   const prBadge: string | null = prEventsBadgeText(prEventsPending);
@@ -123,7 +125,7 @@ export function InstanceCard({ instance, agentState, subtitle, prEventsPending, 
           PR {prBadge}
         </span>
       )}
-      {agentState !== undefined && <StatusLabel kind={agentState} showDot />}
+      {(stalled || agentState !== undefined) && <StatusLabel kind={stalled ? "stalled" : agentState!} showDot />}
       <LineIcon>
         <path d="m9 6 6 6-6 6" />
       </LineIcon>

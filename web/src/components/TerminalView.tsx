@@ -174,6 +174,8 @@ const terminalThemesByMode: Record<Theme, ITheme> = {
 };
 
 interface TerminalViewProps {
+  // Opens the "Session actions" menu from the desktop's floating bar.
+  onActions?: () => void;
   instance: Instance;
   visible: boolean;
   // Which saved zoom this terminal follows: "panel" while it sits in the side panel.
@@ -369,7 +371,7 @@ function ReconnectIndicator({ reason }: { reason: string }) {
 }
 
 export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(function TerminalView(
-  { instance, visible, zoomScope = "main", theme, focusOnVisible = true, suppressAutoFocus = false, awaitingAgentReady = false },
+  { instance, visible, zoomScope = "main", theme, focusOnVisible = true, suppressAutoFocus = false, awaitingAgentReady = false, onActions },
   forwardedRef
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1489,18 +1491,9 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   const surfacePaddingClassName: string = isMobile
     ? "px-[13px] py-[19px]"
     : `px-[26px] pb-[76px] ${zoomScope === "panel" ? "pt-[26px]" : "pt-[16px]"}`;
-  // Mobile keeps the component's own look; desktop is the V4 floating pair (38x32).
-  const zoomButtons = (
-    <TerminalZoomButtons
-      scope={activeScope}
-      fallbackFontSize={isMobile ? MOBILE_DEFAULT_FONT_SIZE : instance.fontSize}
-      className={
-        isMobile
-          ? undefined
-          : "min-h-[32px] min-w-[38px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft"
-      }
-    />
-  );
+  // The V4 floating buttons (38x32). On a phone they live in MobileKeyBar instead.
+  const floatingButtonClassName: string =
+    "min-h-[32px] min-w-[38px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft";
 
   return (
     <div className={`flex-1 min-h-0 flex-col ${visible ? "flex" : "hidden"}`}>
@@ -1558,7 +1551,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
             // without a higher z-index of our own this sibling button sits behind them and
             // never receives (or shows through) a click.
             className={`absolute right-[18px] z-10 flex h-[30px] w-[30px] items-center justify-center rounded-full border border-border-strong bg-surface text-txt-secondary shadow-lg ${
-              isMobile ? "bottom-[42px]" : "bottom-[64px]"
+              isMobile ? "bottom-[12px]" : "bottom-[64px]"
             }`}
           >
             ↓
@@ -1566,17 +1559,15 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         )}
         {!isMobile && (
           <div className="absolute bottom-[16px] right-[18px] z-10 flex gap-[3px] rounded-[10px] border border-border-strong bg-surface p-[3px] shadow-[var(--shadow-1)]">
-            {zoomButtons}
+            <TerminalZoomButtons scope={activeScope} fallbackFontSize={instance.fontSize} className={floatingButtonClassName} />
+            {onActions !== undefined && (
+              <button type="button" aria-label="Session actions" title="Session actions" onClick={onActions} className={floatingButtonClassName}>
+                ⋯
+              </button>
+            )}
           </div>
         )}
       </div>
-      {/* On a phone the zoom buttons get their own row under xterm instead of floating over its
-          last lines, where the agent's input sits. */}
-      {isMobile && (
-        <div className="flex h-[44px] shrink-0 items-center justify-end gap-[6px] px-[14px]" style={{ background: terminalThemesByMode[theme].background }}>
-          {zoomButtons}
-        </div>
-      )}
     </div>
   );
 });

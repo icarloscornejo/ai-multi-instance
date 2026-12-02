@@ -1,0 +1,133 @@
+import type { ReactNode } from "react";
+import { useActivity } from "./Board";
+import { onTabListKeyDown } from "./ExternalData";
+import { LineIcon } from "./InstanceCard";
+import { MetricRow, SectionHeader } from "./primitives";
+
+export type SessionTabKey = "terminal" | "details";
+
+const SESSION_TABS: { key: SessionTabKey; name: string }[] = [
+  { key: "terminal", name: "Terminal" },
+  { key: "details", name: "Details" },
+];
+
+// V4's .tabs bar above the terminal.
+export function SessionTabs({ value, onChange }: { value: SessionTabKey; onChange: (next: SessionTabKey) => void }) {
+  const index: number = SESSION_TABS.findIndex((tab) => tab.key === value);
+  return (
+    // A landmark: the bar sits between the header and main.
+    <nav aria-label="Session tabs" className="shrink-0">
+    <div
+      role="tablist"
+      aria-label="Session views"
+      onKeyDown={(event) => onTabListKeyDown(event, index, SESSION_TABS.length, (next) => onChange(SESSION_TABS[next].key))}
+      className="flex h-[43px] gap-[4px] border-b border-line bg-panel px-[15px]"
+    >
+      {SESSION_TABS.map((tab) => (
+        <button
+          key={tab.key}
+          type="button"
+          role="tab"
+          aria-selected={tab.key === value}
+          tabIndex={tab.key === value ? 0 : -1}
+          onClick={() => onChange(tab.key)}
+          className={`whitespace-nowrap border-b-2 px-[11px] py-[12px] text-[13px] leading-[normal] focus-visible:-outline-offset-2! ${
+            tab.key === value ? "border-ink font-[650] text-txt-primary" : "border-transparent text-txt-secondary"
+          }`}
+        >
+          {tab.name}
+        </button>
+      ))}
+    </div>
+    </nav>
+  );
+}
+
+// The Details tab's body: the inspector the caller passes in, then this session's activity.
+export function DetailsTab({ instanceId, children }: { instanceId: string; children: ReactNode }) {
+  const events = useActivity().filter((entry) => entry.sessionId === instanceId).slice(0, 10);
+  return (
+    <div
+      role="tabpanel"
+      aria-label="Details"
+      tabIndex={0}
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-[16px] overflow-auto bg-terminal p-[22px] *:shrink-0"
+    >
+      {children}
+      {events.length > 0 && (
+        <section className="flex flex-col gap-[9px] border-t border-border py-[15px] text-[13px] text-txt-primary">
+          <SectionHeader>Activity</SectionHeader>
+          {events.map((entry) => (
+            <p key={`${entry.at}-${entry.type}`}>
+              {new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })} · {entry.type}
+            </p>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+// The right column of the views that belong to no session.
+export function WorkspaceInspector({ active, needCount, orchestrators }: { active: number; needCount: number; orchestrators: number }) {
+  return (
+    <aside aria-label="Inspector" className="flex w-[286px] flex-none flex-col overflow-y-auto border-l border-border bg-panel2 p-[22px_18px]">
+      <h2 className="mb-[18px] text-[14px] font-[650] tracking-[-.28px] text-txt-bright">Workspace</h2>
+      <section className="flex flex-col gap-[9px] border-t border-border py-[15px]">
+        <SectionHeader>Sessions</SectionHeader>
+        <MetricRow label="Active" value={`${active}`} />
+        <MetricRow label="Needs you" value={`${needCount}`} />
+        <MetricRow label="Orchestrators" value={`${orchestrators}`} />
+      </section>
+    </aside>
+  );
+}
+
+const topbarButton: string =
+  "flex min-h-[38px] shrink-0 items-center justify-center gap-[4px] rounded-sm border border-transparent bg-transparent px-[11px] py-[8px] text-[13px] leading-[normal] text-txt-primary hover:bg-soft max-md:min-h-[40px]";
+
+interface ViewTopbarProps {
+  title: string;
+  // Phone only.
+  mobile?: { onBack: () => void; needCount: number; onNeedsClick: () => void; onSettingsClick: () => void };
+  // Desktop only.
+  inspector?: { open: boolean; onToggle: () => void };
+}
+
+// V4's .topbar for Workspace, Needs you and History.
+export function ViewTopbar({ title, mobile, inspector }: ViewTopbarProps) {
+  return (
+    // Not a header element: it can sit inside main, where a banner landmark is not allowed.
+    <div className="flex min-h-[58px] shrink-0 items-center gap-[12px] border-b border-line bg-panel px-[20px] max-md:gap-[6px] max-md:px-[12px]">
+      {mobile && (
+        <button type="button" aria-label="Back" onClick={mobile.onBack} className={topbarButton}>
+          <LineIcon>
+            <path d="m15 6-6 6 6 6" />
+          </LineIcon>
+        </button>
+      )}
+      <span className="min-w-0 flex-1 truncate text-[14px] font-[650] text-txt-bright">{title}</span>
+      {mobile && (
+        <>
+          <button type="button" aria-label={`Needs you, ${mobile.needCount} sessions`} onClick={mobile.onNeedsClick} className={topbarButton}>
+            <LineIcon>
+              <path d="M3 5h18v14H3zM3 13h5l2 3h4l2-3h5" />
+            </LineIcon>
+            {mobile.needCount}
+          </button>
+          <button type="button" aria-label="Settings" onClick={mobile.onSettingsClick} className={topbarButton}>
+            ⚙
+          </button>
+        </>
+      )}
+      {inspector && (
+        <button type="button" aria-label="Inspector" title="Inspector" aria-expanded={inspector.open} onClick={inspector.onToggle} className={topbarButton}>
+          <LineIcon>
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M15 4v16" />
+          </LineIcon>
+        </button>
+      )}
+    </div>
+  );
+}

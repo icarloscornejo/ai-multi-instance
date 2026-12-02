@@ -17,6 +17,8 @@ import { Button, IconButton, MetricRow, SectionHeader, StatusLabel } from "./pri
 
 interface SessionPanelProps {
   child: Instance;
+  // The orchestrator's name.
+  parentName?: string;
   entry: AgentStatesResponse[string] | undefined;
   restartPending: boolean;
   isMobile: boolean;
@@ -53,11 +55,10 @@ function Section({ title, children }: { title: string; children: ReactNode }): R
 // so there is never a second socket: the other tabs only hide it. Keyed by child id: nothing
 // carries over on j and k.
 export function SessionPanel(props: SessionPanelProps) {
-  const { child, entry, restartPending, isMobile, onStep, onClose } = props;
+  const { child, entry, restartPending, isMobile, onStep, onClose, parentName } = props;
   const { liveStatus, gitBranch } = useLiveStatus(child.id, true);
   const { data, unreachable } = useSessionData(child.id);
   const [chosenTab, setChosenTab] = useState<string>(TERMINAL);
-  const [parentName, setParentName] = useState<string | null>(null);
   const [confirmDetach, setConfirmDetach] = useState<boolean>(false);
   const [detachError, setDetachError] = useState<string | null>(null);
   const [detaching, setDetaching] = useState<boolean>(false);
@@ -69,19 +70,6 @@ export function SessionPanel(props: SessionPanelProps) {
   useEffect(() => {
     titleRef.current?.focus();
   }, []);
-
-  // Only the orchestrator's name, read once: the panel is not given it.
-  useEffect(() => {
-    const controller = new AbortController();
-    api
-      .listInstances(controller.signal)
-      .then((instances) => setParentName(instances.find((one) => one.id === child.parentId)?.label ?? null))
-      .catch((error: Error) => {
-        // The subtitle just stays without it.
-        if (!controller.signal.aborted) console.warn("Could not read the orchestrator's name", error);
-      });
-    return () => controller.abort();
-  }, [child.parentId]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -241,7 +229,7 @@ export function SessionPanel(props: SessionPanelProps) {
           </h2>
           <div className="mt-[6px] text-[12px] text-txt-secondary">
             {child.label}
-            {parentName !== null && ` · ${parentName}`}
+            {parentName !== undefined && ` · ${parentName}`}
           </div>
           <div className="mt-[7px] flex flex-wrap items-center gap-[10px] text-[12px] text-txt-secondary">
             {status === "none" ? <span>No status</span> : <StatusLabel kind={STATUS_WORDS[status] as StatusKind} showDot />}

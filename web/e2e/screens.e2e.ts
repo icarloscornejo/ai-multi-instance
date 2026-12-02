@@ -473,16 +473,17 @@ for (const viewport of PHONE_VIEWPORTS) {
       await openMobileTerminalOnly(page, stub);
 
       // The header's Settings glyph is narrower than the target by design (V4: 32x40).
-      for (const title of ["Back", "Inspector", "Switch instance", "Session actions"]) {
+      // The key bar holds A−, A+, the keys, ▤ and ⋯ in one row: the V4 chips are 27 to 32 wide.
+      for (const [title, minimumWidth] of [["Back", TOUCH_TARGET_PX], ["Inspector", TOUCH_TARGET_PX], ["Switch instance", 27], ["Session actions", 27]] as const) {
         const box = await sizeOf(page.getByTitle(title));
-        expect(box.width, `${title} width`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
+        expect(box.width, `${title} width`).toBeGreaterThanOrEqual(minimumWidth);
         expect(box.height, `${title} height`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
       }
       const zoomOut = page.getByTitle("Decrease text size (Cmd -)").filter({ visible: true });
       const zoomIn = page.getByTitle("Increase text size (Cmd +)").filter({ visible: true });
       for (const control of [zoomOut, zoomIn]) {
         const box = await sizeOf(control);
-        expect(box.width).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
+        expect(box.width).toBeGreaterThanOrEqual(27);
         expect(box.height).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
       }
       await expect(page.getByTitle("Escape")).toBeVisible();
