@@ -83,6 +83,28 @@ remote access. It is stored hashed, it guards both the page and the live
 terminal connection, and the named tunnel refuses public requests if the
 password ever goes away.
 
+## Screen tests
+
+Playwright renders the real web app against a mocked API and a stub terminal
+socket (no server, no tmux) at eight sizes, light and dark. It starts its own
+Vite on port 5199 (`E2E_PORT` to change it) and never touches your running
+dashboard.
+
+```sh
+cd web
+npx playwright install chromium   # once, downloads the headless browser
+npm run e2e                       # run the suite
+npm run e2e -- --update-snapshots # accept new screenshots after a visual change
+E2E_PRINT_AXE=1 npm run e2e       # print the accessibility rule ids to paste
+                                  # into web/e2e/axe-baseline.json
+```
+
+Screenshot baselines are macOS renders (`*-darwin.png`); regenerate them on
+another OS. The axe file records the rules that fail today per screen, theme
+and width: a new failing rule fails the run, fixing one only shortens the list.
+It compares rule ids, so more failing elements under a rule already listed
+are not caught.
+
 ## Learn more
 
 - [Services and remote access](docs/services-and-remote.md): the `midev`

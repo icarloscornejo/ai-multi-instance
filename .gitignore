@@ -2,6 +2,8 @@ node_modules/
 data/
 web/dist/
 web/dist-staging/
+web/test-results/
+web/playwright-report/
 .update-state/
 *.log
 .DS_Store
