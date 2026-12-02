@@ -7,8 +7,7 @@ import { BranchSearchModal, type SourceSelection } from "./BranchSearchModal";
 import { ResumeSessionModal } from "./ResumeSessionModal";
 import { btnGhost, btnPrimary, errorTextClassName, fieldLabelClassName, hintTextClassName, inputClassName, inputErrorClassName } from "../ui";
 import { previewCommand, PROVIDER_OPTIONS } from "../providerOptions";
-import { draftFromConfig, parseOrchestratorDraft, type OrchestratorDraft } from "../orchestratorConfig";
-import { OrchestratorFields } from "./OrchestratorFields";
+import { draftFromConfig, parseOrchestratorDraft } from "../orchestratorConfig";
 
 const EFFORT_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Default" },
@@ -53,9 +52,9 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
   const [effort, setEffort] = useState<string>(initialProvider === "claude" ? "high" : "");
   const [shellOnly, setShellOnly] = useState<boolean>(false);
   const [isOrchestrator, setIsOrchestrator] = useState<boolean>(false);
-  const [orchestratorDraft, setOrchestratorDraft] = useState<OrchestratorDraft>(() => draftFromConfig());
-  // A shell has no agent to orchestrate with, so the option and its values are ignored there.
-  const orchestrator = isOrchestrator && !shellOnly ? parseOrchestratorDraft(orchestratorDraft) : null;
+  // A shell has no agent to orchestrate with, so the option is ignored there. The orchestrator
+  // settings are not shown: every orchestrator starts with the defaults.
+  const orchestrator = isOrchestrator && !shellOnly ? parseOrchestratorDraft(draftFromConfig()) : null;
   const orchestratorInvalid: boolean = orchestrator !== null && "error" in orchestrator;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -334,12 +333,6 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
           <input type="checkbox" checked={isOrchestrator && !shellOnly} disabled={shellOnly} onChange={(event) => setIsOrchestrator(event.target.checked)} />
           Orchestrator
         </label>
-        {orchestrator !== null && (
-          <>
-            <OrchestratorFields draft={orchestratorDraft} onChange={setOrchestratorDraft} />
-            {"error" in orchestrator && <div className={errorTextClassName}>{orchestrator.error}</div>}
-          </>
-        )}
 
         {!shellOnly && (
           <div className="border-t border-border pt-[14px]">

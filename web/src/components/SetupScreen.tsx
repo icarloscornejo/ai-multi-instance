@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -20,7 +20,6 @@ import { api, ApiError } from "../api";
 import { useModalEscapeStack } from "./Modal";
 import { NotificationsSection } from "./NotificationsSection";
 import { copyText } from "./Sidebar";
-import { SegmentedControl } from "./primitives";
 import { PROVIDER_OPTIONS } from "../providerOptions";
 import {
   gitlabTokenEnvFromRows,
@@ -28,13 +27,13 @@ import {
   validateGitlabTokenEnvRows,
   type GitlabTokenEnvRow,
 } from "../gitlabTokenEnv";
-import type { ThemePreference } from "../theme";
 import { KEY_BAR_CATALOG, reorderById, type KeyBarPref } from "../keyBar";
 import type { AgentProvider, DashboardConfig, TunnelPhase, TunnelStatus } from "../types";
 import {
   btnGhost,
   btnOutline,
   btnPrimary,
+  btnSecondary,
   errorTextClassName,
   hintTextClassName,
   inputClassName,
@@ -45,22 +44,6 @@ import {
 const PANEL_CLASS_NAME: string =
   "flex flex-col overflow-hidden rounded-lg border border-border bg-surface [&>*]:px-[12px] [&>*]:py-[9px] [&>*+*]:border-t [&>*+*]:border-border";
 
-const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-  { value: "system", label: "System" },
-];
-
-const SHORTCUTS: [keys: string, action: string][] = [
-  ["Ctrl+Shift+.", "Leave the terminal"],
-  ["F2", "Rename the focused sidebar row"],
-  ["Alt+Up / Alt+Down", "Move the focused instance"],
-  ["N", "Open the oldest item that needs you"],
-  ["/", "Search the board"],
-  ["J / K", "Next or previous session in the side panel"],
-  ["Esc", "Close the side panel or dialog"],
-];
-
 interface SetupScreenProps {
   initialLocations?: string[];
   initialEnabledProviders?: AgentProvider[];
@@ -68,10 +51,6 @@ interface SetupScreenProps {
   initialGitlabTokenEnv?: Record<string, string>;
   onConfigured: (config: DashboardConfig) => void;
   onClose?: () => void;
-  // Settings only (never first-run setup); the rail's quick toggle stays binary on desktop
-  showThemePicker?: boolean;
-  themePreference?: ThemePreference;
-  onThemePreferenceChange?: (preference: ThemePreference) => void;
   // Mobile only: desktop never renders this section
   showKeyBarPicker?: boolean;
   keyBarPrefs?: KeyBarPref[];
@@ -633,9 +612,6 @@ export function SetupScreen({
   initialGitlabTokenEnv,
   onConfigured,
   onClose,
-  showThemePicker = false,
-  themePreference,
-  onThemePreferenceChange,
   showKeyBarPicker = false,
   keyBarPrefs,
   onKeyBarPrefsChange,
@@ -845,7 +821,7 @@ export function SetupScreen({
             </h1>
             <p className="text-[12.5px] leading-[1.6] text-txt-secondary">
               {onClose !== undefined
-                ? "Manage locations, agents, appearance and access."
+                ? "Manage access, locations and agents."
                 : "Choose where sessions can open and which agents are available."}
             </p>
           </div>
@@ -888,26 +864,16 @@ export function SetupScreen({
             </section>
 
             <div className="mt-[4px] flex min-w-0 flex-col gap-[32px] min-[768px]:mt-0">
-            {showThemePicker && themePreference !== undefined && onThemePreferenceChange !== undefined && (
-              <section className="flex flex-col items-start gap-[10px]">
-                <h2 className="text-[15px] font-semibold text-txt-bright">Appearance</h2>
-                <SegmentedControl label="Appearance" options={THEME_OPTIONS} value={themePreference} onChange={onThemePreferenceChange} />
-              </section>
-            )}
-
-            {!isMobile && onClose !== undefined && (
-              <section aria-labelledby="keyboard-shortcuts-title" className="flex flex-col gap-[10px]">
-                <h2 id="keyboard-shortcuts-title" className="text-[15px] font-semibold text-txt-bright">Keyboard shortcuts</h2>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-[14px] gap-y-[6px] text-[12px] text-txt-secondary">
-                  {SHORTCUTS.map(([keys, action]) => (
-                    <Fragment key={keys}>
-                      <dt>
-                        <kbd className="font-mono text-txt-bright">{keys}</kbd>
-                      </dt>
-                      <dd>{action}</dd>
-                    </Fragment>
-                  ))}
-                </dl>
+            {showAccess && (
+              <section className="flex flex-col gap-[10px]">
+                <h2 className="text-[15px] font-semibold text-txt-bright">Access</h2>
+                {/* Each block hides itself (LAN until its address loads), so the divider and
+                    padding live on the children, not on fixed slots. */}
+                <div className={PANEL_CLASS_NAME + " [&>*]:py-[14px]"}>
+                  <LanAccessSection />
+                  <TunnelSection />
+                  <SessionsSection />
+                </div>
               </section>
             )}
 
@@ -978,6 +944,8 @@ export function SetupScreen({
             </div>
             </section>
 
+            {onClose !== undefined && <NotificationsSection panelClassName={PANEL_CLASS_NAME} />}
+
             {initialGitlabTokenEnv !== undefined && (
               <section className="flex flex-col gap-[10px]">
                 <div className="flex flex-col gap-[4px]">
@@ -1024,25 +992,10 @@ export function SetupScreen({
                   <button
                     type="button"
                     onClick={() => setGitlabRows((previous) => [...previous, { host: "", envName: "" }])}
-                    className={`${btnOutline} self-start`}
+                    className={`${btnSecondary} self-start`}
                   >
                     Add GitLab host
                   </button>
-                </div>
-              </section>
-            )}
-
-            {onClose !== undefined && <NotificationsSection panelClassName={PANEL_CLASS_NAME} />}
-
-            {showAccess && (
-              <section className="flex flex-col gap-[10px]">
-                <h2 className="text-[15px] font-semibold text-txt-bright">Access</h2>
-                {/* Each block hides itself (LAN until its address loads), so the divider and
-                    padding live on the children, not on fixed slots. */}
-                <div className={PANEL_CLASS_NAME + " [&>*]:py-[14px]"}>
-                  <LanAccessSection />
-                  <TunnelSection />
-                  <SessionsSection />
                 </div>
               </section>
             )}

@@ -71,23 +71,19 @@ async function openDelete(page: Page): Promise<Locator> {
 test.describe("orchestrator", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("creates with the defaults and the optional values, with no way to launch children", async ({ page }) => {
+  test("creates with the defaults, shows no settings fields and has no way to launch children", async ({ page }) => {
     const { posts } = await boot(page);
     const dialog = await openNewInstance(page);
     await dialog.getByPlaceholder("instance-name").fill("lead");
     await dialog.getByLabel("Orchestrator", { exact: true }).check();
-    await expect(dialog.getByLabel("Idle threshold (minutes)")).toHaveValue("10");
-    await expect(dialog.getByLabel("History retention (days)")).toHaveValue("30");
+    for (const label of ["Idle threshold (minutes)", "History retention (days)", "Max children", "Jira projects"]) {
+      await expect(dialog.getByLabel(label)).toHaveCount(0);
+    }
     await expect(dialog.getByRole("button", { name: /child/i })).toHaveCount(0);
-
-    await dialog.getByLabel("Max children").fill("0");
-    await expect(dialog.getByRole("button", { name: "Launch" })).toBeDisabled();
-    await dialog.getByLabel("Max children").fill("3");
-    await dialog.getByLabel("Jira projects").fill("MI, ACT");
     await dialog.getByRole("button", { name: "Launch" }).click();
 
     await expect.poll(() => posts.length).toBe(1);
-    expect(posts[0].orchestrator).toEqual({ config: { idleThresholdMinutes: 10, historyRetentionDays: 30, maxChildren: 3, jiraProjects: ["MI", "ACT"] } });
+    expect(posts[0].orchestrator).toEqual({ config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } });
     expect(posts[0]).not.toHaveProperty("parentId");
   });
 
@@ -96,29 +92,21 @@ test.describe("orchestrator", () => {
     const dialog = await openNewInstance(page);
     await dialog.getByPlaceholder("instance-name").fill("lead");
     await dialog.getByLabel("Orchestrator", { exact: true }).check();
-    await dialog.getByLabel("Max children").fill("0");
     await dialog.getByLabel("Open shell only").check();
     await dialog.getByRole("button", { name: "Launch" }).click();
     await expect.poll(() => posts.length).toBe(1);
     expect(posts[0]).not.toHaveProperty("orchestrator");
   });
 
-  test("edits the settings, can clear an optional value and offers no flag toggle", async ({ page }) => {
-    const { requests } = await boot(page);
+  test("the inspector shows no orchestrator settings and offers no flag toggle", async ({ page }) => {
+    await boot(page);
     await page.getByText("boss", { exact: true }).first().click();
-    await expect(page.getByLabel("Max children")).toHaveValue("4");
+    await expect(page.getByRole("button", { name: /Delete instance/ })).toBeVisible();
     await expect(page.getByLabel("Orchestrator", { exact: true })).toHaveCount(0);
-    const save = page.getByRole("button", { name: "Save orchestrator" });
-    await expect(save).toBeDisabled();
-    await page.getByLabel("History retention (days)").fill("0");
-    await expect(save).toBeDisabled();
-    await page.getByLabel("History retention (days)").fill("7");
-    await page.getByLabel("Max children").fill("");
-    await save.click();
-
-    await expect.poll(() => requests.length).toBe(1);
-    expect(requests[0].body).toEqual({ orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 7 } } });
-    await expect(page.getByLabel("Max children")).toHaveValue("");
+    for (const label of ["Idle threshold (minutes)", "History retention (days)", "Max children", "Jira projects"]) {
+      await expect(page.getByLabel(label)).toHaveCount(0);
+    }
+    await expect(page.getByRole("button", { name: "Save orchestrator" })).toHaveCount(0);
   });
 
   for (const [choice, query] of [["Close them", "?children=close"], ["Detach them", "?children=detach"]] as const) {
@@ -143,11 +131,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test.describe(`${viewport.width} ${theme}`, () => {
       test.use({ viewport });
 
-      test("New instance with the orchestrator fields", async ({ page }) => {
+      test("New instance with the orchestrator option", async ({ page }) => {
         await boot(page, theme);
         const dialog = await openNewInstance(page);
         await dialog.getByLabel("Orchestrator", { exact: true }).check();
-        await dialog.getByLabel("History retention (days)").scrollIntoViewIfNeeded();
+        await dialog.getByRole("button", { name: "Launch" }).scrollIntoViewIfNeeded();
         await expect(page).toHaveScreenshot(`mi22-new-orchestrator-${viewport.width}-${theme}.png`);
       });
 

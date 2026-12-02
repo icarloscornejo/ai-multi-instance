@@ -130,7 +130,7 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
       await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Locations" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
-      // Appearance and Notifications are Settings-only sections.
+      // Notifications is a Settings-only section; Appearance lives in the footer, not here.
       await expect(page.getByRole("group", { name: "Appearance" })).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(0);
     },
@@ -161,10 +161,7 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
         settingsButton(page, width).click(),
       ]);
       await expect(page.getByRole("heading", { name: "Your workspace" })).toBeVisible();
-      const appearance = page.getByRole("group", { name: "Appearance" });
-      await expect(appearance.getByRole("button", { name: "Light" })).toBeVisible();
-      await expect(appearance.getByRole("button", { name: "Dark" })).toBeVisible();
-      await expect(appearance.getByRole("button", { name: "System" })).toBeVisible();
+      await expect(page.getByRole("group", { name: "Appearance" })).toHaveCount(0);
       // Helper keys are mobile-only and the ai.local-only Access section is absent on this host.
       await expect(page.getByRole("heading", { name: "Helper keys" })).toHaveCount(isMobileWidth(width) ? 1 : 0);
       await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(1);
@@ -420,18 +417,6 @@ async function openSettings(page: Page, width: number, theme: Theme): Promise<vo
   await waitForMainLoaded(page);
   await settingsButton(page, width).click();
   await expect(page.getByRole("heading", { name: "Your workspace" })).toBeVisible();
-}
-
-for (const width of [1280, 390]) {
-  test(`settings appearance choice applies and persists ${width}`, async ({ page }) => {
-    await openSettings(page, width, "light");
-    const appearance = page.getByRole("group", { name: "Appearance" });
-    await expect(appearance.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
-    await appearance.getByRole("button", { name: "Dark" }).click();
-    await expect(appearance.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator("html")).not.toHaveClass(/\blight\b/);
-    expect(await page.evaluate(() => localStorage.getItem("ccdash.theme"))).toBe("dark");
-  });
 }
 
 test("settings recovers from removing the last location", async ({ page }) => {

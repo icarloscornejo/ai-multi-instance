@@ -16,8 +16,6 @@ import { restartBlockReason } from "../restartAction";
 import { PrEventsControl } from "./PrEventsControl";
 import { MetricRow, SectionHeader } from "./primitives";
 import { worktreeLabel } from "../worktreeLabel";
-import { draftFromConfig } from "../orchestratorConfig";
-import { OrchestratorSettings } from "./OrchestratorFields";
 import { agentStateLabel } from "../agentState";
 import { isStopped } from "./Board";
 
@@ -259,16 +257,6 @@ export function InspectorContent({
           </div>
         )}
       </Section>
-
-      {instance.orchestrator !== undefined && (
-        <Section title="Orchestrator">
-          <OrchestratorSettings
-            key={`${instance.id}:${JSON.stringify(draftFromConfig(instance.orchestrator.config))}`}
-            config={instance.orchestrator.config}
-            onSave={(config) => onUpdate(instance.id, { orchestrator: { config } })}
-          />
-        </Section>
-      )}
 
       <Section title="Location">
         <div className="flex items-start gap-[8px]">

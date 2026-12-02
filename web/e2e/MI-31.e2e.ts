@@ -128,12 +128,11 @@ test("the exit shortcut leaves the terminal without typing, plain Tab still goes
   expect(world.keys).toEqual(["\t"]);
 });
 
-test("Settings lists the shortcuts", async ({ page }) => {
+test("Settings no longer lists the shortcuts", async ({ page }) => {
   await openApp(page);
   await button(page, "Settings").click();
-  const section: Locator = page.getByRole("region", { name: "Keyboard shortcuts" });
-  for (const text of ["Ctrl+Shift+.", "Leave the terminal", "F2", "Alt+Up"]) await expect(section).toContainText(text);
-  await scan(page, 'section[aria-labelledby="keyboard-shortcuts-title"]');
+  await expect(page.getByRole("heading", { name: "Your workspace" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Keyboard shortcuts" })).toHaveCount(0);
 });
 
 test("first run Setup has no shortcut list", async ({ page }) => {
