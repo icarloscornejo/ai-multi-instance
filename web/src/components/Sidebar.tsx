@@ -3,34 +3,23 @@ import {
   PROVIDER_DEFAULT_COMMANDS,
   PROVIDER_LABELS,
   describeLiveStatus,
+  formatAge,
   formatCompactNumber,
   formatLongResetTime,
+  formatReview,
   formatShortResetTime,
+  formatUpstream,
+  upstreamFor,
 } from "../liveStatusFormatting";
 import type { AgentState, Instance, LiveStatus, PrEventsResponse, UpdateInstancePayload } from "../types";
-import { BranchGitLine } from "./BranchGitLine";
+import type { StatusKind } from "../ui";
 import { ExternalData } from "./ExternalData";
 import { useSessionData } from "../hooks/useSessionData";
 import { prEventsHeading } from "../prEvents";
 import { restartBlockReason } from "../restartAction";
 import { PrEventsControl } from "./PrEventsControl";
-import { MetricRow, SectionHeader } from "./primitives";
-import { worktreeLabel } from "../worktreeLabel";
-import { agentStateLabel } from "../agentState";
+import { Button, MetricRow, SectionHeader, StatusLabel } from "./primitives";
 import { isStopped } from "./Board";
-
-// A deep path must not push its lines past the narrow phone sheet.
-const MAX_TREE_INDENT_DEPTH = 6;
-
-// Splits an absolute path into indented tree lines so long paths read top-to-bottom
-// instead of wrapping mid-word in the narrow sidebar.
-function pathToTreeLines(path: string): { text: string; depth: number }[] {
-  const segments: string[] = path.split("/").filter((segment) => segment !== "");
-  return [
-    { text: "/", depth: 0 },
-    ...segments.map((segment, index) => ({ text: `└ ${segment}`, depth: index + 1 })),
-  ];
-}
 
 interface SidebarProps {
   instance: Instance;
@@ -52,7 +41,7 @@ interface SidebarProps {
 
 function Section({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   return (
-    <section className={`flex flex-col gap-[10px] break-words border-t border-border pt-[12px] first:border-t-0 first:pt-0 ${className}`.trim()}>
+    <section className={`flex flex-col gap-[9px] break-words border-t border-border py-[15px] ${className}`.trim()}>
       <SectionHeader>{title}</SectionHeader>
       {children}
     </section>
@@ -134,8 +123,26 @@ function CopyButton({ value, title }: { value: string; title: string }) {
   );
 }
 
+// The V4 writes where a session runs as "folder / repo", plus "/ worktree" for a worktree. The
+// full path stays in the tooltip and the copy button.
+function shortLocation(instance: Instance): string {
+  const path: string = instance.worktree?.sourcePath ?? instance.locationPath;
+  const parts: string[] = path.split("/").filter((segment) => segment !== "").slice(-2);
+  return [...parts, ...(instance.worktree !== undefined ? ["worktree"] : [])].join(" / ") || "/";
+}
+
+// A MetricRow whose value is more than text (a copy button, a link, a colored word).
+function GitRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-[8px] text-[12px] leading-[15px]">
+      <span className="text-txt-secondary">{label}</span>
+      <span className="flex min-w-0 items-center gap-[6px] break-all text-right font-bold text-txt-bright">{children}</span>
+    </div>
+  );
+}
+
 // The inspector's sections, shared by the desktop sidebar and the phone settings sheet so both
-// follow the same rules. The caller supplies the container (and its gap).
+// follow the same rules.
 export function InspectorContent({
   instance,
   liveStatus,
@@ -163,7 +170,6 @@ export function InspectorContent({
   // "No agent" / "no data" answers carry the pane's branch too, so it keeps following checkouts
   // made with no agent running.
   const liveBranch: string | undefined = liveStatus?.branch ?? undefined;
-  const worktreeInfo = worktreeLabel(instance);
   const view = describeLiveStatus(liveStatus, instance.provider);
   const dimmed: string = view.kind === "data" && view.stale ? " opacity-60" : "";
   const limitsDimmed: string = view.kind === "data" && view.limitsStale ? " opacity-60" : "";
@@ -202,28 +208,44 @@ export function InspectorContent({
     }
   }
 
+  const statusKind: StatusKind | null = isStopped(liveStatus) ? "stopped" : (agentState ?? null);
+  const upstream = displayedBranch === null ? null : upstreamFor(liveStatus, displayedBranch);
+  let remote: { text: string; colorClass: string } | null = null;
+  if (upstream !== null) {
+    // The V4's two words for the common cases; ahead, behind and gone keep their detail.
+    const formatted = formatUpstream(upstream);
+    const text: string =
+      upstream.state === "unpublished" ? "Local" : formatted.text === "up to date" ? "Pushed" : formatted.text;
+    remote = { text, colorClass: formatted.colorClass === "text-txt-secondary" ? "" : formatted.colorClass };
+  }
+  const review = upstream === null || liveStatus?.review === undefined ? null : formatReview(liveStatus.review);
+
   return (
-    <>
-      {showHeading && <div className="break-words text-[13px] font-bold text-txt-bright">{instance.label}</div>}
+    // Its own column so the caller's gap does not open space between the bordered sections.
+    <div className="flex shrink-0 flex-col text-[13px] leading-[normal] text-txt-primary">
+      {showHeading && (
+        <h2 className="mb-[18px] text-[14px] font-[650] tracking-[-.28px] text-txt-bright">
+          {instance.orchestrator !== undefined ? "Orchestrator details" : "Instance details"}
+        </h2>
+      )}
 
       <Section title="Session">
-        {instance.orchestrator !== undefined && (
-          <>
-            <div className="text-[12px] text-txt-body">
-              {isStopped(liveStatus) ? "Stopped" : agentStateLabel(agentState) || "No status"}
-              <span className="text-txt-secondary"> · since {new Date(instance.createdAt).toLocaleDateString()}</span>
-            </div>
-            <MetricRow
-              label="Capacity"
-              value={maxChildren === undefined ? `${activeChildren} active` : `${activeChildren} of ${maxChildren}`}
-              meterFraction={maxChildren === undefined ? undefined : activeChildren / maxChildren}
-            />
-          </>
+        {statusKind !== null && (
+          <div className="flex">
+            <StatusLabel kind={statusKind} showDot />
+          </div>
         )}
         <MetricRow label="Provider" value={PROVIDER_LABELS[instance.provider]} />
         {view.kind === "data" && view.runningProvider !== null && (
           <div className="text-[11px] text-status-warn">Running: {PROVIDER_LABELS[view.runningProvider]}</div>
         )}
+        {live !== null && (live.model !== undefined || live.effort !== undefined) && (
+          <div className={`flex flex-col gap-[9px]${dimmed}`}>
+            {live.model !== undefined && <MetricRow label="Model" value={live.model} />}
+            {live.effort !== undefined && <MetricRow label="Effort" value={live.effort} />}
+          </div>
+        )}
+        <MetricRow label="Uptime" value={formatAge(instance.createdAt).replace(" ago", "")} />
         <input
           aria-label="Command"
           className="note-field font-mono text-[12px] text-txt-body"
@@ -236,12 +258,6 @@ export function InspectorContent({
             })
           }
         />
-        {live !== null && (live.model !== undefined || live.effort !== undefined) && (
-          <div className={`flex flex-col gap-[10px]${dimmed}`}>
-            {live.model !== undefined && <MetricRow label="Model" value={live.model} />}
-            {live.effort !== undefined && <MetricRow label="Effort" value={live.effort} />}
-          </div>
-        )}
         {/* With no metrics there is no Provider status section to carry the age, but a stale reading must stay visible. */}
         {view.kind === "data" && !hasProviderRows && view.stale && view.updatedAgo !== null && (
           <div className="text-[11px] text-status-warn">Updated {view.updatedAgo}</div>
@@ -258,39 +274,54 @@ export function InspectorContent({
         )}
       </Section>
 
+      {instance.orchestrator !== undefined && (
+        <Section title="Capacity">
+          <MetricRow
+            label="Active children"
+            value={maxChildren === undefined ? `${activeChildren}` : `${activeChildren} / ${maxChildren}`}
+            meterFraction={maxChildren === undefined ? undefined : activeChildren / maxChildren}
+          />
+        </Section>
+      )}
+
       <Section title="Location">
         <div className="flex items-start gap-[8px]">
-          <div className="min-w-0 flex-1 font-mono text-[11px] leading-[1.5] text-txt-secondary">
-            {pathToTreeLines(instance.locationPath).map((line, index) => (
-              <div key={index} className="break-all" style={{ paddingLeft: Math.min(line.depth, MAX_TREE_INDENT_DEPTH) * 10 }}>
-                {line.text}
-              </div>
-            ))}
+          <div title={instance.locationPath} className="min-w-0 flex-1 font-mono text-[13px] text-txt-primary">
+            {shortLocation(instance)}
           </div>
           <CopyButton value={instance.locationPath} title="Copy location path" />
         </div>
-        {worktreeInfo !== null && (
-          <div className="text-[11px] text-txt-secondary">
-            Worktree of {worktreeInfo.sourceName} ({worktreeInfo.branch})
-          </div>
-        )}
         {displayedBranch !== null && (
-          <div>
-            <div className="mb-[4px] flex items-center justify-between text-[12px] text-txt-secondary">
-              Branch
-              <CopyButton value={displayedBranch} title="Copy branch name" />
-            </div>
-            <div className="font-mono text-[12px] text-txt-bright">
-              {displayedBranch}
-              {(liveStatus?.gitAdded ?? 0) + (liveStatus?.gitRemoved ?? 0) > 0 && (
-                <span>
-                  {" "}
-                  (+{liveStatus?.gitAdded ?? 0} -{liveStatus?.gitRemoved ?? 0})
-                </span>
-              )}
-            </div>
-            <BranchGitLine liveStatus={liveStatus} branch={displayedBranch ?? undefined} sizeClass="text-[11px]" />
-          </div>
+          <GitRow label="Branch">
+            {displayedBranch}
+            {(liveStatus?.gitAdded ?? 0) + (liveStatus?.gitRemoved ?? 0) > 0 &&
+              ` (+${liveStatus?.gitAdded ?? 0} -${liveStatus?.gitRemoved ?? 0})`}
+            <CopyButton value={displayedBranch} title="Copy branch name" />
+          </GitRow>
+        )}
+        {remote !== null && (
+          <GitRow label="Remote">
+            <span className={remote.colorClass}>{remote.text}</span>
+          </GitRow>
+        )}
+        {review !== null && (
+          <GitRow label="Pull request">
+            {review.href !== null ? (
+              <a
+                href={review.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={review.title}
+                className={`text-accent hover:underline${review.dimmed ? " opacity-60" : ""}`}
+              >
+                {review.text}
+              </a>
+            ) : (
+              <span title={review.title} className={review.dimmed ? "opacity-60" : undefined}>
+                {review.text}
+              </span>
+            )}
+          </GitRow>
         )}
         <div>
           <div className="mb-[6px] text-[12px] text-txt-secondary">{prEventsHeading(prEventsInfo?.provider)}</div>
@@ -359,37 +390,29 @@ export function InspectorContent({
         unreachable={sessionData.unreachable}
         state={agentState}
         live={live ?? undefined}
-        className="border-t border-border pt-[12px]"
+        className="border-t border-border py-[15px]"
       />
 
-      <Section title="Actions" className="mt-auto">
-        <button
-          type="button"
+      <Section title="Actions">
+        <Button
           onClick={() => onRestartRequest(instance)}
           disabled={restartBlocked !== null}
           title={restartBlocked ?? "Restart the session and resume the conversation"}
-          className="self-start rounded-sm px-[6px] py-[6px] text-[12px] font-semibold text-txt-secondary hover:bg-raised hover:text-txt-bright disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
         >
-          ↻ Restart session
-        </button>
-        {restartBlocked !== null && <div className="px-[6px] text-[11px] text-txt-secondary">{restartBlocked}</div>}
-        <button
-          type="button"
-          onClick={() => onDeleteRequest(instance)}
-          className="self-start rounded-sm px-[6px] py-[6px] text-[12px] font-semibold text-diff-removed hover:bg-diff-removed-dim"
-        >
-          ✕ Delete instance
-        </button>
+          Restart
+        </Button>
+        {restartBlocked !== null && <div className="text-[11px] text-txt-secondary">{restartBlocked}</div>}
+        <Button variant="danger" onClick={() => onDeleteRequest(instance)}>
+          {instance.parentId !== undefined ? "Cancel session" : "Close instance"}
+        </Button>
       </Section>
-    </>
+    </div>
   );
 }
 
 export function Sidebar(props: SidebarProps) {
   return (
-    <aside aria-label="Inspector" className="flex w-[286px] flex-none flex-col gap-[14px] overflow-y-auto border-l border-border bg-surface p-[18px_16px]">
-      {/* Keeps the heading levels in order between the page h1 and the section h3s. */}
-      <h2 className="sr-only">Inspector</h2>
+    <aside aria-label="Inspector" className="flex w-[286px] flex-none flex-col overflow-y-auto border-l border-border bg-panel2 p-[22px_18px]">
       <InspectorContent {...props} />
     </aside>
   );

@@ -80,7 +80,7 @@ test("at 1150 px and below the details open as an overlay that never changes the
   expect(overlay.x + overlay.width).toBe(1024);
   expect(overlay.y).toBeGreaterThanOrEqual(58);
   // The last action stays reachable by scrolling the overlay itself.
-  const lastAction = inspector(page).getByRole("button", { name: /Delete instance/ });
+  const lastAction = inspector(page).getByRole("button", { name: "Close instance" });
   await lastAction.scrollIntoViewIfNeeded();
   expect((await boxOf(lastAction)).y + (await boxOf(lastAction)).height).toBeLessThanOrEqual(600);
   // The header button is still on top and clickable.

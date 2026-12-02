@@ -136,7 +136,7 @@ test.describe("modal shell", () => {
 test.describe("confirmations", () => {
   async function openDelete(page: Page): Promise<Locator> {
     await page.getByText("docs-site", { exact: true }).first().click();
-    await page.getByRole("button", { name: /Delete instance/ }).click();
+    await page.getByRole("complementary", { name: "Inspector" }).getByRole("button", { name: "Close instance" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete instance" });
     await expect(dialog).toBeVisible();
     return dialog;
@@ -173,7 +173,7 @@ test.describe("confirmations", () => {
     const { stub } = await bootApp(page);
     await loadApp(page, stub);
     await page.getByText("docs-site", { exact: true }).first().click();
-    await page.getByRole("button", { name: /Restart session/ }).click();
+    await page.getByRole("button", { name: "Restart", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Restart session" });
 
     await expect(dialog.getByRole("button", { name: "Close dialog" })).toBeVisible();

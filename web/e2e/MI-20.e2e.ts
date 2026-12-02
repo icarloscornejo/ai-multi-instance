@@ -143,7 +143,7 @@ test("5 children: counts, attention, columns, search, filter and inspector", asy
 
   const inspector = page.locator("aside").nth(1);
   await expect(inspector.getByText("Capacity")).toBeVisible();
-  await expect(inspector.getByText("5 of 40")).toBeVisible();
+  await expect(inspector.getByText("5 / 40")).toBeVisible();
 
   await board(page).getByRole("combobox", { name: "Status" }).selectOption("all");
   await cards(page).filter({ hasText: "child-2" }).click();

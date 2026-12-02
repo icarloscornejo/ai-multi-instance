@@ -142,15 +142,15 @@ test("PR events, Restart and Delete keep their behavior", async ({ page }) => {
   await expect.poll(() => requests.some((request) => request.method === "PATCH" && request.path === `/api/instances/${CLAUDE_ID}`)).toBe(true);
 
   // api-gateway is waiting, so Restart is blocked and says why.
-  await expect(panel.getByRole("button", { name: /Restart session/ })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "Restart", exact: true })).toBeDisabled();
   await expect(panel.getByText(/Wait until the session is idle/)).toBeVisible();
 
   await railRow(page, "docs-site").click();
-  await panel.getByRole("button", { name: /Restart session/ }).click();
+  await panel.getByRole("button", { name: "Restart", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Restart", exact: true }).click();
   await expect.poll(() => restarts).toEqual([`POST /api/instances/${IDLE_ID}/restart`]);
 
-  await panel.getByRole("button", { name: /Delete instance/ }).click();
+  await panel.getByRole("button", { name: "Close instance" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
   await expect.poll(() => requests.some((request) => request.method === "DELETE" && request.path === `/api/instances/${IDLE_ID}`)).toBe(true);
 });

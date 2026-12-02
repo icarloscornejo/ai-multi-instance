@@ -28,10 +28,15 @@ function instance(provider: AgentProvider): Instance {
   };
 }
 
-function render(provider: AgentProvider, liveStatus: LiveStatus | null, agentState?: AgentState): string {
+function render(
+  provider: AgentProvider,
+  liveStatus: LiveStatus | null,
+  agentState?: AgentState,
+  overrides: Partial<Instance> = {},
+): string {
   return renderToStaticMarkup(
     <Sidebar
-      instance={instance(provider)}
+      instance={{ ...instance(provider), ...overrides }}
       liveStatus={liveStatus}
       gitBranch="main"
       onUpdate={() => undefined}
@@ -168,12 +173,63 @@ describe("actions", () => {
   it("keeps Restart disabled with its reason while the session is not idle", () => {
     const markup: string = render("claude", claudeStatus, "working");
     expect(markup).toContain("Wait until the session is idle");
-    expect(markup).toMatch(/<button[^>]*\sdisabled=""[^>]*>[^<]*Restart session/);
+    expect(markup).toMatch(/<button[^>]*\sdisabled=""[^>]*>Restart</);
   });
 
-  it("enables Restart on an idle session and still offers Delete", () => {
+  it("enables Restart on an idle session and still offers Close", () => {
     const markup: string = render("claude", claudeStatus, "idle");
-    expect(markup).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>[^<]*Restart session/);
-    expect(markup).toContain("Delete instance");
+    expect(markup).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>[^<]*Restart</);
+    expect(markup).toContain(">Close instance<");
+  });
+
+  it("words the close action as cancelling for a child session", () => {
+    const markup: string = render("claude", claudeStatus, "idle", { parentId: "boss" });
+    expect(markup).toContain(">Cancel session<");
+    expect(markup).not.toContain("Close instance");
+  });
+});
+
+describe("V4 inspector", () => {
+  const orchestrator: Partial<Instance> = {
+    orchestrator: { config: { maxChildren: 13, idleThresholdMinutes: 10, historyRetentionDays: 30 } },
+  };
+
+  it("titles the panel by kind of instance", () => {
+    expect(render("claude", claudeStatus)).toContain(">Instance details</h2>");
+    expect(render("claude", claudeStatus, "idle", orchestrator)).toContain(">Orchestrator details</h2>");
+  });
+
+  it("opens Session with the status and shows the uptime", () => {
+    const createdAt: string = new Date(NOW.getTime() - 11 * 60 * 1000).toISOString();
+    const markup: string = render("claude", claudeStatus, "working", { createdAt });
+    expect(markup).toContain("data-dot");
+    expect(markup.indexOf("Working")).toBeLessThan(markup.indexOf(">Provider<"));
+    expect(markup).toMatch(/>Uptime<\/span><span[^>]*>11m</);
+  });
+
+  it("gives an orchestrator its own Capacity section", () => {
+    const markup: string = render("claude", claudeStatus, "idle", orchestrator);
+    expect(markup).toContain(">Capacity</h3>");
+    expect(markup).toMatch(/>Active children<\/span><span[^>]*>0 \/ 13</);
+  });
+
+  it("writes the location in one line", () => {
+    expect(render("claude", claudeStatus)).toContain(">projects / shop<");
+    const worktree: Partial<Instance> = {
+      worktree: { sourcePath: "/workspace/web", branch: "feature/x", created: true },
+    };
+    expect(render("claude", claudeStatus, "idle", worktree)).toContain(">workspace / web / worktree<");
+  });
+
+  it("shows the push state, pull request and no push state for another branch", () => {
+    const status: LiveStatus = {
+      ...claudeStatus,
+      upstream: { branch: "feature/checkout", state: "tracking", ahead: 0, behind: 0, remoteName: "origin", pushRef: "x" },
+      review: { state: "found", number: 45, kind: "github", url: "https://example.invalid/45", checkedAt: NOW_ISO, stale: false },
+    };
+    const markup: string = render("claude", status);
+    expect(markup).toMatch(/>Remote<\/span><span[^>]*><span[^>]*>Pushed</);
+    expect(markup).toContain(">#45</a>");
+    expect(render("claude", { ...status, branch: "other" })).not.toContain(">Remote<");
   });
 });

@@ -62,7 +62,7 @@ async function openNewInstance(page: Page): Promise<Locator> {
 
 async function openDelete(page: Page): Promise<Locator> {
   await page.getByText("boss", { exact: true }).first().click();
-  await page.getByRole("button", { name: /Delete instance/ }).click();
+  await page.getByRole("complementary", { name: "Inspector" }).getByRole("button", { name: "Close instance" }).click();
   const dialog: Locator = page.getByRole("dialog", { name: "Delete instance" });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -101,7 +101,7 @@ test.describe("orchestrator", () => {
   test("the inspector shows no orchestrator settings and offers no flag toggle", async ({ page }) => {
     await boot(page);
     await page.getByText("boss", { exact: true }).first().click();
-    await expect(page.getByRole("button", { name: /Delete instance/ })).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Inspector" }).getByRole("button", { name: "Close instance" })).toBeVisible();
     await expect(page.getByLabel("Orchestrator", { exact: true })).toHaveCount(0);
     for (const label of ["Idle threshold (minutes)", "History retention (days)", "Max children", "Jira projects"]) {
       await expect(page.getByLabel(label)).toHaveCount(0);

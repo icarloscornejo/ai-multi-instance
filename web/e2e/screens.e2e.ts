@@ -272,7 +272,7 @@ const MODAL_SCREENS: Partial<Record<Screen, ScreenSpec>> = {
         await page.getByTitle("More").click();
         await page.getByRole("button", { name: "Close instance" }).click();
       } else {
-        await page.getByRole("button", { name: /Delete instance/ }).click();
+        await page.getByRole("complementary", { name: "Inspector" }).getByRole("button", { name: "Close instance" }).click();
       }
       await expect(page.getByRole("dialog", { name: "Delete instance" })).toBeVisible();
     },
@@ -286,7 +286,7 @@ const MODAL_SCREENS: Partial<Record<Screen, ScreenSpec>> = {
         await page.getByTitle("More").click();
         await page.getByRole("button", { name: "Instance settings" }).click();
       }
-      await page.getByRole("button", { name: /Restart session/ }).click();
+      await page.getByRole("button", { name: "Restart", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Restart session" })).toBeVisible();
     },
   },
@@ -512,7 +512,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       for (const section of ["Location", "Provider", "Branch", "Model", "Effort", "Tokens", "Session cost", "5-hour limit", "7-day limit"]) {
         await expect(dialog.getByText(section, { exact: true }), section).toBeVisible();
       }
-      await expect(dialog.getByRole("button", { name: /Restart session/ })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Restart", exact: true })).toBeVisible();
       await expect(dialog.getByLabel("Label")).toHaveValue(MOBILE_TERMINAL_TARGET);
     });
   });
