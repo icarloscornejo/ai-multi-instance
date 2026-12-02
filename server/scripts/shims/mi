@@ -15,7 +15,8 @@ const BOOLEAN_JSON = { json: { type: "boolean" } };
 const SUBCOMMANDS = {
   create: {
     repo: { type: "string" }, branch: { type: "string" }, base: { type: "string" }, name: { type: "string" },
-    label: { type: "string" }, link: { type: "string" }, message: { type: "string" }, ...BOOLEAN_JSON,
+    label: { type: "string" }, link: { type: "string" }, message: { type: "string" },
+    command: { type: "string" }, model: { type: "string" }, effort: { type: "string" }, ...BOOLEAN_JSON,
   },
   list: { ...BOOLEAN_JSON },
   close: { status: { type: "string" }, text: { type: "string" }, link: { type: "string" }, ...BOOLEAN_JSON },
@@ -24,7 +25,8 @@ const SUBCOMMANDS = {
 
 const USAGE = `Usage:
   mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>]
-                  [--label <text>] [--link <url>] [--message <text>] [--json]
+                  [--label <text>] [--link <url>] [--message <text>]
+                  [--command <executable>] [--model <name>] [--effort <level>] [--json]
   mi child list [--json]
   mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
   mi child detach <id> [--json]
@@ -33,6 +35,9 @@ const USAGE = `Usage:
   --name     the child's name when there is no --branch
   --label    tag shown on the child (a ticket key); --link is the tag's URL
   --message  first message typed into the child's agent once it is idle
+  --command  executable that starts the agent (a path, not a flag string), e.g. a wrapper script that
+             execs it; the flags MI adds (--model, --effort, ...) are passed to it
+  --model, --effort  model and reasoning effort the agent starts with
   --text     result of the work, 1 to ${MAX_RESULT_TEXT} characters
 Needs MI_URL and MI_TOKEN, set in an orchestrator's terminal.${process.env.MI_GUIDE ? `\nGuide for agents: ${process.env.MI_GUIDE}` : ""}`;
 
@@ -74,9 +79,12 @@ function parseCommand(argv) {
 }
 
 function buildCreateBody(flags) {
-  const { repo, branch, base, name, label, link, message } = flags;
+  const { repo, branch, base, name, label, link, message, command, model, effort } = flags;
   if (repo === undefined) throw new UsageError("create needs --repo.");
-  for (const [flagName, value] of [["--repo", repo], ["--branch", branch], ["--name", name], ["--label", label], ["--message", message]]) {
+  for (const [flagName, value] of [
+    ["--repo", repo], ["--branch", branch], ["--name", name], ["--label", label], ["--message", message],
+    ["--command", command], ["--model", model], ["--effort", effort],
+  ]) {
     requireText(flagName, value);
   }
   if (branch !== undefined && name !== undefined) throw new UsageError("Use --branch or --name, not both.");
@@ -90,6 +98,9 @@ function buildCreateBody(flags) {
     ...(branch === undefined ? {} : { branchAction: { type: "create", branch: branch.trim(), baseBranch: base?.trim() || "main" } }),
     ...(label === undefined ? {} : { tag: { label: label.trim(), ...(link === undefined ? {} : { link }) } }),
     ...(message === undefined ? {} : { message }),
+    ...(command === undefined ? {} : { command: command.trim() }),
+    ...(model === undefined ? {} : { model: model.trim() }),
+    ...(effort === undefined ? {} : { effort: effort.trim() }),
   };
 }
 

@@ -139,6 +139,15 @@ describe("mi child create", () => {
     });
   });
 
+  it("sends --command, --model and --effort, and refuses them empty", async () => {
+    reply = { status: 201, chunks: [doneLine] };
+    await runMi(["child", "create", "--repo", "/repos/app", "--command", " /bin/wrap.sh ", "--model", "opus", "--effort", "high"]);
+    expect(requests[0].body).toEqual({ locationPath: "/repos/app", command: "/bin/wrap.sh", model: "opus", effort: "high" });
+    const refused = await runMi(["child", "create", "--repo", "/repos/app", "--command", " "]);
+    expect(refused.code).toBe(2);
+    expect(requests).toHaveLength(1);
+  });
+
   it("uses --name as the instance label when there is no branch", async () => {
     reply = { status: 201, chunks: [doneLine] };
     await runMi(["child", "create", "--repo", "/repos/app", "--name", "second"]);

@@ -101,13 +101,20 @@ export interface ChildCreateRequest {
   message?: string;
 }
 
-// Only these keys come from the caller. Identity (parentId, tag owner), shellOnly, command and
+// Only these keys come from the caller. Identity (parentId, tag owner), shellOnly and
 // orchestrator are decided by the server, and a child never resumes an older conversation.
+// command is the executable the agent starts with (the orchestrator token holder already runs
+// code on this machine, so it adds no new reach).
 export function buildChildCreatePayload(body: unknown): ChildCreateRequest | { error: string } {
   if (!isPlainObject(body)) return { error: "Send a JSON object." };
   const payload: Record<string, unknown> = { resumeSession: false };
   for (const key of ["locationPath", "label", "provider", "model", "effort"]) {
     if (body[key] !== undefined) payload[key] = body[key];
+  }
+  if (body.command !== undefined) {
+    if (typeof body.command !== "string" || body.command.trim() === "") return { error: "The command must be text." };
+    if (/[\0\r\n]/.test(body.command)) return { error: "The command cannot contain a NUL character or a line break." };
+    payload.command = body.command.trim();
   }
   if (body.branchAction !== undefined && body.branchAction !== null) payload.branchAction = body.branchAction as BranchAction;
   const built: ChildCreateRequest = { payload: payload as unknown as CreateInstancePayload };

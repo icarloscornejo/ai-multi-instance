@@ -297,7 +297,7 @@ describe("buildChildCreatePayload", () => {
   it("keeps only the whitelisted keys", () => {
     const built = buildChildCreatePayload({
       locationPath: "/work/repo", label: "kid", provider: "claude", branchAction: null, parentId: "evil", shellOnly: true,
-      orchestrator: {}, command: "rm", resumeSession: true, tag: { label: "MI-1" }, message: "hello",
+      orchestrator: {}, resumeSession: true, tag: { label: "MI-1" }, message: "hello",
     });
     expect(built).toEqual({ payload: { locationPath: "/work/repo", label: "kid", provider: "claude", resumeSession: false }, tag: { label: "MI-1" }, message: "hello" });
   });
@@ -308,6 +308,15 @@ describe("buildChildCreatePayload", () => {
     expect("error" in (buildChildCreatePayload({ locationPath: "/w", provider: "codex", message: "hi" }) as object)).toBe(true);
     expect("error" in (buildChildCreatePayload({ locationPath: "/w", message: 5 }) as object)).toBe(true);
     expect("error" in (buildChildCreatePayload({ locationPath: "/w", message: "bad\u001b" }) as object)).toBe(true);
+  });
+
+  it("passes a trimmed command, model and effort, and rejects a bad command", () => {
+    expect(buildChildCreatePayload({ locationPath: "/w", command: "  /bin/wrap.sh ", model: "opus", effort: "high" })).toEqual({
+      payload: { locationPath: "/w", command: "/bin/wrap.sh", model: "opus", effort: "high", resumeSession: false },
+    });
+    for (const command of [5, "", "   ", "a\nb", "a\rb", "a\0b"]) {
+      expect("error" in (buildChildCreatePayload({ locationPath: "/w", command }) as object)).toBe(true);
+    }
   });
 
   it("treats an empty message as absent", () => {
