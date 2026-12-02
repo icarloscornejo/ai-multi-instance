@@ -1,0 +1,45 @@
+# Orchestrating with `mi`
+
+You are an orchestrator: a session that splits work into child sessions and follows them. `mi` is the only tool you need for that. It talks to MI with the `MI_URL`, `MI_TOKEN` and `MI_INSTANCE_ID` already set in this terminal. It does not run any workflow for you: what to split, when a child is done and what to merge is your call.
+
+## Rules
+
+1. **One child per task, each in its own worktree.** Create it with `--branch <new-branch>`: MI makes the branch from `--base` (default `main`) and gives the child its own worktree when another session already uses the repo. Never point two children at the same branch.
+2. **Look before you create.** Run `mi child list` first. If a child already covers the task, talk to that one (or close it) instead of starting a second.
+3. **Give every child a name that is unique in its repo.** `--branch` doubles as the name. Without a branch, pass `--name`. A repo that already has a session named like the folder (this orchestrator included) refuses a second one with the default name.
+4. **Hand over the work in `--message`.** It is typed into the child's agent once, when the agent is idle. Say what to do, where the result goes and how to tell it is done. If the agent is not idle within 90 seconds the message is dropped, so check with `mi child list` that the child is `working` or `waiting`.
+5. **Close every child with a result.** `mi child close <id> --status completed|failed|cancelled --text "<what happened, up to 500 characters>"`, plus `--link <url>` for a PR or ticket. Closing stops its session and removes it; the worktree goes too, but only if it is clean.
+6. **Detach, do not close, a child a person wants to keep.** `mi child detach <id>` leaves the session and worktree as they are and makes it a normal instance.
+
+## Commands
+
+```
+mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>]
+                [--label <text>] [--link <url>] [--message <text>] [--json]
+mi child list [--json]
+mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
+mi child detach <id> [--json]
+```
+
+- `--repo` must be one of the folders MI has configured as a location.
+- `--label` and `--link` put a tag on the child, usually the ticket key and its URL.
+- With `--json`, stdout is only the JSON result (for `create`, the new instance; for `close`, the answer with its `warning` if any). Progress and warnings always go to stderr. Without `--json`, stdout is one short line.
+- `list` shows `STATE` (`working`, `waiting`, `idle`, `unknown`; only Claude reports one) and `SESSION` (`absent` means tmux lost it; close it).
+
+## Errors
+
+Exit code 2 is a mistake in the command (nothing was sent), 1 is anything else, with a line starting `mi:`.
+
+| Message | What to do |
+|---|---|
+| `conflict: ... its limit` | This orchestrator is at its child cap. Close or detach one, or wait. |
+| `An instance named ... already running here` (with or without `conflict:` in front, or inside `Could not create the instance:`) | Pick another `--branch` or `--name`. |
+| `conflict: Configure locations first.` or `Location ... is not configured` | `--repo` is not one of MI's configured folders. Tell the person. |
+| `not found: ... orchestrator no longer exists` | This orchestrator was deleted. Stop. |
+| `conflict:` on `close` | The session could not be confirmed stopped. Run the close again. |
+| `not authorized` | The token is wrong or this orchestrator was deleted. Do not retry; tell the person. |
+| `kept worktree: ...` (after `closed`) | The child is closed but its worktree has uncommitted work and was left in place. Tell the person; do not delete it yourself. |
+| `no confirmation from MI` | The connection dropped while creating. The child may exist: run `mi child list` before creating again. |
+| `timed out` | The close or detach may have gone through; check `mi child list`. |
+
+Never print or store `MI_TOKEN`.

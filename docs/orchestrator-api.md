@@ -1,3 +1,17 @@
+# Orchestrators
+
+An orchestrator is an agent session that splits work into child sessions and follows them, with no workflow engine in between. This page is for people: how to make one and what it can do. The sections after "The token" are the API behind it.
+
+## Make one and use it
+
+1. Create the instance as an orchestrator: a Claude instance made with `{"orchestrator": {"config": {...}}}` in the `POST /api/instances` body (the web form does not offer it yet). Set `maxChildren` if you want a cap.
+2. In its terminal, the agent already has `MI_URL`, `MI_TOKEN` and `MI_INSTANCE_ID`, the `mi` command and `MI_GUIDE`, the path of [the guide](orchestrator-guide.md) written for agents. Tell it to read that file, then ask it to split work: it creates, follows and closes children by itself.
+3. You can type `mi child list` yourself in that terminal at any time.
+
+What it can do, and nothing more: create children (each with its own branch and worktree when needed, a tag and a first message), list them with their state, close them with a result (`completed`, `failed` or `cancelled`, a short text and a link), and detach one so it becomes a normal instance. It cannot touch instances it did not create or any other route, and the token only works from this machine. A child with uncommitted work keeps its worktree when closed, and `mi` says so.
+
+`mi` lives in `server/scripts/shims`, which MI puts first on PATH in every dashboard pane: there it wins over any other `mi` you have installed. It needs MI_URL and MI_TOKEN, so outside an orchestrator it only prints what is missing. `mi --help` lists the options.
+
 # Orchestrator token
 
 An instance created with an `orchestrator` object (`POST /api/instances`, body `{"orchestrator": {"config": {...}}}`) is an orchestrator. It is marked only at creation and never later. The config keys are `maxChildren` (1 to 100, optional), `idleThresholdMinutes` (1 to 1440, default 10), `historyRetentionDays` (1 to 365, default 30) and `jiraProjects` (optional); missing keys take the defaults. A shell-only instance cannot be an orchestrator.

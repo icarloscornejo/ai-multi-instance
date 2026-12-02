@@ -50,6 +50,14 @@ for _ail_name in MI_URL MI_TOKEN MI_INSTANCE_ID; do
   esac
   tmux set-environment -u "$_ail_name" 2>/dev/null
 done
+# The agent guide for `mi` travels with the token: only an orchestrator gets it. Inside this
+# block because the test below would otherwise print the token under `set -x`.
+if [ -n "${MI_TOKEN:-}" ] && _ail_root="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)"; then
+  export MI_GUIDE="$_ail_root/docs/orchestrator-guide.md"
+else
+  unset MI_GUIDE
+fi
+unset _ail_root
 if [ "$_ail_xtrace" = 1 ]; then set -x; fi
 unset _ail_name _ail_line _ail_xtrace
 

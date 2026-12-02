@@ -234,6 +234,34 @@ describe("instance loader", () => {
     expect(result.stdout.trim().split("\n")).toEqual(["old-url", "old-token", "old-id"]);
   });
 
+  function sourceLoaderForGuide(shell: string, preamble: string, fake: { directory: string; logFile: string }, env: Record<string, string>) {
+    return spawnSync(shell, ["-c", `${preamble}\nsource '${loader}' >/dev/null; sh -c 'printf "%s" "$MI_GUIDE"'`], {
+      encoding: "utf8",
+      env: { PATH: `${fake.directory}:/usr/bin:/bin`, HOME: os.tmpdir(), FAKE_TMUX_LOG: fake.logFile, ...env },
+    });
+  }
+  const expectedGuide: string = path.resolve(scriptsDirectory, "../../docs/orchestrator-guide.md");
+
+  it.each(["bash", "zsh"])("exports MI_GUIDE with the orchestrator credentials under %s, pointing at a real file", async (shell) => {
+    const fake = await makeFakeTmux();
+    const heldByTmux = "held-by-tmux";
+    const result = sourceLoaderForGuide(shell, "", fake, { FAKE_TMUX_MI_TOKEN: heldByTmux });
+    expect(result.stdout).toBe(expectedGuide);
+    await expect(fs.access(result.stdout)).resolves.toBeUndefined();
+  });
+
+  it.each(["bash", "zsh"])("keeps MI_GUIDE when sourced again with the token already in the shell (%s)", async (shell) => {
+    const fake = await makeFakeTmux();
+    const result = sourceLoaderForGuide(shell, "export MI_TOKEN=old-token", fake, {});
+    expect(result.stdout).toBe(expectedGuide);
+  });
+
+  it.each(["bash", "zsh"])("leaves MI_GUIDE unset without a token and drops an inherited one (%s)", async (shell) => {
+    const fake = await makeFakeTmux();
+    expect(sourceLoaderForGuide(shell, "", fake, {}).stdout).toBe("");
+    expect(sourceLoaderForGuide(shell, "export MI_GUIDE=/stale/guide.md", fake, {}).stdout).toBe("");
+  });
+
   it("does not show the token in a shell trace", async () => {
     const fake = await makeFakeTmux();
     const traced = "traced-canary-value";
