@@ -194,7 +194,7 @@ for (const count of [0, 15, 30]) {
 test("Jira configured shows Queued", async ({ page }) => {
   await openApp(page, { jira: true });
   await viewSwitch(page, "Board").click();
-  await expect(column(page, "Queued")).toContainText("No tickets");
+  await expect(column(page, "Queued")).toContainText("No tasks");
 });
 
 test("stopped parent: red notice and children stay", async ({ page }) => {

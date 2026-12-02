@@ -65,7 +65,8 @@ function rowClassName(layout: Layout): string {
   const mobile = "flex w-full flex-wrap items-center gap-[8px] rounded-[13px] border border-line bg-surface text-left";
   return layout === "board"
     ? `${mobile} min-h-[78px] gap-[7px]! p-[11px] md:min-h-[100px] md:flex-col md:flex-nowrap md:items-start md:rounded-[10px] md:p-[11px]`
-    : `${mobile} min-h-[74px] p-[13px] md:grid md:min-h-[52px] md:grid-cols-[minmax(0,1.7fr)_minmax(70px,.75fr)_minmax(75px,.75fr)_minmax(65px,.55fr)_18px] md:gap-[12px] md:rounded-none md:border-0 md:border-t md:px-[13px] md:py-[9px] md:first:border-t-0 md:focus-visible:-outline-offset-2!`;
+    : // The right padding holds the issue link, on every desktop row so the list columns stay aligned.
+      `${mobile} min-h-[74px] p-[13px] md:pr-[64px]! md:grid md:min-h-[52px] md:grid-cols-[minmax(0,1.7fr)_minmax(70px,.75fr)_minmax(75px,.75fr)_minmax(65px,.55fr)_18px] md:gap-[12px] md:rounded-none md:border-0 md:border-t md:px-[13px] md:py-[9px] md:[:first-child>&]:border-t-0 md:focus-visible:-outline-offset-2!`;
 }
 
 function RowMain({ title, subtitle }: { title: string; subtitle: string }) {
@@ -74,6 +75,30 @@ function RowMain({ title, subtitle }: { title: string; subtitle: string }) {
       <strong className="block text-[13px] text-txt-bright [overflow-wrap:anywhere]">{title}</strong>
       <small className="mt-[4px] block text-[11px] text-txt-secondary [overflow-wrap:anywhere]">{subtitle}</small>
     </span>
+  );
+}
+
+// The issue link sits beside the card, never inside it: clicking the card opens the task.
+function CardShell({ link, name, layout, children }: { link: string | null; name: string; layout: Layout; children: ReactNode }) {
+  const place =
+    layout === "board"
+      ? `md:top-auto md:bottom-[5px] md:right-[5px] md:translate-y-0 md:min-h-[28px] ${link === null ? "" : "md:[&~*]:pb-[36px]!"}`
+      : "md:min-h-[32px]";
+  return (
+    <div className="relative">
+      {link !== null && (
+        <a
+          href={link}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Open the issue of ${name}`}
+          className={`max-md:[&~*]:pr-[64px]! absolute right-[8px] top-1/2 z-10 inline-flex min-h-[44px] min-w-[48px] -translate-y-1/2 items-center justify-center rounded-[8px] text-[11px] font-[650] text-txt-secondary underline hover:bg-raised hover:text-txt-bright ${place}`}
+        >
+          {link.includes("/browse/") ? "Jira" : "Link"}
+        </a>
+      )}
+      {children}
+    </div>
   );
 }
 
@@ -97,30 +122,45 @@ function Row({ card, layout, onClick }: { card: BoardCard; layout: Layout; onCli
         fill="none"
         stroke="currentColor"
         strokeWidth="1.7"
-        className={`ml-auto h-[17px] w-[17px] shrink-0 md:ml-0 ${layout === "board" ? "hidden" : ""}`}
+        className={`ml-auto h-[17px] w-[17px] shrink-0 md:ml-0 ${layout === "board" ? "hidden" : card.link === null ? "" : "max-md:hidden"}`}
       >
         <path d="m9 6 6 6-6 6" />
       </svg>
     </>
   );
-  return onClick === undefined ? (
-    <div data-board-card="" className={rowClassName(layout)}>
-      {body}
-    </div>
-  ) : (
-    <button type="button" data-board-card="" className={`${rowClassName(layout)} hover:bg-raised`} onClick={onClick}>
-      {body}
-    </button>
+  return (
+    <CardShell link={card.link} name={card.title} layout={layout}>
+      {onClick === undefined ? (
+        <div data-board-card="" className={rowClassName(layout)}>
+          {body}
+        </div>
+      ) : (
+        <button type="button" data-board-card="" className={`${rowClassName(layout)} hover:bg-raised`} onClick={onClick}>
+          {body}
+        </button>
+      )}
+    </CardShell>
   );
 }
 
-// Read only, as in the V4: priority and blockers are managed in Jira.
-function QueueTicket({ row, layout }: { row: QueueRow; layout: Layout }) {
+// A queued task has no session yet, so the card opens its detail in place.
+function QueueTask({ row, layout }: { row: QueueRow; layout: Layout }) {
+  const [open, setOpen] = useState<boolean>(false);
   return (
-    <div data-queue-row="" title={row.detail ?? undefined} className={rowClassName(layout)}>
-      <RowMain title={row.key} subtitle={row.summary} />
-      <span className={VALUE}>{row.state}</span>
-    </div>
+    <CardShell link={row.url} name={row.key} layout={layout}>
+      <button
+        type="button"
+        data-queue-row=""
+        aria-expanded={open}
+        title={row.detail ?? undefined}
+        className={`${rowClassName(layout)} hover:bg-raised`}
+        onClick={() => setOpen(!open)}
+      >
+        <RowMain title={row.key} subtitle={row.summary} />
+        <span className={VALUE}>{row.state}</span>
+        {open && <span className={`${VALUE} w-full md:col-span-full`}>{row.detail ?? "No session yet."}</span>}
+      </button>
+    </CardShell>
   );
 }
 
@@ -260,9 +300,9 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
     return shell(
       <>
         {headline(
-          "Orchestration / Jira",
-          "Jira queue",
-          `${jiraProjects.join(", ")} · Read-only · Manage priority and blockers in Jira.`,
+          "Orchestration / Queue",
+          "Queue",
+          `${jiraProjects.join(", ")} · Read-only · Manage priority and blockers at the source.`,
           <Button onClick={() => setQueueShown(false)}>Back to board</Button>,
         )}
         <QueueErrors errors={queue.errors} />
@@ -277,9 +317,9 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
               </div>
               <div className="flex flex-col gap-[7px] md:gap-0 md:overflow-hidden md:rounded-[13px] md:border md:border-line md:bg-surface">
                 {rows.map((row) => (
-                  <QueueTicket key={row.url} row={row} layout="list" />
+                  <QueueTask key={row.url} row={row} layout="list" />
                 ))}
-                {rows.length === 0 && <div className={EMPTY}>No tickets</div>}
+                {rows.length === 0 && <div className={EMPTY}>No tasks</div>}
               </div>
             </section>
           );
@@ -296,7 +336,7 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
         `${children.length} active child sessions · ${stopped ? "Stopped" : "Live monitoring"}`,
         <>
           {onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>}
-          {jiraProjects.length > 0 && <Button onClick={() => setQueueShown(true)}>Jira queue</Button>}
+          {jiraProjects.length > 0 && <Button onClick={() => setQueueShown(true)}>Queue</Button>}
         </>,
       )}
 
@@ -399,7 +439,7 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
                 <>
                   <QueueErrors errors={queue.errors} />
                   {queue.rows.map((row) => (
-                    <QueueTicket key={row.url} row={row} layout={layout} />
+                    <QueueTask key={row.url} row={row} layout={layout} />
                   ))}
                   {queue.note !== null && <div className={EMPTY}>{queue.note}</div>}
                 </>

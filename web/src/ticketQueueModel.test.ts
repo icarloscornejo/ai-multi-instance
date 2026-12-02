@@ -19,7 +19,7 @@ const MI: TicketQueue = queue("MI", {
   sequenced: [{ key: "MI-3", summary: "Update tests", waitingFor: "MI-1", sharedFiles: ["a/b.ts", "c.ts"] }],
 });
 const ACT: TicketQueue = queue("ACT", { ready: [{ key: "ACT-1", summary: "Games" }] });
-const FAILED = "Could not load the Jira queue for ACT.";
+const FAILED = "Could not load the queue for ACT.";
 
 describe("projectKeys", () => {
   it("upper-cases and removes duplicates, keeping the order", () => {
@@ -45,7 +45,7 @@ describe("queueStatus", () => {
   it("searches key and summary", () => {
     expect(queueStatus(["MI"], { MI }, {}, "migration").rows.map((row) => row.key)).toEqual(["MI-2"]);
     expect(queueStatus(["MI"], { MI }, {}, "mi-3").count).toBe(1);
-    expect(queueStatus(["MI"], { MI }, {}, "zzz")).toMatchObject({ count: 0, note: "No matching tickets" });
+    expect(queueStatus(["MI"], { MI }, {}, "zzz")).toMatchObject({ count: 0, note: "No matching tasks" });
   });
 
   it("says Loading only while a project has neither answer nor error", () => {
@@ -55,7 +55,7 @@ describe("queueStatus", () => {
   });
 
   it("says No tickets only when every project answered empty without errors", () => {
-    expect(queueStatus(["MI"], { MI: queue("MI") }, {}, "x")).toMatchObject({ count: 0, note: "No tickets" });
+    expect(queueStatus(["MI"], { MI: queue("MI") }, {}, "x")).toMatchObject({ count: 0, note: "No tasks" });
     expect(queueStatus(["MI", "ACT"], { MI: queue("MI") }, { ACT: FAILED }, "").note).toBeNull();
   });
 

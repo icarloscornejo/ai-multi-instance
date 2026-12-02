@@ -114,6 +114,24 @@ describe("buildCards", () => {
   });
 });
 
+// The queue wording lives in ticketQueueModel.test.ts.
+describe("card links", () => {
+  it("keeps the http issue link of open and closed sessions, and nothing else", () => {
+    const link = "https://jira.example/browse/ABC-1";
+    const cards = buildCards(
+      sources({
+        instances: [
+          instance("linked", { parentId: "boss", tag: { label: "ABC-1", link } }),
+          instance("unsafe", { parentId: "boss", tag: { label: "x", link: "javascript:alert(1)" } }),
+          instance("plain", { parentId: "boss" }),
+        ],
+        history: [record({ tag: { label: "ABC-1", link } })],
+      }),
+    );
+    expect(cards.map((card) => card.link)).toEqual([link, null, null, link]);
+  });
+});
+
 describe("buildColumns", () => {
   const cards = buildCards(sources({ history: [record({})] }));
 

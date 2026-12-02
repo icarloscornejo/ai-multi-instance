@@ -51,13 +51,13 @@ export function queueStatus(
   const rows: QueueRow[] = all.filter((row) => `${row.key} ${row.summary}`.toLowerCase().includes(needle));
   let note: string | null = null;
   if (all.length === 0 && keys.some((key) => queues[key] === undefined && errors[key] === undefined)) note = "Loading...";
-  else if (all.length === 0 && failures.length === 0) note = "No tickets";
-  else if (all.length > 0 && rows.length === 0) note = "No matching tickets";
+  else if (all.length === 0 && failures.length === 0) note = "No tasks";
+  else if (all.length > 0 && rows.length === 0) note = "No matching tasks";
   return { rows, count: answered.length === 0 ? null : rows.length, note, errors: failures };
 }
 
 export function queueErrorText(error: unknown, project: string): string {
   return error instanceof ApiError && error.status === 503 && error.message === "jira not configured"
     ? "Jira is not configured on this server."
-    : `Could not load the Jira queue for ${project}.`;
+    : `Could not load the queue for ${project}.`;
 }

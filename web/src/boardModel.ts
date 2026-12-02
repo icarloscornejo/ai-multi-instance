@@ -23,6 +23,8 @@ export interface BoardCard {
   stage: string | null;
   // Position of the stage in its pipeline, to order the stage columns.
   stageIndex?: number;
+  // The session's issue, from its tag.
+  link: string | null;
 }
 
 export interface BoardSources {
@@ -45,7 +47,7 @@ export interface BoardFilter {
 export interface BoardColumn {
   title: string;
   cards: BoardCard[];
-  // The Jira queue: its rows come from ticketQueueModel, not from cards.
+  // The queue: its rows come from ticketQueueModel, not from cards.
   queue?: boolean;
 }
 
@@ -62,7 +64,10 @@ const dollars = (amount: number): string => `$${amount.toFixed(2)}`;
 
 const subtitle = (...parts: (string | null)[]): string => parts.filter((part) => part !== null).join(" · ");
 
-export const cardStatus = (entry: AgentStatesResponse[string] | undefined): CardStatus =>
+// It becomes an href, so only http and https get through.
+const issueLink = (link: string | undefined): string | null => (link !== undefined && /^https?:\/\//i.test(link) ? link : null);
+
+export const cardStatus =(entry: AgentStatesResponse[string] | undefined): CardStatus =>
   entry === undefined ? "none" : entry.state === "idle" && entry.needSince !== undefined ? "stalled" : entry.state;
 
 // The next or previous sibling in list order, wrapping; the same id when there is none.
@@ -104,6 +109,7 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
         cost: costText(liveStatus[child.id], sessionData[child.id]),
         stage,
         stageIndex: stages?.current,
+        link: issueLink(child.tag?.link),
       };
     });
   const closed: BoardCard[] = scopeRecords(history, orchestrator).map((record) => {
@@ -122,6 +128,7 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
         at: record.endedAt,
         cost: formatUsage(record),
         stage: null,
+        link: issueLink(record.tag?.link),
       };
   });
   return [...open, ...closed];

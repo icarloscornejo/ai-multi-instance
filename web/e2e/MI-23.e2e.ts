@@ -79,7 +79,7 @@ async function openBoard(
 const board = (page: Page): Locator => page.getByRole("region", { name: "Board", exact: true });
 const queued = (page: Page): Locator => board(page).getByRole("region", { name: "Queued", exact: true });
 
-test("rows from every project in both layouts, read-only, and the Jira queue view", async ({ page }) => {
+test("rows from every project in both layouts, read-only, and the Queue view", async ({ page }) => {
   // Settings accept a lower-case key; the route does not.
   const { asked, unmocked } = await openBoard(page, ["mi", "ACT"], { MI, ACT });
   const rows = queued(page).locator("[data-queue-row]");
@@ -89,11 +89,15 @@ test("rows from every project in both layouts, read-only, and the Jira queue vie
   await expect(rows.nth(0)).toContainText("Ready");
   await expect(rows.nth(1)).toHaveAttribute("title", "Blocked by MI-1");
   await expect(rows.nth(2)).toHaveAttribute("title", "Waiting for MI-1 · shared files: web/src/App.tsx");
-  await expect(queued(page).getByRole("button")).toHaveCount(0);
-  await expect(queued(page).getByRole("link")).toHaveCount(0);
+  await expect(queued(page).getByRole("link")).toHaveCount(4);
+  await expect(queued(page).getByRole("link").first()).toHaveAttribute("href", "https://jira.example/browse/MI-1");
+  // The card opens its own detail, not Jira.
+  await rows.nth(1).click();
+  await expect(rows.nth(1)).toHaveAttribute("aria-expanded", "true");
+  await expect(rows.nth(1)).toContainText("Blocked by MI-1");
   await expect(queued(page)).toContainText("Queued4");
 
-  await board(page).getByRole("button", { name: "Jira queue" }).click();
+  await board(page).getByRole("button", { name: "Queue", exact: true }).click();
   await expect(board(page).getByRole("region", { name: "Ready" }).locator("[data-queue-row]")).toHaveCount(2);
   await expect(board(page).getByRole("region", { name: "Blocked" })).toContainText("MI-2");
   await board(page).getByRole("button", { name: "Back to board" }).click();
@@ -105,22 +109,22 @@ test("rows from every project in both layouts, read-only, and the Jira queue vie
   expect(unmocked).toEqual([]);
 });
 
-test("an empty queue says No tickets", async ({ page }) => {
+test("an empty queue says No tasks", async ({ page }) => {
   await openBoard(page, ["MI"], { MI: queue("MI") });
-  await expect(queued(page)).toContainText("No tickets");
+  await expect(queued(page)).toContainText("No tasks");
 });
 
 test("not configured is said plainly and the board still works", async ({ page }) => {
   await openBoard(page, ["MI"], { MI: 503 });
   await expect(queued(page)).toContainText("Jira is not configured on this server.");
   await expect(queued(page)).not.toContainText("Loading");
-  await expect(queued(page)).not.toContainText("No tickets");
+  await expect(queued(page)).not.toContainText("No tasks");
   await expect(board(page).getByRole("region", { name: "Working" })).toBeVisible();
 });
 
 test("refreshes each minute, keeping stale rows next to a failure until it recovers", async ({ page }) => {
   const { asked, answers } = await openBoard(page, ["MI", "ACT"], { MI, ACT: 502 });
-  const failure = queued(page).getByText("Could not load the Jira queue for ACT.");
+  const failure = queued(page).getByText("Could not load the queue for ACT.");
   await expect(failure).toBeVisible();
   await expect(queued(page).locator("[data-queue-row]")).toHaveCount(3);
   await page.clock.runFor(30_000);
@@ -129,7 +133,7 @@ test("refreshes each minute, keeping stale rows next to a failure until it recov
   answers.ACT = ACT;
   answers.MI = 502;
   await page.clock.runFor(31_000);
-  await expect(queued(page).getByText("Could not load the Jira queue for MI.")).toBeVisible();
+  await expect(queued(page).getByText("Could not load the queue for MI.")).toBeVisible();
   await expect(failure).toHaveCount(0);
   await expect(queued(page).locator("[data-queue-row]")).toHaveCount(4);
 
