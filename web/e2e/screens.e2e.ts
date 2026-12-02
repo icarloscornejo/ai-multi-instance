@@ -258,6 +258,8 @@ const MODAL_SCREENS: Partial<Record<Screen, ScreenSpec>> = {
     },
     open: async (page) => {
       await openNewInstance(page);
+      // Name starts empty (MI-46) and Launch stays disabled until it has one.
+      await page.getByPlaceholder("Session name").fill("checkout");
       await page.getByRole("button", { name: "Launch" }).click();
       await expect(page.getByRole("dialog", { name: "Resume session?" })).toBeVisible();
     },

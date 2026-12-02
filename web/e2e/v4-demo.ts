@@ -231,7 +231,9 @@ export async function mockDemoApi(page: Page): Promise<string[]> {
       if (match[2] === "session-data") return json(sessionData(session.id));
       if (match[2] === "live-status") return json(liveStatus(session));
       const question: string | undefined = sessionData(session.id).snapshot?.question?.text;
-      return json({ lines: question === undefined ? [`Working on ${session.label}.`, "Awaiting confirmation before continuing."] : [question] });
+      // The V4 gives Release review a last line of its own.
+      const last: string = session.id === "m2" ? "Review complete. Run the integration suite?" : "Awaiting confirmation before continuing.";
+      return json({ lines: question === undefined ? [`Working on ${session.label}.`, last] : [question] });
     },
   );
   return unmocked;

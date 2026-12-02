@@ -25,7 +25,11 @@ const sheet = (page: Page) => page.getByRole("dialog", { name: "Session actions"
 const openActions = (page: Page) => page.getByRole("button", { name: "Session actions" }).click();
 
 test("a child offers detach and cancel instead of close", async ({ page }) => {
-  await openTerminal(page, "child-a");
+  // The phone home lists no children (V4): the terminal's switcher reaches one.
+  await openTerminal(page, "kestra");
+  await page.getByRole("button", { name: "Switch instance" }).click();
+  await page.getByRole("dialog", { name: "Switch instance" }).getByRole("button", { name: /child-a/ }).click();
+  await expect(page.locator("header").getByText("child-a")).toBeVisible();
   await openActions(page);
   await expect(sheet(page).getByRole("button")).toHaveText([
     "✕",

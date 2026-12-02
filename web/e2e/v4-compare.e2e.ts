@@ -33,7 +33,7 @@ const needsYou = (page: Page) => page.getByRole("button", { name: /^Needs you, /
 
 async function openBoard(page: Page): Promise<void> {
   // The rail on desktop, the home card on mobile.
-  await page.getByRole("button", { name: /Orchestrator 01/ }).first().click();
+  await page.getByRole("button", { name: /^Orchestrator 01/ }).first().click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Board" }).click();
   await expect(page.getByRole("region", { name: "Board", exact: true })).toBeVisible();
 }
