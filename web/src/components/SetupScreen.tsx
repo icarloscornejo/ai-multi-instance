@@ -830,7 +830,7 @@ export function SetupScreen({
       </header>
 
       <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1040px] px-[16px] py-[24px] sm:px-[28px] sm:py-[42px]">
+        <div className="mx-auto max-w-[1800px] px-[16px] py-[24px] sm:px-[28px] sm:py-[42px] lg:px-[48px]">
           {errorMessage !== null && <div className={`mb-[18px] ${errorTextClassName}`}>{errorMessage}</div>}
           {errorCount > 0 && (
             <div className="mb-[14px] text-[11px] text-diff-removed sm:hidden">
