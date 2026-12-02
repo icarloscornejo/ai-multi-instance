@@ -154,7 +154,7 @@ for (const viewport of VIEWPORTS) {
   }
 }
 
-test("login: Go follows the field and the request, the 401 sits between input and Go", async ({ page }) => {
+test("login: Go follows the field and the request, the 401 sits below their row", async ({ page }) => {
   const setup = await setupPage(page, { width: 1280, height: 800, theme: "light", base: "login" });
   await page.goto("/");
   await expect(passwordInput(page)).toBeVisible();
@@ -179,7 +179,7 @@ test("login: Go follows the field and the request, the 401 sits between input an
   const goBox = await goButton(page).boundingBox();
   expect(inputBox !== null && alertBox !== null && goBox !== null).toBe(true);
   expect(alertBox!.y).toBeGreaterThanOrEqual(inputBox!.y + inputBox!.height - 1);
-  expect(goBox!.y).toBeGreaterThanOrEqual(alertBox!.y + alertBox!.height - 1);
+  expect(goBox!.y).toBe(inputBox!.y);
 });
 
 test("a 401 after the workspace loaded opens the login gate", async ({ page }) => {
