@@ -204,6 +204,9 @@ export const api = {
       { method: "DELETE" }
     )) ?? {},
 
+  detachInstance: (instanceId: string): Promise<{ id: string }> =>
+    requestJson(`/api/instances/${instanceId}/detach`, { method: "POST" }),
+
   restartInstance: (instanceId: string): Promise<RestartResult> =>
     requestJson(`/api/instances/${instanceId}/restart`, { method: "POST" }),
 

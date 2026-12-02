@@ -569,6 +569,21 @@ describe("child sessions", () => {
       expect(savedState().instances.find((instance) => instance.id === "kid00002")?.parentId).toBe("orch0002");
     });
 
+    it("lets the person detach one child, with the password and never the orchestrator token", async () => {
+      stateHolder.current = baseState([boss(), kid("kid00001", "orch0001"), kid("kid00002", "orch0001")]);
+      const person = (id: string, headers: Record<string, string>): Promise<Response> =>
+        fetch(`${baseUrl}/instances/${id}/detach`, { method: "POST", headers });
+      expect((await person("kid00001", {})).status).toBe(401);
+      expect((await person("kid00001", { authorization: "Bearer secret" })).status).toBe(401);
+      expect((await person("orch0001", COOKIE)).status).toBe(404);
+      expect((await person("kid00001", COOKIE)).status).toBe(200);
+      const saved = savedState().instances;
+      expect(saved.find((instance) => instance.id === "kid00001")?.parentId).toBeUndefined();
+      expect(saved.find((instance) => instance.id === "kid00002")?.parentId).toBe("orch0001");
+      expect(killSession).not.toHaveBeenCalled();
+      expect((await person("kid00001", COOKIE)).status).toBe(404);
+    });
+
     it("never kills a child that is detached while its close is waiting", async () => {
       stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
       const [detached, closed] = await Promise.all([post("/kid00001/detach"), post("/kid00001/close")]);

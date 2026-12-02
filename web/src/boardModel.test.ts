@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCards, buildColumns, hasStages, type BoardCard, type BoardSources } from "./boardModel";
+import { adjacentChild, buildCards, buildColumns, cardStatus, hasStages, type BoardCard, type BoardSources } from "./boardModel";
 import type { HistoryRecord, Instance, LiveStatus } from "./types";
 
 const instance = (id: string, extra: Partial<Instance> = {}): Instance =>
@@ -137,5 +137,22 @@ describe("buildColumns", () => {
     const staged = buildCards(sources({ sessionData: { [first]: at(1), [second]: at(0) } }));
     const columns = buildColumns(staged, { ...ALL, group: "stages" });
     expect(columns.map((column) => column.title).slice(0, 2)).toEqual(["Plan", "Code"]);
+  });
+});
+
+describe("side panel helpers", () => {
+  const list: Instance[] = [BOSS, instance("one", { parentId: "boss" }), instance("other", { parentId: "else" }), instance("two", { parentId: "boss" })];
+
+  it("walks the siblings in list order and wraps, skipping other parents", () => {
+    expect(adjacentChild(list, "one", 1)).toBe("two");
+    expect(adjacentChild(list, "two", 1)).toBe("one");
+    expect(adjacentChild(list, "one", -1)).toBe("two");
+    expect(adjacentChild(list, "other", 1)).toBe("other");
+  });
+
+  it("reads the card status from the agent state", () => {
+    expect(cardStatus(undefined)).toBe("none");
+    expect(cardStatus({ state: "idle", updatedAt: "x", needSince: "x" })).toBe("stalled");
+    expect(cardStatus({ state: "working", updatedAt: "x" })).toBe("working");
   });
 });

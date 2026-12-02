@@ -54,9 +54,20 @@ export const STATUS_WORDS: Record<CardStatus, string> = {
 
 const dollars = (amount: number): string => `$${amount.toFixed(2)}`;
 
+export const cardStatus = (entry: AgentStatesResponse[string] | undefined): CardStatus =>
+  entry === undefined ? "none" : entry.state === "idle" && entry.needSince !== undefined ? "stalled" : entry.state;
+
+// The next or previous sibling in list order, wrapping; the same id when there is none.
+export function adjacentChild(instances: Instance[], childId: string, step: 1 | -1): string {
+  const parentId: string | undefined = instances.find((one) => one.id === childId)?.parentId;
+  const siblings: Instance[] = instances.filter((one) => parentId !== undefined && one.parentId === parentId);
+  const index: number = siblings.findIndex((one) => one.id === childId);
+  return index === -1 ? childId : siblings[(index + step + siblings.length) % siblings.length].id;
+}
+
 // Native cost, else the external producer's, else tokens. Two sources are never added up.
 // The statusline writes 0 when it has no cost, so 0 counts as unknown.
-function costText(live: LiveStatus | undefined, data: SessionData | undefined): string | null {
+export function costText(live: LiveStatus | undefined, data: SessionData | undefined): string | null {
   if ((live?.sessionCostUsd ?? 0) > 0) return dollars(live?.sessionCostUsd as number);
   if (data?.snapshot?.cost !== undefined) return dollars(data.snapshot.cost);
   const tokens: number = (live?.inputTokens ?? 0) + (live?.outputTokens ?? 0);
@@ -68,8 +79,7 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
     .filter((instance) => instance.parentId === orchestrator.id)
     .map((child) => {
       const entry = entries[child.id];
-      const status: CardStatus =
-        entry === undefined ? "none" : entry.state === "idle" && entry.needSince !== undefined ? "stalled" : entry.state;
+      const status: CardStatus = cardStatus(entry);
       const stages = sessionData[child.id]?.snapshot?.stages;
       return {
         key: child.id,

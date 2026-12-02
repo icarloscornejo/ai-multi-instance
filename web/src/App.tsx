@@ -28,6 +28,8 @@ import {
 } from "./hostPrefs";
 import { ViewSwitch, WorkspaceHeader, type WorkspaceView } from "./components/WorkspaceHeader";
 import { Board } from "./components/Board";
+import { SessionPanel } from "./components/SessionPanel";
+import { adjacentChild } from "./boardModel";
 import { useLiveStatus } from "./hooks/useLiveStatus";
 import { useAgentStates } from "./hooks/useAgentStates";
 import { useNotifications } from "./hooks/useNotifications";
@@ -189,7 +191,19 @@ export function App() {
   };
   const terminalHandlesRef = useRef<Map<string, TerminalViewHandle>>(new Map());
   const { keyboardOpen, height: visualViewportHeight } = useVisualViewport();
-  useWakeLock(isMobile && mobileScreen === "terminal");
+  // A child shown in the side panel over the current screen. Everything keys on panelChild, so
+  // a child that vanished never leaves an empty overlay.
+  // Restored on a reload, so the history entry never outlives its panel.
+  const [panelId, setPanelId] = useState<string | null>(() => window.history.state?.panel ?? null);
+  const [panelWide, setPanelWide] = useState<boolean>(false);
+  const panelOpenerRef = useRef<HTMLElement | null>(null);
+  // Set when the delete dialog was opened by the panel's Cancel; it outlives the child there.
+  const [deleteFromPanel, setDeleteFromPanel] = useState<boolean>(false);
+  const panelChild: Instance | undefined = instances.find(
+    (candidate) => candidate.id === panelId && candidate.parentId !== undefined
+  );
+  useWakeLock(isMobile && (mobileScreen === "terminal" || panelChild !== undefined));
+  const sendKeyToPanel = (data: string): void => terminalHandlesRef.current.get(panelChild?.id ?? "")?.sendInput(data);
 
   // A hidden tab keeps polling only to notify, and never behind the password gate.
   const pollWhileHidden = useCallback((): boolean => !gateOpenRef.current && notificationsActive(), []);
@@ -575,8 +589,9 @@ export function App() {
   // "home": that old behavior made Forward, after a Back out of a terminal, do nothing useful.
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
-      const state = event.state as { mobileScreen?: unknown; instanceId?: unknown; view?: "needs" | "history" } | null;
+      const state = event.state as { mobileScreen?: unknown; instanceId?: unknown; view?: "needs" | "history"; panel?: string } | null;
       setView(state?.view ?? null);
+      setPanelId(state?.panel ?? null);
       if (state?.mobileScreen === "terminal") {
         setMobileScreen("terminal");
         if (typeof state.instanceId === "string") {
@@ -636,9 +651,10 @@ export function App() {
   const openSession = useCallback(
     (instanceId: string): void => {
       setView(null);
+      setPanelId(null);
       if (isMobileRef.current) {
-        // The view's entry becomes the terminal's, so one Back from there lands on home.
-        if (window.history.state?.view !== undefined) {
+        // The view's or panel's entry becomes the terminal's, so Back skips what was left.
+        if (window.history.state?.view !== undefined || window.history.state?.panel !== undefined) {
           window.history.replaceState({ mobileScreen: "terminal", instanceId }, "");
         }
         enterMobileTerminal(instanceId);
@@ -657,6 +673,62 @@ export function App() {
     },
     [setWorkspaceView, openSession]
   );
+
+  // A child opens over the current screen; any other session opens as before.
+  const openPanel = (instanceId: string): void => {
+    if (instancesRef.current.find((candidate) => candidate.id === instanceId)?.parentId === undefined) {
+      openNeed(instanceId);
+      return;
+    }
+    panelOpenerRef.current = document.activeElement as HTMLElement | null;
+    if (isMobile) window.history.pushState({ ...window.history.state, panel: instanceId }, "");
+    setPanelId(instanceId);
+  };
+
+  const closePanel = (): void => {
+    // Consumes the entry the panel pushed; popstate then clears it.
+    if (window.history.state?.panel !== undefined) window.history.back();
+    else setPanelId(null);
+  };
+  const closePanelRef = useRef(closePanel);
+  closePanelRef.current = closePanel;
+
+  const stepPanel = (step: 1 | -1): void => {
+    if (panelChild === undefined) return;
+    const nextId: string = adjacentChild(instances, panelChild.id, step);
+    if (window.history.state?.panel !== undefined) window.history.replaceState({ ...window.history.state, panel: nextId }, "");
+    setPanelId(nextId);
+  };
+
+  // Cancelled, detached or deleted elsewhere. Runs once per disappearance.
+  const panelChildGone: boolean = instancesLoaded && panelId !== null && panelChild === undefined;
+  useEffect(() => {
+    if (panelChildGone) closePanelRef.current();
+  }, [panelChildGone, panelId]);
+
+  // Focus returns to what opened the panel, else to the heading of the screen underneath.
+  const panelWasOpenRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (panelId !== null) {
+      panelWasOpenRef.current = true;
+      return;
+    }
+    if (!panelWasOpenRef.current) return;
+    panelWasOpenRef.current = false;
+    const opener: HTMLElement | null = panelOpenerRef.current;
+    const fallback = document.querySelector<HTMLElement>('[aria-label="Needs you"] h2, [aria-label="Board"] h2');
+    // Safari does not focus a clicked button, so the opener can be the body.
+    (opener?.isConnected && opener !== document.body ? opener : fallback)?.focus();
+  }, [panelId]);
+
+  const detachPanelChild = async (): Promise<void> => {
+    const childId: string | undefined = panelChild?.id;
+    if (childId === undefined) return;
+    await trackMutation(() => api.detachInstance(childId));
+    setInstances((previous) =>
+      previous.map((candidate) => (candidate.id === childId ? { ...candidate, parentId: undefined } : candidate))
+    );
+  };
 
   // A click never closes Settings or Update (unsaved edits, an apply in progress): the session is
   // selected underneath. One that closed meanwhile is ignored.
@@ -756,6 +828,7 @@ export function App() {
     // With a warning the modal stays mounted to show it; the user closes it.
     if (deleteResult.warning === undefined) {
       setDeleteRequest(null);
+      setDeleteFromPanel(false);
     }
     return deleteResult;
   };
@@ -927,7 +1000,7 @@ export function App() {
           {/* Covers the column; the terminals stay mounted underneath. Above MobileHome (z-10). */}
           {view !== null && (
             <div className="absolute inset-0 z-20 bg-app">
-              {view === "needs" ? <NeedsYou needs={needs} onOpen={openNeed} onClose={closeView} /> : <HistoryView onClose={closeView} />}
+              {view === "needs" ? <NeedsYou needs={needs} onOpen={openPanel} onClose={closeView} /> : <HistoryView onClose={closeView} />}
             </div>
           )}
           {!isMobile && activeInstance !== undefined && (
@@ -953,11 +1026,48 @@ export function App() {
             {/* The terminal pool: always rendered at this exact tree position, only its
                 className toggles, so xterm never remounts when crossing the mobile/desktop
                 breakpoint or navigating between the mobile home and terminal screens. */}
+            {/* The side panel is this same wrapper moved over the screen, never a second terminal. */}
+            {panelChild !== undefined && <div aria-hidden="true" className="fixed inset-0 z-30 bg-overlay" onClick={closePanel} />}
             <div
+              {...(panelChild !== undefined && {
+                role: "dialog",
+                "aria-modal": true,
+                "aria-labelledby": "session-panel-title",
+                "data-session-panel": "",
+              })}
+              // iOS does not shrink the layout viewport for the keyboard, see the root's height.
+              style={panelChild !== undefined && isMobile && keyboardOpen ? { bottom: "auto", height: `${visualViewportHeight}px` } : undefined}
               className={
-                isMobile && mobileScreen !== "terminal" ? "hidden" : "flex min-w-0 flex-1 flex-col"
+                panelChild !== undefined
+                  ? `fixed bottom-0 right-0 top-0 z-40 flex min-w-0 flex-col bg-terminal shadow-modal ${
+                      isMobile ? "left-0" : panelWide ? "w-[96vw]" : "w-[min(790px,96vw)]"
+                    }`
+                  : isMobile && mobileScreen !== "terminal"
+                    ? "hidden"
+                    : "flex min-w-0 flex-1 flex-col"
               }
             >
+              {panelChild !== undefined && (
+                <SessionPanel
+                  key={panelChild.id}
+                  child={panelChild}
+                  entry={agentEntries[panelChild.id]}
+                  restartPending={restartingInstanceIds.has(panelChild.id)}
+                  isMobile={isMobile}
+                  wide={panelWide}
+                  onToggleWide={() => setPanelWide((wide) => !wide)}
+                  onStep={stepPanel}
+                  onClose={closePanel}
+                  onOpenFull={() => openNeed(panelChild.id)}
+                  onSendKey={sendKeyToPanel}
+                  onRestart={() => setRestartRequest(panelChild)}
+                  onCancelSession={() => {
+                    setDeleteFromPanel(true);
+                    setDeleteRequest(panelChild);
+                  }}
+                  onDetach={detachPanelChild}
+                />
+              )}
               {instances.length === 0 && !isMobile ? (
                 <EmptyState onNewInstance={() => setIsNewInstanceModalOpen(true)} />
               ) : (
@@ -972,13 +1082,20 @@ export function App() {
                       }
                     }}
                     instance={instance}
-                    visible={instance.id === activeInstanceId && view === null && !boardShown}
+                    visible={
+                      panelChild !== undefined
+                        ? instance.id === panelChild.id
+                        : instance.id === activeInstanceId && view === null && !boardShown
+                    }
                     theme={theme}
-                    focusOnVisible={!isMobile}
+                    focusOnVisible={!isMobile && panelChild === undefined}
                     suppressAutoFocus={!isMobile && railEditingActive}
                     awaitingAgentReady={awaitingAgentReadyIds.has(instance.id)}
                   />
                 ))
+              )}
+              {panelChild !== undefined && isMobile && (
+                <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToPanel} />
               )}
             </div>
 
@@ -991,7 +1108,7 @@ export function App() {
                   entries={agentEntries}
                   needs={needs}
                   liveStatus={activeLiveStatus}
-                  onOpen={openSession}
+                  onOpen={openPanel}
                   onOpenTerminal={() => setWorkspaceView(activeOrchestrator.id, "terminal")}
                   onOpenHistory={() => (isMobile ? openMobileView("history") : setView("history"))}
                   // No confirmation: nothing is running, so there is no turn to cut.
@@ -1043,7 +1160,7 @@ export function App() {
         )}
       </div>
 
-      {isMobile && mobileScreen === "terminal" && activeInstance !== undefined && view === null && !boardShown && (
+      {isMobile && mobileScreen === "terminal" && activeInstance !== undefined && view === null && !boardShown && panelChild === undefined && (
         <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToActiveTerminal} />
       )}
 
@@ -1075,8 +1192,12 @@ export function App() {
         <DeleteConfirmModal
           instance={deleteRequest}
           childCount={instances.filter((candidate) => candidate.parentId === deleteRequest.id).length}
+          cancelSession={deleteFromPanel}
           onConfirm={confirmDelete}
-          onClose={() => setDeleteRequest(null)}
+          onClose={() => {
+            setDeleteRequest(null);
+            setDeleteFromPanel(false);
+          }}
         />
       )}
 

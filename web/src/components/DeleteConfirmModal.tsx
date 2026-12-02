@@ -8,11 +8,16 @@ interface DeleteConfirmModalProps {
   instance: Instance;
   // Live children of an orchestrator; the person has to say what happens to them.
   childCount: number;
+  // Cancelling a child from the side panel: same close, in the words of that action.
+  cancelSession?: boolean;
   onConfirm: (children?: "close" | "detach") => Promise<{ warning?: string }>;
   onClose: () => void;
 }
 
-export function DeleteConfirmModal({ instance, childCount, onConfirm, onClose }: DeleteConfirmModalProps) {
+export function DeleteConfirmModal({ instance, childCount, cancelSession = false, onConfirm, onClose }: DeleteConfirmModalProps) {
+  const words = cancelSession
+    ? { title: "Cancel session", keep: "Keep session", confirm: "Cancel session", busy: "Cancelling...", failed: "Could not cancel the session.", done: "was cancelled." }
+    : { title: "Delete instance", keep: "Cancel", confirm: "Delete", busy: "Deleting...", failed: "Could not delete the instance.", done: "was deleted." };
   const [choice, setChoice] = useState<"close" | "detach" | undefined>(undefined);
   const [deleting, setDeleting] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -32,7 +37,7 @@ export function DeleteConfirmModal({ instance, childCount, onConfirm, onClose }:
       // (routes.ts's DELETE handler) - the instance was deliberately left in the registry, so
       // the modal must stay open and say why, instead of the confirmDelete caller silently
       // swallowing it as an unhandled rejection (see App.tsx's confirmDelete).
-      setDeleteError(error instanceof ApiError ? error.message : "Could not delete the instance.");
+      setDeleteError(error instanceof ApiError ? error.message : words.failed);
     } finally {
       setDeleting(false);
     }
@@ -40,7 +45,7 @@ export function DeleteConfirmModal({ instance, childCount, onConfirm, onClose }:
 
   return (
     <Modal
-      title="Delete instance"
+      title={words.title}
       onClose={onClose}
       footer={
         deleteWarning !== null ? (
@@ -50,10 +55,10 @@ export function DeleteConfirmModal({ instance, childCount, onConfirm, onClose }:
         ) : (
           <>
             <button type="button" onClick={onClose} className={btnGhost}>
-              Cancel
+              {words.keep}
             </button>
             <button type="button" onClick={() => void handleConfirm()} disabled={deleting || (childCount > 0 && choice === undefined)} className={btnDanger}>
-              {deleting ? "Deleting..." : "Delete"}
+              {deleting ? words.busy : words.confirm}
             </button>
           </>
         )
@@ -61,7 +66,7 @@ export function DeleteConfirmModal({ instance, childCount, onConfirm, onClose }:
     >
       {deleteWarning !== null ? (
         <p className="text-[12.5px] leading-[1.5] text-txt-body">
-          <strong className="text-txt-bright">{instance.label}</strong> was deleted. {deleteWarning}
+          <strong className="text-txt-bright">{instance.label}</strong> {words.done} {deleteWarning}
         </p>
       ) : instance.worktree !== undefined ? (
         <p className="text-[12.5px] leading-[1.5] text-txt-body">

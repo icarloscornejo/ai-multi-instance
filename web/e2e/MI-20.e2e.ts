@@ -147,7 +147,9 @@ test("5 children: counts, attention, columns, search, filter and inspector", asy
 
   await board(page).getByRole("combobox", { name: "Status" }).selectOption("all");
   await cards(page).filter({ hasText: "child-2" }).click();
-  await expect(page.getByRole("banner").getByText("child-2")).toBeVisible();
+  // The child opens in the side panel; the board stays underneath.
+  await expect(page.getByRole("dialog", { name: "child-2" })).toBeVisible();
+  await expect(board(page)).toBeVisible();
 });
 
 for (const width of [1440, 390]) {

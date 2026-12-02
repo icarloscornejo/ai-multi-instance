@@ -118,8 +118,13 @@ test("mobile: Close returns home and the row action opens the terminal", async (
   await expect(view(page)).toHaveCount(0);
   await entry(page, 2).click();
   await rows(page).first().getByRole("button", { name: "Inspect" }).click();
+  // A child opens in the side panel, over the list.
+  await expect(page.getByRole("dialog", { name: "stalled-child" })).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await rows(page).nth(1).getByRole("button", { name: "Respond" }).click();
   await expect(view(page)).toHaveCount(0);
-  await expect(page.getByText("stalled-child").first()).toBeVisible();
+  await expect(page.getByText("waiting-solo").first()).toBeVisible();
 });
 
 test("mobile: Back closes the view and leaves no dead history entry", async ({ page }) => {
@@ -139,7 +144,7 @@ test("mobile: Back closes the view and leaves no dead history entry", async ({ p
 
   // Opening a session from the view: one Back lands on home, not on the view.
   await entry(page, 2).click();
-  await rows(page).first().getByRole("button", { name: "Inspect" }).click();
+  await rows(page).nth(1).getByRole("button", { name: "Respond" }).click();
   await expect(entry(page, 2)).toHaveCount(0);
   await page.goBack();
   await expect(entry(page, 2)).toBeVisible();

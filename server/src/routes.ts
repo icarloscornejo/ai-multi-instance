@@ -2374,11 +2374,14 @@ apiRouter.post(
 );
 
 apiRouter.post(
-  "/orchestrator/children/:id/detach",
+  ["/orchestrator/children/:id/detach", "/instances/:id/detach"],
   wrapAsync(async (request, response) => {
-    const parent = response.locals.orchestrator as InstanceRecord;
-    const childId: string = request.params.id;
-    const child = (await loadState()).instances.find((candidate) => candidate.id === childId && candidate.parentId === parent.id);
+    // Unset on the person's route, which the password guards: any child then qualifies.
+    const parent = response.locals.orchestrator as InstanceRecord | undefined;
+    const childId: string = String(request.params.id);
+    const isChild = (candidate: InstanceRecord): boolean =>
+      candidate.id === childId && candidate.parentId !== undefined && (parent === undefined || candidate.parentId === parent.id);
+    const child = (await loadState()).instances.find(isChild);
     if (child === undefined) {
       response.status(404).json({ error: "Child not found." });
       return;
@@ -2386,10 +2389,10 @@ apiRouter.post(
     // Under the child's lock, so a close in flight finishes first and a detached child is never killed.
     const detachedEntry: NewActivity | null = await withSessionLock(child.tmuxSession, () =>
       updateState<NewActivity | null>(async (draft) => {
-        const current = draft.instances.find((candidate) => candidate.id === childId && candidate.parentId === parent.id);
+        const current = draft.instances.find(isChild);
         if (current === undefined) return { result: null };
         // Label and retention are read here, before the link goes: a rename may have won the race.
-        const entry: NewActivity = { type: "detached", sessionId: childId, label: current.label, retentionDays: retentionDaysFor(current, draft.instances.find((candidate) => candidate.id === parent.id)) };
+        const entry: NewActivity = { type: "detached", sessionId: childId, label: current.label, retentionDays: retentionDaysFor(current, draft.instances.find((candidate) => candidate.id === current.parentId)) };
         delete current.parentId;
         return { result: entry, nextState: draft };
       })
