@@ -18,6 +18,9 @@ const EFFORT_OPTIONS: { value: string; label: string }[] = [
   { value: "max", label: "Max" },
 ];
 
+const defaultModel = (provider: AgentProvider): string => (provider === "claude" ? "opusplan" : "");
+const defaultEffort = (provider: AgentProvider): string => (provider === "claude" ? "high" : "");
+
 const checkLabelClassName: string = "flex items-center gap-[9px] text-[13px] leading-[24px] text-txt-primary";
 const selectClassName: string = `${inputClassName} h-[36px]`;
 
@@ -45,12 +48,13 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
 
   const [locations, setLocations] = useState<LocationInfo[] | null>(null);
   const [locationPath, setLocationPath] = useState<string>("");
-  const [label, setLabel] = useState<string>("");
+  // Null until the user types: until then the name follows the source folder
+  const [typedLabel, setTypedLabel] = useState<string | null>(null);
   const [provider, setProvider] = useState<AgentProvider>(initialProvider);
   // Empty means the default: the server picks the provider's executable and the CLI its own model
   const [command, setCommand] = useState<string>("");
-  const [model, setModel] = useState<string>("");
-  const [effort, setEffort] = useState<string>("");
+  const [model, setModel] = useState<string>(defaultModel(initialProvider));
+  const [effort, setEffort] = useState<string>(defaultEffort(initialProvider));
   const [shellOnly, setShellOnly] = useState<boolean>(false);
   const [isOrchestrator, setIsOrchestrator] = useState<boolean>(false);
   // A shell has no agent to orchestrate with, so the option is ignored there. The orchestrator
@@ -124,6 +128,10 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
     setLocationPath(selection.location.path);
   };
 
+  const currentLocation: LocationInfo | undefined = (locations ?? []).find(
+    (location) => location.path === locationPath
+  );
+  const label: string = typedLabel ?? currentLocation?.folderName ?? "";
   const trimmedLabel: string = label.trim();
   const nameTaken: boolean = instances.some(
     (existing) => existing.locationPath === locationPath && existing.label === trimmedLabel
@@ -194,9 +202,6 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
 
   const noLocations: boolean = locations !== null && locations.length === 0;
   const launchPreview: string = shellOnly ? "$SHELL" : previewCommand(provider, command, model, effort);
-  const currentLocation: LocationInfo | undefined = (locations ?? []).find(
-    (location) => location.path === locationPath
-  );
   const sourceLabel: string =
     branchInfo?.isGitRepo === true ? describeBranch(branchInfo, branchAction) : currentLocation?.folderName ?? "";
   const sourceSublabel: string =
@@ -255,7 +260,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
             placeholder="Session name"
             autoFocus
             aria-invalid={nameTaken}
-            onChange={(event) => setLabel(event.target.value)}
+            onChange={(event) => setTypedLabel(event.target.value)}
           />
         </div>
 
@@ -268,10 +273,11 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
               value={provider}
               disabled={shellOnly}
               onChange={(event) => {
-                setProvider(event.target.value as AgentProvider);
+                const nextProvider = event.target.value as AgentProvider;
+                setProvider(nextProvider);
                 setCommand("");
-                setModel("");
-                setEffort("");
+                setModel(defaultModel(nextProvider));
+                setEffort(defaultEffort(nextProvider));
               }}
             >
               {visibleProviders.map((option) => (
