@@ -133,7 +133,7 @@ let errorMiddlewareCalls: { headersSent: boolean }[] = [];
 
 function baseState(): DashboardState {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     config: { locations: ["/work/repo"], enabledProviders: ["claude", "codex"] },
     instances: [],
     sessionsByKey: {},

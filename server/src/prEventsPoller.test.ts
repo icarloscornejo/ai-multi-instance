@@ -164,7 +164,7 @@ function harness(options: { instances?: InstanceRecord[]; store?: Record<string,
   const deps: PrEventsPollerDeps = {
     now: () => clock.now,
     loadState: async () =>
-      ({ schemaVersion: 2, config: { locations: [], enabledProviders: ["claude"] }, instances: structuredClone(instances), sessionsByKey: {} }) as unknown as DashboardState,
+      ({ schemaVersion: 3, config: { locations: [], enabledProviders: ["claude"] }, instances: structuredClone(instances), sessionsByKey: {} }) as unknown as DashboardState,
     loadStore: async () => structuredClone(store.current),
     persist: async (file) => {
       store.current = structuredClone(file) as unknown as StoreFile;
@@ -977,7 +977,7 @@ function gitlabHarness(
       invalidateGitlabToken: invalidateGitlab,
       loadState: async () =>
         ({
-          schemaVersion: 2,
+          schemaVersion: 3,
           config: { locations: [], enabledProviders: ["claude"], gitlabTokenEnv: options.tokenEnv ?? { [GL_HOST]: "CORP_GL" } },
           instances: structuredClone(instances),
           sessionsByKey: {},

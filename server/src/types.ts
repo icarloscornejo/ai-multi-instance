@@ -29,6 +29,26 @@ export interface InstanceRecord {
   worktree?: { sourcePath: string; branch: string; created: boolean };
   // Opt-in delivery of GitHub PR updates into the agent session. Absent means off.
   prEvents?: PrEventsSetting;
+  // Present only from creation: an instance is never marked or unmarked as an orchestrator later.
+  orchestrator?: { config: OrchestratorConfig };
+  // Hash of the orchestrator's API token, never the token itself.
+  tokenHash?: string;
+  // The orchestrator this instance is a child of. Only valid when that instance is an orchestrator.
+  parentId?: string;
+  // Free-form marker such as a ticket key; link is http or https only.
+  tag?: InstanceTag;
+}
+
+export interface OrchestratorConfig {
+  jiraProjects?: string[];
+  maxChildren?: number;
+  idleThresholdMinutes: number;
+  historyRetentionDays: number;
+}
+
+export interface InstanceTag {
+  label: string;
+  link?: string;
 }
 
 export interface PrEventsSetting {
@@ -38,7 +58,7 @@ export interface PrEventsSetting {
 }
 
 export interface DashboardState {
-  schemaVersion: 2;
+  schemaVersion: 3;
   config: DashboardConfig;
   instances: InstanceRecord[];
   // Last known provider session id per "<provider>::<locationPath>::<label>".

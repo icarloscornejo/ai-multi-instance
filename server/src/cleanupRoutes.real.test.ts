@@ -137,7 +137,7 @@ function instance(overrides: Partial<InstanceRecord> = {}): InstanceRecord {
 
 function setState(locations: string[], instances: InstanceRecord[] = []): void {
   holder.state = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     config: { locations, enabledProviders: ["claude", "codex"] },
     instances,
     sessionsByKey: {},

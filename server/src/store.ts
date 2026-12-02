@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isAgentProvider } from "./providers";
 import { isValidTokenEnvName, normalizeGitlabHostKey } from "./prEventsGitlab";
-import type { AgentProvider, DashboardState, InstanceRecord } from "./types";
+import type { AgentProvider, DashboardState, InstanceRecord, OrchestratorConfig } from "./types";
 
 const dataDirectory: string = path.resolve(import.meta.dirname, "../../data");
 // Exported for tests only, so store.test.ts can seed/inspect the exact paths this module
@@ -29,6 +29,18 @@ const MAX_QUARANTINED_FILES = 5;
 
 const ALL_PROVIDERS: AgentProvider[] = ["claude", "codex", "cursor", "custom"];
 
+export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = { idleThresholdMinutes: 10, historyRetentionDays: 30 };
+// Bounds a stored config must respect (inclusive). Decided with the MI 2.0 epic.
+const MAX_CHILDREN_RANGE = { min: 1, max: 100 };
+const IDLE_THRESHOLD_MINUTES_RANGE = { min: 1, max: 1440 };
+const HISTORY_RETENTION_DAYS_RANGE = { min: 1, max: 365 };
+const MAX_JIRA_PROJECTS = 50;
+// Closed shape because these keys will end up inside JQL queries.
+const JIRA_PROJECT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,19}$/;
+const MAX_TAG_LABEL_LENGTH = 200;
+// Fields that only exist from schema v3 on; a pre-v3 file cannot legitimately carry them.
+const ORCHESTRATION_KEYS = ["orchestrator", "tokenHash", "parentId", "tag"] as const;
+
 function normalizeEnabledProviders(value: unknown): AgentProvider[] {
   if (!Array.isArray(value)) {
     return ALL_PROVIDERS;
@@ -52,7 +64,7 @@ let cachedState: DashboardState | null = null;
 let saveQueue: Promise<void> = Promise.resolve();
 
 function emptyState(): DashboardState {
-  return { schemaVersion: 2, config: { locations: [], enabledProviders: ALL_PROVIDERS }, instances: [], sessionsByKey: {} };
+  return { schemaVersion: 3, config: { locations: [], enabledProviders: ALL_PROVIDERS }, instances: [], sessionsByKey: {} };
 }
 
 // Previous formats: worktrees per branch -> fixed slots -> plain folder locations
@@ -88,8 +100,12 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
       ? rawState.config.slots
       : [];
   const gitlabTokenEnv: Record<string, string> | undefined = sanitizeGitlabTokenEnv(rawState.config.gitlabTokenEnv);
+  const rawVersion: unknown = rawState.schemaVersion;
+  const isKnownVersion: boolean = rawVersion === undefined || rawVersion === 1 || rawVersion === 2 || rawVersion === 3;
   return {
-    schemaVersion: 2,
+    // Any other version (a newer server's file, a garbled value) is left as is so validation
+    // rejects it and recovery kicks in, instead of silently rewriting it as v3.
+    schemaVersion: (isKnownVersion ? 3 : rawVersion) as 3,
     config: {
       locations: migratedLocations,
       enabledProviders: normalizeEnabledProviders(rawState.config.enabledProviders),
@@ -97,6 +113,11 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
     },
     instances: rawState.instances.map((instance) => {
       const { worktreePath, slotPath, branch, command, ...rest } = instance;
+      // Every pre-v3 instance is a normal one, even if a rolled-back server re-stamped a v3
+      // file as v2 and kept its orchestration fields.
+      if (rawVersion !== 3) {
+        for (const key of ORCHESTRATION_KEYS) delete rest[key];
+      }
       return {
         ...rest,
         locationPath: instance.locationPath ?? slotPath ?? worktreePath ?? "",
@@ -115,6 +136,52 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isIntegerInRange(value: unknown, range: { min: number; max: number }): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value >= range.min && value <= range.max;
+}
+
+function isNonEmptyString(value: unknown): boolean {
+  return typeof value === "string" && value !== "";
+}
+
+function isValidOrchestrator(value: unknown): boolean {
+  if (!isPlainObject(value) || !isPlainObject(value.config)) return false;
+  const config: Record<string, unknown> = value.config;
+  return (
+    isIntegerInRange(config.idleThresholdMinutes, IDLE_THRESHOLD_MINUTES_RANGE) &&
+    isIntegerInRange(config.historyRetentionDays, HISTORY_RETENTION_DAYS_RANGE) &&
+    (config.maxChildren === undefined || isIntegerInRange(config.maxChildren, MAX_CHILDREN_RANGE)) &&
+    (config.jiraProjects === undefined ||
+      (Array.isArray(config.jiraProjects) &&
+        config.jiraProjects.length <= MAX_JIRA_PROJECTS &&
+        config.jiraProjects.every((key) => typeof key === "string" && JIRA_PROJECT_KEY_PATTERN.test(key))))
+  );
+}
+
+function isValidTag(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  if (!isNonEmptyString(value.label) || (value.label as string).length > MAX_TAG_LABEL_LENGTH) return false;
+  if (value.link === undefined) return true;
+  if (typeof value.link !== "string") return false;
+  try {
+    const { protocol } = new URL(value.link);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// Only an orchestrator can be a parent, and an orchestrator is never a child, which also rules
+// out nesting. A parent missing from the list counts as not an orchestrator.
+function hasValidParentLinks(instances: InstanceRecord[]): boolean {
+  const orchestratorIds = new Set(instances.filter((instance) => instance.orchestrator !== undefined).map((instance) => instance.id));
+  return instances.every((instance) => instance.parentId === undefined || (instance.orchestrator === undefined && orchestratorIds.has(instance.parentId)));
+}
+
 function isValidInstanceRecord(value: unknown): value is InstanceRecord {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -131,7 +198,11 @@ function isValidInstanceRecord(value: unknown): value is InstanceRecord {
     (record.model === null || typeof record.model === "string") &&
     (record.effort === null || typeof record.effort === "string") &&
     typeof record.fontSize === "number" &&
-    typeof record.createdAt === "string"
+    typeof record.createdAt === "string" &&
+    (record.orchestrator === undefined || isValidOrchestrator(record.orchestrator)) &&
+    (record.tokenHash === undefined || isNonEmptyString(record.tokenHash)) &&
+    (record.parentId === undefined || isNonEmptyString(record.parentId)) &&
+    (record.tag === undefined || isValidTag(record.tag))
   );
 }
 
@@ -147,7 +218,7 @@ export function isValidDashboardState(value: unknown): value is DashboardState {
     return false;
   }
   const state = value as Record<string, unknown>;
-  if (state.schemaVersion !== 2) {
+  if (state.schemaVersion !== 3) {
     return false;
   }
   const config = state.config as Record<string, unknown> | undefined;
@@ -161,7 +232,7 @@ export function isValidDashboardState(value: unknown): value is DashboardState {
   ) {
     return false;
   }
-  if (!Array.isArray(state.instances) || !state.instances.every(isValidInstanceRecord)) {
+  if (!Array.isArray(state.instances) || !state.instances.every(isValidInstanceRecord) || !hasValidParentLinks(state.instances)) {
     return false;
   }
   if (
@@ -320,18 +391,39 @@ export async function loadState(): Promise<DashboardState> {
   return loadPromise;
 }
 
+// Run inside the save queue so it compares against the latest committed state. Skipped
+// comparison when nothing is cached: every production writer loads the state first (updateState).
+function assertSavable(state: DashboardState): void {
+  if (!isValidDashboardState(state)) {
+    // Writing it would put the same unreadable registry in the primary AND the backup.
+    throw new Error("Refusing to save an invalid instance registry");
+  }
+  if (cachedState === null) return;
+  const wasOrchestrator: Map<string, boolean> = new Map(cachedState.instances.map((instance) => [instance.id, instance.orchestrator !== undefined]));
+  for (const instance of state.instances) {
+    if (wasOrchestrator.has(instance.id) && wasOrchestrator.get(instance.id) !== (instance.orchestrator !== undefined)) {
+      throw new Error(`orchestrator cannot be added to or removed from an existing instance: ${instance.id}`);
+    }
+  }
+}
+
 export async function saveState(state: DashboardState): Promise<void> {
-  const serializedState: string = JSON.stringify(state, null, 2);
+  // One private copy is validated, written and cached, so a caller that keeps editing the object
+  // it passed cannot change what was committed. loadState still hands out the cache by reference:
+  // callers must treat that as read-only for the mark check above to hold.
+  const snapshot: DashboardState = structuredClone(state);
+  const serializedState: string = JSON.stringify(snapshot, null, 2);
   saveQueue = saveQueue.catch(() => undefined).then(async () => {
+    assertSavable(snapshot);
     // cachedState is published ONLY after the durable write succeeds - a failed save must
     // never leave memory claiming a state is committed when it exists in neither the primary
     // file nor the backup. The previous cachedState (and the previous on-disk primary/backup)
     // are left completely untouched if anything below throws.
     await writeStateFileAtomic(stateFilePath, serializedState);
-    cachedState = state;
+    cachedState = snapshot;
     // Backup update happens after, and is best-effort (see updateBackup) - it must not
     // retroactively fail a save that already committed to the primary file.
-    await updateBackup(state);
+    await updateBackup(snapshot);
   });
   await saveQueue;
 }

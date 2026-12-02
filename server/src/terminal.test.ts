@@ -179,7 +179,7 @@ beforeEach(() => {
   vi.mocked(nodePty.spawn).mockReset();
   clearAgentReadiness(makeInstance().id);
   vi.mocked(loadState).mockReset().mockResolvedValue({
-    schemaVersion: 2,
+    schemaVersion: 3,
     config: { locations: [], enabledProviders: [] },
     instances: [makeInstance()],
     sessionsByKey: {},
@@ -312,7 +312,7 @@ describe("ensureSessionReady", () => {
   it("refuses to recreate an absent session for an instance the registry no longer has", async () => {
     vi.mocked(tmux.getSessionPresence).mockResolvedValue("absent");
     vi.mocked(loadState).mockResolvedValue({
-      schemaVersion: 2,
+      schemaVersion: 3,
       config: { locations: [], enabledProviders: [] },
       instances: [],
       sessionsByKey: {},

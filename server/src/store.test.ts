@@ -66,13 +66,13 @@ import {
   saveState,
   stateFilePath,
 } from "./store";
-import type { DashboardState } from "./types";
+import type { DashboardState, InstanceRecord } from "./types";
 
 const testFiles = (fs as unknown as { __testFiles: Map<string, string> }).__testFiles;
 
 function makeValidState(overrides: Partial<DashboardState> = {}): DashboardState {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     config: { locations: ["/repo"], enabledProviders: ["claude", "codex", "cursor", "custom"] },
     instances: [
       {
@@ -99,7 +99,7 @@ beforeEach(() => {
 });
 
 describe("state migration", () => {
-  it("migrates Claude-only state to schema v2 without losing sessions", () => {
+  it("migrates Claude-only state to the current schema without losing sessions", () => {
     const migrated = migrateLegacyState({
       config: { locations: ["/repo"] },
       instances: [
@@ -118,7 +118,7 @@ describe("state migration", () => {
       sessionsByKey: { "/repo::main": "session-1" },
     });
 
-    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.schemaVersion).toBe(3);
     expect(migrated.instances[0]).toMatchObject({ provider: "claude", command: "claude-custom" });
     expect(migrated.sessionsByKey).toEqual({ "claude::/repo::main": "session-1" });
   });
@@ -296,14 +296,17 @@ describe("saveState", () => {
 
   it("a failed backup update does not fail the overall save (primary already committed)", async () => {
     const fsPromises = (fs as unknown as { promises: { writeFile: ReturnType<typeof vi.fn> } }).promises;
-    let callCount = 0;
-    fsPromises.writeFile.mockImplementation(async (filePath: string, content: string) => {
-      callCount += 1;
-      // Let the primary's tmp-file write through; only fail the backup's.
-      if (callCount > 1 && filePath.includes(".backup")) {
-        throw new Error("backup disk full");
-      }
+    // Once-only, so the failure does not leak into the tests that run after this one: the
+    // primary's tmp-file write goes through, the backup's fails.
+    fsPromises.writeFile.mockImplementationOnce(async (filePath: string, content: string) => {
       testFiles.set(filePath, content);
+    });
+    fsPromises.writeFile.mockImplementationOnce(async (filePath: string, content: string) => {
+      if (!filePath.includes(".backup")) {
+        testFiles.set(filePath, content);
+        return;
+      }
+      throw new Error("backup disk full");
     });
 
     await expect(saveState(makeValidState())).resolves.toBeUndefined();
@@ -373,5 +376,273 @@ describe("migrateLegacyState with gitlabTokenEnv", () => {
     const loaded = await loadState();
 
     expect(loaded.config.gitlabTokenEnv).toEqual({ "gitlab.example.com": "CORP_GITLAB" });
+  });
+});
+
+// Shaped like what the v2 server wrote: every optional field a real registry can carry.
+function makeV2File(): Record<string, unknown> {
+  return {
+    schemaVersion: 2,
+    config: { locations: ["/repo", "/other"], enabledProviders: ["claude", "codex"], gitlabTokenEnv: { "gitlab.example.com": "CORP_GITLAB" } },
+    instances: [
+      {
+        id: "plain",
+        label: "main",
+        locationPath: "/repo",
+        tmuxSession: "ccdash-plain",
+        provider: "claude",
+        command: "claude",
+        model: "opus",
+        effort: "high",
+        sessionId: "session-1",
+        configDir: "/home/me/.claude-me",
+        fontSize: 14,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "tree",
+        label: "feature",
+        locationPath: "/repo-feature",
+        tmuxSession: "ccdash-tree",
+        provider: "codex",
+        command: "codex",
+        model: null,
+        effort: null,
+        fontSize: 13,
+        createdAt: "2026-02-01T00:00:00.000Z",
+        shellOnly: false,
+        worktree: { sourcePath: "/repo", branch: "feature", created: true },
+        prEvents: { enabled: true, paused: false, botLogins: ["ci-bot"] },
+      },
+    ],
+    sessionsByKey: { "claude::/repo::main": "session-1" },
+  };
+}
+
+const ORCHESTRATION_KEYS = ["orchestrator", "tokenHash", "parentId", "tag"] as const;
+
+describe("schema v3 migration", () => {
+  it("serves a v2 registry as v3 with every instance unchanged and none of them orchestration-aware", async () => {
+    const v2File = makeV2File();
+    testFiles.set(stateFilePath, JSON.stringify(v2File));
+
+    const state = await loadState();
+
+    expect(state.schemaVersion).toBe(3);
+    expect(state.instances).toEqual(v2File.instances);
+    expect(state.sessionsByKey).toEqual(v2File.sessionsByKey);
+    expect(state.config.gitlabTokenEnv).toEqual({ "gitlab.example.com": "CORP_GITLAB" });
+    for (const instance of state.instances) {
+      for (const key of ORCHESTRATION_KEYS) expect(key in instance).toBe(false);
+    }
+    // The primary stays v2 on disk until a save; the backup already holds the migrated v3.
+    expect(JSON.parse(testFiles.get(stateFilePath) ?? "null").schemaVersion).toBe(2);
+    expect(JSON.parse(testFiles.get(backupFilePath) ?? "null").schemaVersion).toBe(3);
+  });
+
+  it("drops orchestration keys found in a pre-v3 file, such as one a rolled-back server re-stamped as v2", () => {
+    const v2File = makeV2File();
+    const firstInstance = (v2File.instances as Array<Record<string, unknown>>)[0];
+    Object.assign(firstInstance, {
+      orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } },
+      tokenHash: "abc",
+      parentId: "tree",
+      tag: { label: "MI-1" },
+    });
+
+    const migrated = migrateLegacyState(v2File as never);
+
+    for (const key of ORCHESTRATION_KEYS) expect(key in migrated.instances[0]).toBe(false);
+    expect(migrated.instances[0].id).toBe("plain");
+    expect(isValidDashboardState(migrated)).toBe(true);
+  });
+
+  it("migrates a v2 backup when the primary file is missing", async () => {
+    testFiles.set(backupFilePath, JSON.stringify(makeV2File()));
+
+    const state = await loadState();
+
+    expect(state.schemaVersion).toBe(3);
+    expect(state.instances.map((instance) => instance.id)).toEqual(["plain", "tree"]);
+  });
+
+  it("keeps the orchestration fields of a v3 file", () => {
+    const withOrchestrator = makeValidState({
+      instances: [{ ...makeValidState().instances[0], orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } } }],
+    });
+
+    const migrated = migrateLegacyState(withOrchestrator as never);
+
+    expect(migrated.instances[0].orchestrator).toEqual({ config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } });
+  });
+
+  // Anything outside the known versions must stay invalid instead of being silently rewritten.
+  it.each([[4], [0], [1.5], ["3"], [null]])("quarantines a primary with schemaVersion %j and restores the backup", async (version) => {
+    testFiles.set(stateFilePath, JSON.stringify({ ...makeValidState(), schemaVersion: version }));
+    testFiles.set(backupFilePath, JSON.stringify(makeValidState()));
+
+    const state = await loadState();
+
+    expect(state.schemaVersion).toBe(3);
+    expect([...testFiles.keys()].filter((key) => key.startsWith(quarantineDirectory))).toHaveLength(1);
+  });
+
+  it("throws when the primary has a newer schemaVersion and there is no backup", async () => {
+    testFiles.set(stateFilePath, JSON.stringify({ ...makeValidState(), schemaVersion: 4 }));
+
+    await expect(loadState()).rejects.toThrow();
+  });
+});
+
+function makeOrchestrationState(): DashboardState {
+  const base: InstanceRecord = makeValidState().instances[0];
+  return makeValidState({
+    instances: [
+      {
+        ...base,
+        id: "orch",
+        label: "orchestrator",
+        orchestrator: { config: { jiraProjects: ["MI", "PDE"], maxChildren: 5, idleThresholdMinutes: 10, historyRetentionDays: 30 } },
+        tokenHash: "5f4dcc3b5aa765d61d8327deb882cf99",
+      },
+      { ...base, id: "kid", label: "child", parentId: "orch", tag: { label: "MI-14", link: "https://example.atlassian.net/browse/MI-14" } },
+      { ...base, id: "plain", label: "plain" },
+    ],
+  });
+}
+
+function instanceOf(state: DashboardState, id: string): InstanceRecord {
+  return state.instances.find((instance) => instance.id === id) as InstanceRecord;
+}
+
+const INVALID_ORCHESTRATION_CASES: Array<[string, (state: DashboardState) => void]> = [
+  ["an orchestrator with a parentId", (state) => { instanceOf(state, "orch").parentId = "plain"; }],
+  ["a parentId pointing at a normal instance", (state) => { instanceOf(state, "kid").parentId = "plain"; }],
+  ["a parentId pointing at a missing instance", (state) => { instanceOf(state, "kid").parentId = "ghost"; }],
+  ["an orchestrator nested under an orchestrator", (state) => {
+    Object.assign(instanceOf(state, "kid"), { orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } } });
+  }],
+  ["maxChildren 0", (state) => { instanceOf(state, "orch").orchestrator!.config.maxChildren = 0; }],
+  ["maxChildren 1.5", (state) => { instanceOf(state, "orch").orchestrator!.config.maxChildren = 1.5; }],
+  ["maxChildren 101", (state) => { instanceOf(state, "orch").orchestrator!.config.maxChildren = 101; }],
+  ["idleThresholdMinutes 0", (state) => { instanceOf(state, "orch").orchestrator!.config.idleThresholdMinutes = 0; }],
+  ["idleThresholdMinutes 1441", (state) => { instanceOf(state, "orch").orchestrator!.config.idleThresholdMinutes = 1441; }],
+  ["historyRetentionDays 0", (state) => { instanceOf(state, "orch").orchestrator!.config.historyRetentionDays = 0; }],
+  ["historyRetentionDays 366", (state) => { instanceOf(state, "orch").orchestrator!.config.historyRetentionDays = 366; }],
+  ["a missing idleThresholdMinutes", (state) => { delete (instanceOf(state, "orch").orchestrator!.config as Partial<{ idleThresholdMinutes: number }>).idleThresholdMinutes; }],
+  ["a jiraProjects entry that is not a project key", (state) => { instanceOf(state, "orch").orchestrator!.config.jiraProjects = ["A OR 1=1"]; }],
+  ["a javascript tag link", (state) => { instanceOf(state, "kid").tag = { label: "x", link: "javascript:alert(1)" }; }],
+  ["an ftp tag link", (state) => { instanceOf(state, "kid").tag = { label: "x", link: "ftp://example.com/file" }; }],
+  ["a malformed tag link", (state) => { instanceOf(state, "kid").tag = { label: "x", link: "not a url" }; }],
+  ["an empty tag label", (state) => { instanceOf(state, "kid").tag = { label: "" }; }],
+  ["an empty tokenHash", (state) => { instanceOf(state, "orch").tokenHash = ""; }],
+  ["a null orchestrator", (state) => { (instanceOf(state, "orch") as unknown as Record<string, unknown>).orchestrator = null; }],
+];
+
+describe("orchestration fields", () => {
+  it("accepts orchestrator, tokenHash, parentId and tag and round-trips them through save and load", async () => {
+    const state = makeOrchestrationState();
+    expect(isValidDashboardState(state)).toBe(true);
+
+    await saveState(state);
+    _resetStoreStateForTests();
+    const loaded = await loadState();
+
+    expect(loaded).toEqual(state);
+  });
+
+  it("accepts an orchestrator with only the required config values", () => {
+    const state = makeOrchestrationState();
+    instanceOf(state, "orch").orchestrator = { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } };
+
+    expect(isValidDashboardState(state)).toBe(true);
+  });
+
+  it.each(INVALID_ORCHESTRATION_CASES)("rejects %s", (_name, corrupt) => {
+    const state = makeOrchestrationState();
+    corrupt(state);
+
+    expect(isValidDashboardState(state)).toBe(false);
+  });
+
+  it.each(INVALID_ORCHESTRATION_CASES)("refuses to save %s and leaves the committed registry untouched", async (_name, corrupt) => {
+    const good = makeOrchestrationState();
+    await saveState(good);
+    const primaryBefore = testFiles.get(stateFilePath);
+    const backupBefore = testFiles.get(backupFilePath);
+
+    const bad = structuredClone(good);
+    corrupt(bad);
+    await expect(saveState(bad)).rejects.toThrow();
+
+    expect(testFiles.get(stateFilePath)).toBe(primaryBefore);
+    expect(testFiles.get(backupFilePath)).toBe(backupBefore);
+    expect(await loadState()).toEqual(good);
+  });
+
+  it("quarantines a v3 primary with an orphan child and restores the backup", async () => {
+    const orphaned = makeOrchestrationState();
+    orphaned.instances = orphaned.instances.filter((instance) => instance.id !== "orch");
+    testFiles.set(stateFilePath, JSON.stringify(orphaned));
+    testFiles.set(backupFilePath, JSON.stringify(makeValidState()));
+
+    const state = await loadState();
+
+    expect(state.instances.map((instance) => instance.id)).toEqual(["abc123"]);
+    expect([...testFiles.keys()].filter((key) => key.startsWith(quarantineDirectory))).toHaveLength(1);
+  });
+
+  describe("orchestrator mark", () => {
+    async function saveAndSnapshot(): Promise<{ saved: DashboardState; primary: string | undefined; backup: string | undefined }> {
+      const saved = makeOrchestrationState();
+      await saveState(saved);
+      return { saved, primary: testFiles.get(stateFilePath), backup: testFiles.get(backupFilePath) };
+    }
+
+    it("rejects adding the mark to an existing instance", async () => {
+      const { saved, primary, backup } = await saveAndSnapshot();
+      const next = structuredClone(saved);
+      instanceOf(next, "plain").orchestrator = { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } };
+
+      await expect(saveState(next)).rejects.toThrow(/orchestrator cannot be added to or removed/);
+
+      expect(testFiles.get(stateFilePath)).toBe(primary);
+      expect(testFiles.get(backupFilePath)).toBe(backup);
+    });
+
+    it("rejects removing the mark from an existing orchestrator", async () => {
+      const { saved, primary } = await saveAndSnapshot();
+      const next = structuredClone(saved);
+      next.instances = next.instances.filter((instance) => instance.id !== "kid");
+      delete instanceOf(next, "orch").orchestrator;
+
+      await expect(saveState(next)).rejects.toThrow(/orchestrator cannot be added to or removed/);
+
+      expect(testFiles.get(stateFilePath)).toBe(primary);
+    });
+
+    it("rejects a flip made by mutating the object that was already saved", async () => {
+      const { saved } = await saveAndSnapshot();
+      instanceOf(saved, "plain").orchestrator = { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } };
+
+      await expect(saveState(saved)).rejects.toThrow(/orchestrator cannot be added to or removed/);
+    });
+
+    it("still allows creating a new orchestrator and editing an existing one's config", async () => {
+      const { saved } = await saveAndSnapshot();
+      const next = structuredClone(saved);
+      instanceOf(next, "orch").orchestrator!.config.maxChildren = 8;
+      next.instances.push({ ...instanceOf(next, "plain"), id: "second-orch", orchestrator: { config: { idleThresholdMinutes: 20, historyRetentionDays: 7 } } });
+
+      await expect(saveState(next)).resolves.toBeUndefined();
+      expect((await loadState()).instances.find((instance) => instance.id === "second-orch")?.orchestrator).toBeDefined();
+    });
+  });
+
+  it("writes through tmp and rename, leaving no temporary file and an identical backup", async () => {
+    await saveState(makeOrchestrationState());
+
+    expect([...testFiles.keys()].filter((key) => key.endsWith(".tmp"))).toEqual([]);
+    expect(testFiles.get(backupFilePath)).toBe(testFiles.get(stateFilePath));
   });
 });
