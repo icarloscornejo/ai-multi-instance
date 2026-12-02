@@ -73,7 +73,8 @@ describe("InstanceRail shell", () => {
 
   it("writes the state as a word in sentence case", () => {
     const markup: string = renderRail();
-    const stateSpan: string = /<span class="[^"]*">Waiting<\/span>/.exec(markup)?.[0] ?? "";
+    // The word follows the state dot.
+    const stateSpan: string = /<span class="[^"]*"><span data-dot="[^>]*><\/span>Waiting<\/span>/.exec(markup)?.[0] ?? "";
     expect(stateSpan).not.toBe("");
     expect(stateSpan).not.toContain("uppercase");
   });
@@ -106,16 +107,11 @@ describe("InstanceRail orchestrator groups", () => {
   const child = (id: string, extra: Partial<Instance> = {}): Instance => ({ ...INSTANCE, id, label: id, parentId: "o-1", ...extra });
   const children: Instance[] = [child("idle-child", { tag: { label: "MI-19" } }), child("silent-child"), child("waiting-child")];
 
-  it("puts Orchestrators above Instances with both counts", () => {
+  it("puts Orchestrators above Instances with the child count", () => {
     const markup: string = renderRail([INSTANCE, orchestrator, ...children], { "waiting-child": "waiting" });
     expect(markup.indexOf(">Orchestrators<")).toBeGreaterThan(-1);
     expect(markup.indexOf(">Orchestrators<")).toBeLessThan(markup.indexOf(">Instances<"));
     expect(markup).toContain('title="3 child sessions"');
-    expect(markup).toContain('title="1 waiting"');
-  });
-
-  it("shows a zero waiting count", () => {
-    expect(renderRail([orchestrator], {})).toContain('title="0 waiting"');
   });
 
   it("lists waiting children first, by tag or label, with a state word and a dot", () => {
@@ -123,11 +119,9 @@ describe("InstanceRail orchestrator groups", () => {
     expect(markup.indexOf(">waiting-child<")).toBeLessThan(markup.indexOf(">MI-19<"));
     expect(markup.indexOf(">MI-19<")).toBeLessThan(markup.indexOf(">silent-child<"));
     expect(markup).toContain("h-[32px]");
-    expect(markup).toContain("capitalize");
     expect(markup).toContain("data-dot");
     expect(markup).toContain(">Idle<");
     expect(markup).toContain("></span>Waiting</span>");
-    expect(markup).toContain('title="1 waiting"');
     expect(markup).toContain("Unknown");
     expect(markup).toContain('title="MI-19 · idle-child (double-click to rename)"');
   });

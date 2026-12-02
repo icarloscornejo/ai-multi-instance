@@ -25,7 +25,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
 import type { AgentState, Instance, PrEventsResponse, UpdateStatus } from "../types";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
-import { agentStateLabel, agentStateTone, sortByWaiting } from "../agentState";
+import { sortByWaiting } from "../agentState";
 import type { Theme } from "../theme";
 import {
   getHostCollapsedOrchestrators,
@@ -75,9 +75,15 @@ interface InstanceRailProps {
   onToggleNeeds: () => void;
   historyOpen: boolean;
   onToggleHistory: () => void;
+  // Sessions idle past their orchestrator's threshold, drawn as Stalled.
+  stalledIds?: ReadonlySet<string>;
+  // The Workspace row only exists once there is a view for it to open.
+  onWorkspaceClick?: () => void;
+  workspaceOpen?: boolean;
 }
 
 interface RailRowProps {
+  isStalled: boolean;
   instance: Instance;
   isActive: boolean;
   agentState: AgentState | undefined;
@@ -118,6 +124,7 @@ function RailRow({
   onCancelEditing,
   onCloseRequest,
   keyboard,
+  isStalled,
 }: RailRowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: instance.id,
@@ -157,7 +164,7 @@ function RailRow({
       {...(isEditing ? {} : listeners)}
       onClick={() => onSelect(instance.id)}
       onDoubleClick={startEditing}
-      className={`group relative flex h-[37px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border px-[10px] text-[13px] ${rowTone(isActive, agentState)} ${isDragging ? "z-10 opacity-80" : ""}`}
+      className={`group relative flex h-[37px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border px-[9px] text-[13px] ${rowTone(isActive, isStalled ? "stalled" : agentState)} ${isDragging ? "z-10 opacity-80" : ""}`}
     >
       {isEditing ? (
         <input
@@ -185,6 +192,7 @@ function RailRow({
           onKeyDown={handleRowKey}
           className="flex h-full min-w-0 flex-1 items-center gap-[8px] text-left"
         >
+          <RailIcon name="terminal" />
           <span
             ref={labelSpanRef}
             className="min-w-0 flex-1 truncate cursor-text select-none"
@@ -193,11 +201,7 @@ function RailRow({
             {instance.label}
           </span>
           <PrBadge pending={prEventsPending} provider={prEventsProvider} />
-          {agentState !== undefined && (
-            <span className={`shrink-0 text-[11px] font-semibold ${agentStateTone(agentState)}`}>
-              {agentStateLabel(agentState)}
-            </span>
-          )}
+          {(isStalled || agentState !== undefined) && <RailStatus kind={isStalled ? "stalled" : agentState} />}
         </button>
       )}
       {!isEditing && <CloseButton onClose={() => onCloseRequest(instance)} />}
@@ -207,12 +211,57 @@ function RailRow({
 
 const renameTitle = (name: string): string => `${name} (double-click to rename)`;
 
-function rowTone(isActive: boolean, agentState: AgentState | undefined): string {
-  const base: string = isActive
-    ? "border-line bg-soft font-semibold text-txt-bright"
-    : "border-transparent text-txt-secondary hover:bg-soft hover:text-txt-body";
-  return `${base} ${agentState === "waiting" && !isActive ? "bg-status-warn/10" : ""}`;
+function rowTone(isActive: boolean, kind: AgentState | "stalled" | undefined): string {
+  const base: string = isActive ? "border-line font-[650]" : "border-transparent";
+  // Opaque tints mixed over the panel, as in the V4. The active row keeps its own fill.
+  const fill: string = isActive
+    ? "bg-soft"
+    : kind === "waiting"
+      ? "bg-[color-mix(in_srgb,var(--color-amber)_7%,var(--color-panel))]"
+      : kind === "stalled"
+        ? "bg-[color-mix(in_srgb,var(--color-red)_7%,var(--color-panel))]"
+        : "hover:bg-soft";
+  return `${base} ${fill} text-txt-bright`;
 }
+
+const ICON_PATHS = {
+  inbox: <path d="M3 5h18v14H3zM3 13h5l2 3h4l2-3h5" />,
+  terminal: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="m7 9 3 3-3 3m6 0h4" />
+    </>
+  ),
+  network: (
+    <>
+      <rect x="9" y="3" width="6" height="5" rx="1" />
+      <rect x="3" y="16" width="6" height="5" rx="1" />
+      <rect x="15" y="16" width="6" height="5" rx="1" />
+      <path d="M12 8v4M6 16v-4h12v4" />
+    </>
+  ),
+  panel: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </>
+  ),
+};
+
+function RailIcon({ name }: { name: keyof typeof ICON_PATHS }) {
+  return (
+    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
+      {ICON_PATHS[name]}
+    </svg>
+  );
+}
+
+// A footer row's text glyph, hidden so it stays out of the button's name.
+function Glyph({ children }: { children: string }) {
+  return <span aria-hidden="true">{children}</span>;
+}
+
+const NAV_ROW: string = "flex h-[37px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border px-[9px] text-left text-[13px]";
 
 function PrBadge({ pending, provider }: { pending: number | undefined; provider?: "gitlab" }) {
   if (prEventsBadgeText(pending) === null) return null;
@@ -232,7 +281,8 @@ function CloseButton({ onClose }: { onClose: () => void }) {
         onClose();
       }}
       title="Close instance"
-      className="w-0 shrink-0 overflow-hidden text-[12px] leading-none text-txt-secondary opacity-0 transition-[width,opacity] hover:text-diff-removed group-hover:w-[12px] group-hover:opacity-100 focus-visible:w-[12px] focus-visible:opacity-100"
+      // The negative margin cancels the row's gap while hidden.
+      className="-ml-[8px] w-0 shrink-0 overflow-hidden text-[12px] leading-none text-txt-secondary opacity-0 transition-[width,opacity] hover:text-diff-removed group-hover:ml-0 group-hover:w-[12px] group-hover:opacity-100 focus-visible:ml-0 focus-visible:w-[12px] focus-visible:opacity-100"
     >
       ✕
     </button>
@@ -242,7 +292,7 @@ function CloseButton({ onClose }: { onClose: () => void }) {
 // Orchestrator and child rows: never draggable, so they select through a native button.
 function GroupRow({
   isChild,
-  leading,
+  isStalled,
   trailing,
   closeButton,
   name,
@@ -265,7 +315,7 @@ function GroupRow({
   onRenameKey: () => void;
   onEditorKey: RowKeyboard["onEditorKey"];
   isChild: boolean;
-  leading?: ReactNode;
+  isStalled: boolean;
   trailing: ReactNode;
   closeButton?: ReactNode;
   name: string;
@@ -285,11 +335,10 @@ function GroupRow({
     <div
       data-row-id={rowId}
       data-rail-child={isChild ? "" : undefined}
-      className={`group flex w-full shrink-0 items-center rounded-[9px] border pr-[10px] ${
-        isChild ? "h-[32px] text-[12px]" : "h-[37px] pl-[3px] text-[13px]"
-      } ${rowTone(isActive, agentState)}`}
+      className={`group flex min-w-0 shrink-0 items-center gap-[8px] rounded-[9px] border pr-[9px] ${
+        isChild ? "h-[32px] w-full text-[12px]" : "h-[37px] flex-1 text-[13px]"
+      } ${rowTone(isActive, isStalled ? "stalled" : agentState)}`}
     >
-      {leading}
       {isEditing ? (
         <input
           ref={editInputRef}
@@ -315,8 +364,9 @@ function GroupRow({
             onKeyDown={(event) => {
               if (event.key === "F2") onRenameKey();
             }}
-            className={`flex h-full min-w-0 flex-1 items-center gap-[6px] text-left ${isChild ? "pl-[27px]" : "pl-[6px]"}`}
+            className={`flex h-full min-w-0 flex-1 items-center gap-[8px] text-left ${isChild ? "pl-[27px]" : "pl-[9px]"}`}
           >
+            {!isChild && <RailIcon name="network" />}
             <span className="min-w-0 flex-1 select-none truncate" title={fullName}>
               {name}
             </span>
@@ -329,25 +379,25 @@ function GroupRow({
   );
 }
 
-function ChildStatus({ agentState }: { agentState: AgentState | undefined }) {
-  if (agentState !== undefined) {
-    return (
-      <span className="shrink-0 capitalize">
-        <StatusLabel kind={agentState} showDot />
-      </span>
-    );
-  }
+function RailStatus({ kind, isChild = false }: { kind: AgentState | "stalled" | undefined; isChild?: boolean }) {
+  const size: string = isChild ? "text-[10px] [&>span]:text-[10px]" : "text-[11px]";
   return (
-    <span className="inline-flex shrink-0 items-center gap-[6px] text-[11px] font-semibold text-txt-secondary">
-      <span data-dot="" aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
-      Unknown
+    <span className={`flex shrink-0 ${size}`}>
+      {kind !== undefined ? (
+        <StatusLabel kind={kind} showDot />
+      ) : (
+        <span className="inline-flex items-center gap-[6px] font-[650] text-txt-secondary">
+          <span data-dot="" aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
+          Unknown
+        </span>
+      )}
     </span>
   );
 }
 
 function RailLabel({ children }: { children: ReactNode }) {
   return (
-    <div className="shrink-0 px-[9px] pb-[7px] pt-[12px] text-[10px] font-bold uppercase tracking-[.08em] text-txt-secondary">
+    <div className="shrink-0 px-[9px] pb-[7px] pt-[18px] text-[10px] font-bold uppercase leading-[12px] tracking-[.09em] text-txt-secondary">
       {children}
     </div>
   );
@@ -378,6 +428,9 @@ export function InstanceRail({
   onToggleNeeds,
   historyOpen,
   onToggleHistory,
+  stalledIds,
+  onWorkspaceClick,
+  workspaceOpen = false,
 }: InstanceRailProps) {
   const [editingInstanceId, setEditingInstanceId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState<string>("");
@@ -558,6 +611,7 @@ export function InstanceRail({
   const groupRowProps = (instance: Instance) => ({
     isActive: instance.id === activeInstanceId,
     agentState: agentStates[instance.id],
+    isStalled: stalledIds?.has(instance.id) === true,
     isEditing: editingInstanceId === instance.id,
     draftLabel,
     editInputRef,
@@ -577,40 +631,33 @@ export function InstanceRail({
 
   const orchestratorRows = groups.map(({ orchestrator, children }) => {
     const expanded: boolean = !collapsedIds.includes(orchestrator.id);
-    const waiting: number = children.filter((child) => agentStates[child.id] === "waiting").length;
     return (
       <Fragment key={orchestrator.id}>
-        <GroupRow
-          {...groupRowProps(orchestrator)}
-          isChild={false}
-          name={orchestrator.label}
-          fullName={renameTitle(orchestrator.label)}
-          leading={
-            <button
-              type="button"
-              onClick={() => toggleCollapsed(orchestrator.id)}
-              aria-expanded={expanded}
-              aria-label={`${expanded ? "Collapse" : "Expand"} ${orchestrator.label}`}
-              className="h-[30px] w-[22px] shrink-0 rounded-[6px] text-txt-secondary hover:text-txt-bright"
-            >
-              {expanded ? "⌄" : "›"}
-            </button>
-          }
-          trailing={
-            <>
-              {prBadge(orchestrator)}
-              <span title={`${children.length} child sessions`} className="shrink-0 text-[11px] font-semibold tabular-nums text-txt-secondary">
-                {children.length}
-              </span>
-              <span
-                title={`${waiting} waiting`}
-                className={`shrink-0 text-[11px] font-semibold tabular-nums ${waiting > 0 ? "text-status-warn" : "text-txt-secondary"}`}
-              >
-                {waiting} waiting
-              </span>
-            </>
-          }
-        />
+        <div className="flex w-full shrink-0 items-center">
+          <button
+            type="button"
+            onClick={() => toggleCollapsed(orchestrator.id)}
+            aria-expanded={expanded}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${orchestrator.label}`}
+            className="h-[30px] w-[25px] shrink-0 rounded-[9px] p-[3px] text-[13px] text-txt-bright hover:bg-soft"
+          >
+            {expanded ? "⌄" : "›"}
+          </button>
+          <GroupRow
+            {...groupRowProps(orchestrator)}
+            isChild={false}
+            name={orchestrator.label}
+            fullName={renameTitle(orchestrator.label)}
+            trailing={
+              <>
+                {prBadge(orchestrator)}
+                <span title={`${children.length} child sessions`} className="shrink-0 text-[11px] font-[650] tabular-nums text-txt-secondary">
+                  {children.length}
+                </span>
+              </>
+            }
+          />
+        </div>
         {expanded &&
           sortByWaiting(children, agentStates).map((child) => (
             <GroupRow
@@ -622,7 +669,7 @@ export function InstanceRail({
               trailing={
                 <>
                   {prBadge(child)}
-                  <ChildStatus agentState={agentStates[child.id]} />
+                  <RailStatus kind={stalledIds?.has(child.id) ? "stalled" : agentStates[child.id]} isChild />
                 </>
               }
               closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}
@@ -636,7 +683,7 @@ export function InstanceRail({
     <aside
       ref={asideRef}
       aria-label="Instances"
-      className="relative flex shrink-0 flex-col border-r border-border bg-surface p-[14px_12px]"
+      className="relative flex shrink-0 flex-col gap-[10px] border-r border-border bg-surface p-[18px_12px_12px]"
       style={{ width: `${width}px` }}
     >
       {/* Absolutely positioned and centered on the border-r above, not a flex sibling: a
@@ -667,22 +714,27 @@ export function InstanceRail({
         onClick={onToggleNeeds}
         aria-pressed={needsOpen}
         aria-label={`Needs you, ${needCount} sessions`}
-        className={`flex h-[37px] w-full shrink-0 items-center rounded-[9px] border px-[10px] text-left text-[13px] font-semibold ${rowTone(needsOpen, undefined)}`}
+        className={`flex h-[46px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border border-border-strong px-[9px] py-[7px] text-left text-[13px] text-txt-bright ${needsOpen ? "!border-line bg-soft font-[650]" : "hover:bg-soft"}`}
       >
-        <span className="flex-1">Needs you</span>
-        <span className={`text-[11px] tabular-nums ${needCount > 0 ? "text-status-warn" : "text-txt-secondary"}`}>{needCount}</span>
+        <RailIcon name="inbox" />
+        <strong className="min-w-0 flex-1 truncate font-[650]">Needs you</strong>
+        <span className={`tabular-nums ${needCount > 0 ? "text-status-warn" : "text-[11px] font-[650] text-txt-secondary"}`}>{needCount}</span>
       </button>
 
-      {/* One scroll for both sections; with no orchestrators the heading stays pinned above it. */}
-      {groups.length === 0 && <RailLabel>Instances</RailLabel>}
-      <div className="rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-px py-[2px]">
+        {onWorkspaceClick !== undefined && (
+          <button type="button" onClick={onWorkspaceClick} aria-pressed={workspaceOpen} className={`${NAV_ROW} ${rowTone(workspaceOpen, undefined)}`}>
+            <RailIcon name="panel" />
+            Workspace
+          </button>
+        )}
         {groups.length > 0 && (
           <>
             <RailLabel>Orchestrators</RailLabel>
             {orchestratorRows}
-            <RailLabel>Instances</RailLabel>
           </>
         )}
+        <RailLabel>Instances</RailLabel>
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -696,6 +748,7 @@ export function InstanceRail({
                 instance={instance}
                 isActive={instance.id === activeInstanceId}
                 agentState={agentStates[instance.id]}
+                isStalled={stalledIds?.has(instance.id) === true}
                 prEventsPending={prEvents?.[instance.id]?.pending}
                 prEventsProvider={prEvents?.[instance.id]?.provider}
                 isEditing={editingInstanceId === instance.id}
@@ -712,52 +765,30 @@ export function InstanceRail({
             ))}
           </SortableContext>
         </DndContext>
+        <button type="button" onClick={onAddClick} title="New instance" className={`${NAV_ROW} mt-[8px] border-border text-txt-bright hover:bg-soft`}>
+          <Glyph>＋</Glyph>
+          New instance
+        </button>
       </div>
 
-      {/* Pinned under the list, not scrolling with it: unlike the old horizontal strip
-          (Chrome-style, scrolled out of view with many tabs), a vertical rail with many
-          instances would otherwise push this below the fold. */}
-      <button
-        type="button"
-        onClick={onAddClick}
-        title="New instance"
-        className="mt-[6px] flex h-[36px] shrink-0 items-center gap-[8px] rounded-md border border-border bg-raised px-[10px] text-[13px] text-txt-secondary hover:bg-raised-2 hover:text-txt-bright"
-      >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-        New instance
-      </button>
-
-      <div className="mt-[10px] flex flex-col gap-[2px] border-t border-border pt-[10px]">
+      <div className="flex shrink-0 flex-col border-t border-border pt-[8px]">
         <button
           type="button"
           onClick={onToggleTheme}
           title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-          className="flex h-[37px] w-full items-center gap-[8px] rounded-[9px] px-[9px] text-[13px] text-txt-secondary hover:bg-soft"
+          className={`${NAV_ROW} border-transparent text-txt-bright hover:bg-soft`}
         >
-          {theme === "dark" ? (
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-            </svg>
-          ) : (
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-            </svg>
-          )}
+          <Glyph>◐</Glyph>
           Appearance
-          <span className="ml-auto text-[11px] font-semibold text-txt-secondary">{theme === "dark" ? "Dark" : "Light"}</span>
+          <span className="ml-auto text-[11px] font-[650] text-txt-secondary">{theme === "dark" ? "Dark" : "Light"}</span>
         </button>
         <button
           type="button"
           onClick={onToggleHistory}
           aria-pressed={historyOpen}
-          className={`flex h-[37px] w-full items-center gap-[8px] rounded-[9px] px-[9px] text-[13px] hover:bg-soft ${historyOpen ? "bg-soft font-semibold text-txt-bright" : "text-txt-secondary"}`}
+          className={`${NAV_ROW} text-txt-bright hover:bg-soft ${historyOpen ? "border-line bg-soft font-[650]" : "border-transparent"}`}
         >
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 3" />
-          </svg>
+          <Glyph>↶</Glyph>
           History
         </button>
         <div ref={updateContainerRef} className="relative">
@@ -777,14 +808,11 @@ export function InstanceRail({
             }
             className={
               updateRequired
-                ? "flex h-[37px] w-full items-center gap-[8px] rounded-[9px] bg-diff-removed px-[9px] text-[13px] font-semibold tabular-nums text-on-accent hover:brightness-[1.08]"
-                : "relative flex h-[37px] w-full items-center gap-[8px] rounded-[9px] px-[9px] text-[13px] text-txt-secondary hover:bg-soft"
+                ? `${NAV_ROW} border-transparent bg-diff-removed font-semibold tabular-nums text-on-accent hover:brightness-[1.08]`
+                : `${NAV_ROW} relative border-transparent text-txt-bright hover:bg-soft`
             }
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20 6v5h-5" />
-              <path d="M19 11a7 7 0 1 0 1 4" />
-            </svg>
+            <Glyph>↻</Glyph>
             {updateRequired
               ? updateStatus?.blockedReason !== null && updateStatus?.blockedReason !== undefined
                 ? "Update blocked"
@@ -814,12 +842,9 @@ export function InstanceRail({
           type="button"
           onClick={onSettingsClick}
           title="Configure locations"
-          className="flex h-[37px] w-full items-center gap-[8px] rounded-[9px] px-[9px] text-[13px] text-txt-secondary hover:bg-soft"
+          className={`${NAV_ROW} border-transparent text-txt-bright hover:bg-soft`}
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
+          <Glyph>⚙</Glyph>
           Settings
         </button>
       </div>

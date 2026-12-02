@@ -80,7 +80,6 @@ test("0 orchestrators: no Orchestrators section", async ({ page }) => {
 test("0 children: the group is listed with zero counts", async ({ page }) => {
   await openRail(page, [...NORMAL, orchestrator("kestra")]);
   await expect(rail(page).getByTitle("0 child sessions")).toHaveText("0");
-  await expect(rail(page).getByTitle("0 waiting")).toBeVisible();
   await expect(childRows(page)).toHaveCount(0);
 });
 
