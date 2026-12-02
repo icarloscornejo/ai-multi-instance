@@ -47,7 +47,7 @@ export function ResetConfirmModal({ localOnlyCommits, onConfirm, onClose }: Rese
       <div className="max-h-[170px] overflow-y-auto rounded-md border border-border">
         {localOnlyCommits.map((entry) => (
           <div key={entry.hash} className="flex gap-[10px] items-baseline border-b border-border px-[12px] py-[9px] last:border-b-0">
-            <span className="shrink-0 font-mono text-[11.5px] text-txt-dim">{entry.shortHash}</span>
+            <span className="shrink-0 font-mono text-[11.5px] text-txt-secondary">{entry.shortHash}</span>
             <span className="text-[12px] text-txt-body">{entry.subject}</span>
           </div>
         ))}

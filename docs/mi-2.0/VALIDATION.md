@@ -23,6 +23,7 @@ Of the helper keys, Esc, Tab, Shift+Tab and Down were pressed with no page error
 - Landmarks, one `main` and `h1` per screen, names for the New instance fields and the base branch selector.
 - Changes in who needs you are announced, also when the count stays the same.
 - Placeholder text uses the secondary text color.
+- Small text in the dim color (`text3`, 3.2 to 3.6:1 in light) uses `text2`. SVG icons, dots and borders keep `text3`, and no token value changed.
 - Flaky tests: breakpoint banner width, New instance focus ring, MI-9 scroll. `typecheck:e2e` passes again.
 
 ## Open items (ticket candidates)
@@ -31,7 +32,6 @@ Of the helper keys, Esc, Tab, Shift+Tab and Down were pressed with no page error
 - Rail rows cannot be renamed or reordered from the keyboard.
 - Focus in the session panel does not cycle: xterm cuts it, and no focus trap was added.
 - Form field borders are about 1.4:1.
-- Dim text (`text3`) in small sizes is 3.2 to 3.6:1 in light and 3.75:1 on `#272727` in dark. It moves to `text2` in MI-27b.
 - Light amber `#9a6818` as text: 4.81:1 on white, 4.42 on `#f5f5f7`, 4.26 on `#f1f1f1`, 4.24 on `#f5f0e8` (AA is 4.5). Unchanged, pending a design decision.
 - axe still reports `region` on the required update banner and the reset confirmation.
 - `web/e2e/axe-baseline.json` has stale entries; the specs ignore them.

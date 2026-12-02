@@ -120,11 +120,11 @@ export function CleanupBranchesModal({ location, onClose, onDeleted }: CleanupBr
       {loadError !== null && <div className={errorTextClassName}>{loadError}</div>}
 
       {loadError === null && data === null && (
-        <div className="text-[11.5px] text-txt-dimmer">Loading branches...</div>
+        <div className="text-[11.5px] text-txt-secondary">Loading branches...</div>
       )}
 
       {data !== null && !data.isGitRepo && (
-        <div className="text-[11.5px] text-txt-dimmer">Not a git repository.</div>
+        <div className="text-[11.5px] text-txt-secondary">Not a git repository.</div>
       )}
 
       {data !== null && data.isGitRepo && (
@@ -134,7 +134,7 @@ export function CleanupBranchesModal({ location, onClose, onDeleted }: CleanupBr
           </div>
 
           {data.candidates.length === 0 ? (
-            <div className="text-[11.5px] text-txt-dimmer">No other local branches here.</div>
+            <div className="text-[11.5px] text-txt-secondary">No other local branches here.</div>
           ) : (
             <div className="flex flex-col gap-[2px] rounded-sm border border-border bg-app p-[6px]">
               <label className="flex items-center gap-[8px] px-[6px] py-[4px] text-[11.5px] font-semibold text-txt-secondary">
@@ -159,7 +159,7 @@ export function CleanupBranchesModal({ location, onClose, onDeleted }: CleanupBr
                     <span className="font-mono text-[12px] text-txt-body">{candidate.branch}</span>
                     {candidate.branch === data.currentBranch && (
                       <span
-                        className="shrink-0 whitespace-nowrap rounded-full bg-raised-2 px-[6px] py-[2px] text-[9.5px] font-bold uppercase tracking-[.03em] text-txt-dimmer"
+                        className="shrink-0 whitespace-nowrap rounded-full bg-raised-2 px-[6px] py-[2px] text-[9.5px] font-bold uppercase tracking-[.03em] text-txt-secondary"
                         title="Checked out here. Deleting it will switch this location to main/master/develop/dev first."
                       >
                         current

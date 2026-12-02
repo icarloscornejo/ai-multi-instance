@@ -249,7 +249,7 @@ function DisconnectedOverlay({
         </RetryRing>
         <div className="flex flex-col items-center gap-[3px] text-center">
           <span className="text-[13px] font-semibold text-txt-bright">Session disconnected</span>
-          <span className="break-words text-[11.5px] text-txt-dim">
+          <span className="break-words text-[11.5px] text-txt-secondary">
             {fatalReason ?? "Retrying automatically..."}
           </span>
         </div>
@@ -285,7 +285,7 @@ function AgentBootingOverlay({ providerLabel }: { providerLabel: string }) {
         </RetryRing>
         <div className="flex flex-col items-center gap-[3px] text-center">
           <span className="text-[13px] font-semibold text-txt-bright">Starting {providerLabel}</span>
-          <span className="break-words text-[11.5px] text-txt-dim">Setting up the session...</span>
+          <span className="break-words text-[11.5px] text-txt-secondary">Setting up the session...</span>
         </div>
       </div>
     </div>
@@ -310,7 +310,7 @@ function ReconnectIndicator({ reason }: { reason: string }) {
       <RetryRing size={13} tone="accent">
         <span />
       </RetryRing>
-      <span className="max-w-[280px] break-words text-[11.5px] text-txt-dim">{reason}</span>
+      <span className="max-w-[280px] break-words text-[11.5px] text-txt-secondary">{reason}</span>
     </div>
   );
 }
@@ -1476,7 +1476,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
               full DisconnectedOverlay at all (see DISCONNECTED_OVERLAY_DELAY_MS). Shown
               independently of `disconnected` so the user actually sees it. */}
           {transientNotice !== null && (
-            <div className="rounded-md border border-border-strong bg-surface px-[12px] py-[6px] text-[11.5px] text-txt-dim shadow-lg">
+            <div className="rounded-md border border-border-strong bg-surface px-[12px] py-[6px] text-[11.5px] text-txt-secondary shadow-lg">
               {transientNotice}
             </div>
           )}

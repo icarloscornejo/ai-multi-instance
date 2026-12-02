@@ -901,7 +901,7 @@ export function App() {
   }
   if (config === null) {
     return (
-      <div className="flex h-dvh-full items-center justify-center text-[13px] text-txt-dim">Loading...</div>
+      <div className="flex h-dvh-full items-center justify-center text-[13px] text-txt-secondary">Loading...</div>
     );
   }
   if (!config.configured) {

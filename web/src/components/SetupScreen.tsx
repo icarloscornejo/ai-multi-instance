@@ -109,7 +109,7 @@ function SortableRow({ row, errorText, onChange, onRemove, onEnter, autoFocus }:
           {...attributes}
           {...listeners}
           style={{ touchAction: "none" }}
-          className="w-[14px] shrink-0 cursor-grab text-center text-[13px] text-txt-dimmer"
+          className="w-[14px] shrink-0 cursor-grab text-center text-[13px] text-txt-secondary"
         >
           ⋮⋮
         </span>
@@ -129,7 +129,7 @@ function SortableRow({ row, errorText, onChange, onRemove, onEnter, autoFocus }:
           type="button"
           onClick={() => onRemove(row.id)}
           title="Remove location"
-          className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-sm text-[13px] text-txt-dim hover:bg-diff-removed-dim hover:text-diff-removed"
+          className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-sm text-[13px] text-txt-secondary hover:bg-diff-removed-dim hover:text-diff-removed"
         >
           ✕
         </button>
@@ -161,7 +161,7 @@ function SortableKeyRow({ pref, label, disabled, onToggle }: SortableKeyRowProps
         {...attributes}
         {...listeners}
         style={{ touchAction: "none" }}
-        className="w-[14px] shrink-0 cursor-grab text-center text-[13px] text-txt-dimmer"
+        className="w-[14px] shrink-0 cursor-grab text-center text-[13px] text-txt-secondary"
       >
         ⋮⋮
       </span>
@@ -444,7 +444,7 @@ function TunnelSection() {
             const isDone: boolean = currentIndex !== -1 && index < currentIndex;
             const isCurrent: boolean = phase === status.phase;
             return (
-              <li key={phase} className={`text-[11.5px] ${isCurrent ? "text-txt-bright" : "text-txt-dimmer"}`}>
+              <li key={phase} className={`text-[11.5px] ${isCurrent ? "text-txt-bright" : "text-txt-secondary"}`}>
                 {isDone ? "✓" : isCurrent ? "…" : "○"} {label}
               </li>
             );
@@ -769,11 +769,11 @@ export function SetupScreen({
     return (
       <div className="flex h-screen items-center justify-center px-[16px]">
         <div className="flex w-full max-w-[480px] flex-col items-center gap-[10px] rounded-lg border border-dashed border-border-strong p-[32px] text-center">
-          <div className="flex h-[36px] w-[36px] items-center justify-center rounded-sm border border-border-strong text-[16px] text-txt-dim">
+          <div className="flex h-[36px] w-[36px] items-center justify-center rounded-sm border border-border-strong text-[16px] text-txt-secondary">
             +
           </div>
           <div className="text-[12.5px] font-semibold text-txt-bright">No locations yet</div>
-          <div className="max-w-[320px] text-[11.5px] leading-[1.5] text-txt-dim">
+          <div className="max-w-[320px] text-[11.5px] leading-[1.5] text-txt-secondary">
             Add a folder to start opening Claude instances in it. You can add as many as you like.
           </div>
           <button type="button" onClick={addLocation} className={`${btnOutline} mt-[6px]`}>
@@ -985,7 +985,7 @@ export function SetupScreen({
                             onClick={() => setGitlabRows((previous) => previous.filter((_row, rowIndex) => rowIndex !== index))}
                             title="Remove host"
                             aria-label={`Remove ${row.host || "host"}`}
-                            className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-sm text-[13px] text-txt-dim hover:bg-diff-removed-dim hover:text-diff-removed"
+                            className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-sm text-[13px] text-txt-secondary hover:bg-diff-removed-dim hover:text-diff-removed"
                           >
                             ✕
                           </button>

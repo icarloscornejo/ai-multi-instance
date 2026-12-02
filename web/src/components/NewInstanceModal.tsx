@@ -256,7 +256,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
           >
             <span className="flex items-center justify-between">
               <span className="font-mono text-[12.5px] font-semibold text-txt-bright">{sourceLabel}</span>
-              <span className="flex items-center gap-[3px] text-[11px] text-txt-dim">
+              <span className="flex items-center gap-[3px] text-[11px] text-txt-secondary">
                 Change
                 <svg
                   viewBox="0 0 24 24"
@@ -271,7 +271,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
                 </svg>
               </span>
             </span>
-            <span className="text-[11px] text-txt-dim">{sourceSublabel}</span>
+            <span className="text-[11px] text-txt-secondary">{sourceSublabel}</span>
           </button>
           {noLocations && <div className={hintTextClassName}>No locations configured. Add them from Settings.</div>}
         </div>
@@ -419,11 +419,11 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
                     {step.label}
                   </span>
                   {step.message !== undefined && (
-                    <span className="mt-[2px] block text-txt-dim">{step.message}</span>
+                    <span className="mt-[2px] block text-txt-secondary">{step.message}</span>
                   )}
                 </span>
                 {step.status === "done" && step.ms !== undefined && (
-                  <span className="shrink-0 font-mono text-[10.5px] text-txt-dimmer">
+                  <span className="shrink-0 font-mono text-[10.5px] text-txt-secondary">
                     {formatStepDuration(step.ms)}
                   </span>
                 )}

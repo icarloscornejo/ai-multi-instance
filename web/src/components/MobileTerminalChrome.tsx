@@ -103,7 +103,7 @@ export function MobileTerminalChrome({
                 setSwitcherOpen(false);
                 onNewInstance();
               }}
-              className="border-t border-border px-[20px] py-[12px] text-left text-[14px] text-txt-dim hover:bg-raised"
+              className="border-t border-border px-[20px] py-[12px] text-left text-[14px] text-txt-secondary hover:bg-raised"
             >
               + New instance
             </button>

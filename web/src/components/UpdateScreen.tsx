@@ -246,7 +246,7 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
         )}
 
         {status !== null && !checking && status.blockedReason !== null && (
-          <div className="flex flex-wrap items-center justify-between gap-[10px] text-[11.5px] text-txt-dim">
+          <div className="flex flex-wrap items-center justify-between gap-[10px] text-[11.5px] text-txt-secondary">
             <span>{status.blockedReason}</span>
             {status.resetLosesWork && (
               <Button variant="ghost" onClick={() => setShowResetConfirm(true)} className="shrink-0">
@@ -268,7 +268,7 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
         )}
 
         <div>
-          <div className="mb-[8px] text-[11px] font-bold uppercase tracking-[.03em] text-txt-dim">What's new</div>
+          <div className="mb-[8px] text-[11px] font-bold uppercase tracking-[.03em] text-txt-secondary">What's new</div>
           <div className="max-h-[170px] overflow-y-auto rounded-md border border-border">
             {checking &&
               [0, 1, 2].map((key) => (
@@ -283,14 +283,14 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
             {!checking && status !== null && status.updateAvailable && status.changelog.length > 0 && (
               status.changelog.map((entry) => (
                 <div key={entry.hash} className="flex gap-[10px] items-baseline border-b border-border px-[12px] py-[9px] last:border-b-0">
-                  <span className="shrink-0 font-mono text-[11.5px] text-txt-dim">{entry.shortHash}</span>
-                  <span className="shrink-0 text-[11px] text-txt-dimmer">{entry.date}</span>
+                  <span className="shrink-0 font-mono text-[11.5px] text-txt-secondary">{entry.shortHash}</span>
+                  <span className="shrink-0 text-[11px] text-txt-secondary">{entry.date}</span>
                   <span className="text-[12px] text-txt-body">{entry.subject}</span>
                 </div>
               ))
             )}
             {!checking && (status === null || !status.updateAvailable) && (
-              <div className="px-[12px] py-[9px] text-[12px] text-txt-dim">
+              <div className="px-[12px] py-[9px] text-[12px] text-txt-secondary">
                 {status?.pendingRestart ? "Already applied, no newer commits yet." : "Up to date."}
               </div>
             )}

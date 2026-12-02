@@ -182,7 +182,7 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
       </div>
 
       {entries === null && (
-        <div className="text-[11.5px] text-txt-dimmer">Searching branches in {locations.length} locations...</div>
+        <div className="text-[11.5px] text-txt-secondary">Searching branches in {locations.length} locations...</div>
       )}
 
       {entries !== null && (
@@ -203,7 +203,7 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                     <button
                       type="button"
                       onClick={() => setCleanupLocation(entry.location)}
-                      className="shrink-0 whitespace-nowrap rounded-full px-[8px] py-[2px] text-[9.5px] font-bold uppercase tracking-[.03em] text-txt-dimmer hover:bg-raised-2 hover:text-txt-bright"
+                      className="shrink-0 whitespace-nowrap rounded-full px-[8px] py-[2px] text-[9.5px] font-bold uppercase tracking-[.03em] text-txt-secondary hover:bg-raised-2 hover:text-txt-bright"
                     >
                       Clean up
                     </button>
@@ -231,7 +231,7 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                       <div className="flex flex-col gap-[6px] rounded-[5px] bg-raised px-[8px] py-[7px] pl-[22px]">
                         <div className="flex items-center gap-[6px] font-mono text-[12px] text-txt-body">
                           <span className="font-semibold text-txt-bright">{trimmedSearch}</span>
-                          <span className="text-txt-dimmer">from</span>
+                          <span className="text-txt-secondary">from</span>
                           <select
                             aria-label="Base branch"
                             className="rounded-sm border border-border-strong bg-app px-[6px] py-[3px] font-mono text-[11.5px] text-txt-body outline-none focus:border-accent-border"
@@ -283,7 +283,7 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                   <span className="px-[8px] pb-[2px] pt-[6px] text-[11px] font-bold text-txt-secondary group-hover:text-txt-bright">
                     ▸ {highlightMatch(entry.location.folderName, trimmedSearch)}
                   </span>
-                  <span className="px-[8px] pb-[5px] pl-[22px] text-[12px] font-normal italic text-txt-dimmer group-hover:text-txt-secondary">
+                  <span className="px-[8px] pb-[5px] pl-[22px] text-[12px] font-normal italic text-txt-secondary group-hover:text-txt-secondary">
                     not a git repo, click to use as-is
                   </span>
                 </button>
@@ -307,13 +307,13 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
               <div className="text-[12.5px] font-semibold text-txt-secondary">
                 No branches match &quot;{trimmedSearch}&quot;
               </div>
-              <div className="text-[11px] leading-[1.5] text-txt-dimmer">
+              <div className="text-[11px] leading-[1.5] text-txt-secondary">
                 Try a different name, or check the location list still has the repo you're looking for.
               </div>
             </div>
           )}
           {entries.length === 0 && (
-            <div className="px-[9px] py-[8px] text-[11.5px] text-txt-dimmer">No locations configured</div>
+            <div className="px-[9px] py-[8px] text-[11.5px] text-txt-secondary">No locations configured</div>
           )}
         </div>
       )}
