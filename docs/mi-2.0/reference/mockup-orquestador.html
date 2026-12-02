@@ -1,0 +1,293 @@
+<!doctype html><html lang="es" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Multi-Instance · Orquestador</title><style>
+/* Tokens copiados del diseno aprobado de MI (03-main.html / web/src/index.css) */
+:root{color-scheme:light;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",system-ui,sans-serif;--mono:"JetBrains Mono","SFMono-Regular",ui-monospace,Menlo,monospace;--bg:#f5f5f7;--panel:#fff;--panel2:#fafafa;--panel3:#efeff1;--text:#1d1d1f;--text2:#5b5b61;--text3:#86868b;--line:rgba(0,0,0,.085);--line2:rgba(0,0,0,.14);--ink:#111113;--ink-on:#fff;--soft:rgba(0,0,0,.055);--green:#2f7d4a;--amber:#9a6818;--red:#b33f43;--blue:#2d5fa8;--red-soft:rgba(179,63,67,.07);--amber-soft:rgba(154,104,24,.08);--green-soft:rgba(47,125,74,.08);--terminal:#fff;--terminal-text:#202124;--shadow1:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.055);--shadow2:0 2px 5px rgba(0,0,0,.06),0 20px 60px rgba(0,0,0,.11);--scrim:rgba(0,0,0,.18)}
+html[data-theme="dark"]{color-scheme:dark;--bg:#0b0b0c;--panel:#151516;--panel2:#1b1b1d;--panel3:#242426;--text:#f5f5f7;--text2:#b8b8bd;--text3:#7f7f86;--line:rgba(255,255,255,.085);--line2:rgba(255,255,255,.15);--ink:#f5f5f7;--ink-on:#0b0b0c;--soft:rgba(255,255,255,.075);--green:#65b37a;--amber:#d0a04b;--red:#de686c;--blue:#7aa7e6;--red-soft:rgba(222,104,108,.09);--amber-soft:rgba(208,160,75,.09);--green-soft:rgba(101,179,122,.09);--terminal:#101011;--terminal-text:#ededf0;--shadow1:0 1px 2px rgba(0,0,0,.24),0 10px 30px rgba(0,0,0,.27);--shadow2:0 2px 6px rgba(0,0,0,.32),0 24px 70px rgba(0,0,0,.36);--scrim:rgba(0,0,0,.4)}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--text)}body{font-family:var(--font);-webkit-font-smoothing:antialiased;overflow:hidden}button,input,select{font:inherit;color:inherit}button{cursor:pointer}svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mono{font-family:var(--mono);font-variant-ligatures:none}.muted{color:var(--text3)}.green{color:var(--green)}.amber{color:var(--amber)}.red{color:var(--red)}.blue{color:var(--blue)}
+kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:0 4px;color:var(--text3);background:var(--panel)}
+.app{height:100dvh;display:grid;grid-template-columns:228px minmax(0,1fr) 286px}
+
+/* Rail */
+.rail{display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel);padding:14px 12px;overflow:auto}
+.brandrow{display:flex;align-items:center;height:38px;padding:0 8px 12px;font-size:13px;font-weight:700;letter-spacing:-.01em}
+.rail-section{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text3);font-weight:700;padding:12px 8px 7px;display:flex;justify-content:space-between;align-items:center}
+.rail-tab{height:34px;width:100%;border:0;border-radius:10px;background:transparent;text-align:left;padding:0 10px;color:var(--text2);font-size:13px;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.rail-tab:hover{background:var(--soft)}.rail-tab.active{background:var(--soft);color:var(--text);font-weight:650}
+.rail-tab .lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rail-tab.child{height:30px;padding-left:12px;font-size:12px}.rail-tab.child .key{color:var(--text3);font-family:var(--mono);font-size:10.5px}
+.rail-tab.waiting{background:var(--amber-soft)}.rail-tab.stuck{background:var(--red-soft)}
+.rail-tab .st{font-size:10.5px;font-weight:650}
+.dot{width:6px;height:6px;border-radius:50%;background:transparent;flex:none}.active>.dot{background:var(--ink)}
+.sdot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--text3)}.sdot.working{background:var(--ink);animation:pulse 1.4s ease-in-out infinite}.sdot.waiting{background:var(--amber)}.sdot.stuck{background:var(--red)}.sdot.idle{background:var(--green)}
+@keyframes pulse{50%{opacity:.25}}
+.orq-meta{font-size:10.5px;color:var(--text3);padding:0 10px 6px 24px}
+.new{margin-top:6px;border:1px solid var(--line);background:var(--panel2)}
+.rail-spacer{flex:1}.rail-action{height:34px;border:0;background:transparent;border-radius:9px;text-align:left;padding:0 9px;color:var(--text2);font-size:12px;display:flex;align-items:center;gap:8px}.rail-action:hover{background:var(--soft)}
+
+/* Centro */
+.center{min-width:0;display:grid;grid-template-rows:46px auto 1fr;background:var(--panel2);position:relative}
+.sessionbar{display:flex;align-items:center;gap:10px;padding:0 18px;border-bottom:1px solid var(--line)}
+.sessionbar .name{font-size:13px;font-weight:650}.sessionbar .mono{font-size:11px;color:var(--text3)}
+.stats{margin-left:auto;display:flex;gap:14px;font-size:12px;color:var(--text3);align-items:center}.stats b{color:var(--text);font-weight:650}.stats .red b{color:var(--red)}
+.toolbar{display:flex;gap:8px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.chipf{height:26px;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:0 10px;font-size:11.5px;color:var(--text2)}.chipf.on{background:var(--ink);color:var(--ink-on);border-color:var(--ink)}
+.search{margin-left:auto;display:flex;align-items:center;gap:6px;height:28px;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:0 8px;color:var(--text3);font-size:12px;min-width:200px}
+.search input{border:0;background:transparent;outline:none;flex:1;font-size:12px}
+.view{overflow:auto}
+.board-wrap{padding:16px 18px 28px;display:flex;flex-direction:column;gap:18px}
+.eyebrow{font-size:10px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--text3);margin-bottom:8px;display:flex;gap:8px;align-items:center}
+.needs{display:flex;flex-direction:column;gap:6px}
+.need{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:10px;background:var(--panel)}
+.need.stuck{border-left-color:var(--red)}
+.need .who{font-size:12px;font-weight:650;min-width:130px}.need .kind{font-size:10px;text-transform:uppercase;letter-spacing:.06em;font-weight:700}.need .q{flex:1;font-size:12.5px;color:var(--text2)}.need .since{font-size:11px;white-space:nowrap}
+.btn{height:28px;border:1px solid var(--line2);background:var(--panel);border-radius:8px;padding:0 11px;font-size:12px;font-weight:600;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}.btn:hover{background:var(--soft)}
+.btn.ink{background:var(--ink);color:var(--ink-on);border-color:var(--ink)}.btn.sm{height:24px;padding:0 8px;font-size:11px}.btn.danger{color:var(--red)}
+.board{display:grid;grid-template-columns:repeat(5,minmax(170px,1fr));gap:12px;overflow-x:auto;padding-bottom:4px}
+.col-head{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text3);padding:0 2px 8px}
+.col-head .num{margin-left:auto;font-weight:600}
+.col-body{display:flex;flex-direction:column;gap:8px;min-height:60px;padding:6px;border-radius:12px;background:var(--panel3)}
+.card{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:11px 12px;display:flex;flex-direction:column;gap:7px;text-align:left;box-shadow:var(--shadow1);transition:border-color .15s,box-shadow .15s;width:100%}
+.card:hover{border-color:var(--line2)}.card.sel{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.card.waiting{background:linear-gradient(var(--amber-soft),var(--amber-soft)),var(--panel)}.card.stuck{background:linear-gradient(var(--red-soft),var(--red-soft)),var(--panel)}
+.card .top{display:flex;gap:6px;align-items:center}.card .key{font-size:11px;color:var(--text3)}.card .title{font-size:13px;font-weight:650;line-height:1.3}
+.card .sub{font-size:11px;color:var(--text3)}.tag{font-size:10px;border:1px solid var(--line2);border-radius:5px;padding:0 5px;color:var(--text3)}
+.card .status{font-size:12px;color:var(--text2);line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.steps{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}.steps i{height:3px;border-radius:2px;background:var(--line2)}.steps i.d{background:var(--text3)}.steps i.n{background:var(--ink)}
+.card.waiting .steps i.n{background:var(--amber)}.card.stuck .steps i.n{background:var(--red)}
+.card .foot{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text3);white-space:nowrap;flex-wrap:wrap;row-gap:2px}.card .foot .st{font-weight:650}.card .foot .r{margin-left:auto}
+.diffstat{font-size:10.5px}.diffstat .a{color:var(--green)}.diffstat .d{color:var(--red)}
+.empty{font-size:11px;color:var(--text3);text-align:center;padding:14px 0}
+.feed{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.feed .ev{display:flex;gap:10px;padding:8px 12px;border-top:1px solid var(--line);font-size:12px;align-items:baseline}.feed .ev:first-child{border-top:0}.feed .ev .t{width:44px;color:var(--text3);font-size:11px}.feed .ev .k{width:60px;color:var(--text3);font-size:11px}
+
+/* Inspector */
+.inspector{overflow:auto;border-left:1px solid var(--line);background:var(--panel2);padding:18px 16px;display:flex;flex-direction:column}
+.inspector-title{font-size:13px;font-weight:700;margin:2px 2px 12px;display:flex;align-items:center;gap:8px}
+.inspector-section{padding:12px 2px;border-top:1px solid var(--line)}
+.value{font-size:12px}.row{display:flex;gap:8px;font-size:12px;padding:4px 0;align-items:baseline}.row .k{width:62px;color:var(--text3);flex:none}.row .t{flex:1;min-width:0}.row .r{color:var(--text3);font-size:11px}
+.bar{height:6px;border-radius:3px;background:var(--panel3);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--ink)}
+.spark{display:flex;align-items:flex-end;gap:2px;height:28px;margin-top:6px}.spark i{flex:1;background:var(--text3);border-radius:1px;opacity:.6}
+
+/* Side panel de sesion (se abre encima del tablero, el tablero sigue visible) */
+.scrim{position:fixed;inset:0;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
+.scrim.open{opacity:1;pointer-events:auto}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(760px,62vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:var(--shadow2);transform:translateX(102%);transition:transform .22s ease;z-index:21;display:grid;grid-template-rows:auto auto 1fr auto}
+.sheet.open{transform:none}.sheet.wide{width:min(1180px,92vw)}
+.sh-head{padding:14px 18px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.sh-row{display:flex;align-items:center;gap:10px}
+.sh-title{font-size:15px;font-weight:700;letter-spacing:-.01em;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.iconbtn{width:30px;height:30px;border:0;border-radius:8px;background:transparent;display:grid;place-items:center;color:var(--text2)}.iconbtn:hover{background:var(--soft)}
+.meta-line{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--text3)}.meta-line b{color:var(--text2);font-weight:600}
+.stepper{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.stepper .s{display:flex;flex-direction:column;gap:4px;font-size:10.5px;color:var(--text3)}.stepper .s i{height:4px;border-radius:2px;background:var(--line2)}
+.stepper .s.d i{background:var(--text3)}.stepper .s.n i{background:var(--ink)}.stepper .s.n{color:var(--text);font-weight:650}
+.sheet.waiting .stepper .s.n i{background:var(--amber)}.sheet.stuck .stepper .s.n i{background:var(--red)}
+.ask{margin:0;padding:10px 12px;border-radius:10px;border:1px solid var(--line);border-left:3px solid var(--amber);background:var(--amber-soft);font-size:12.5px;display:flex;flex-direction:column;gap:8px}
+.ask.stuck{border-left-color:var(--red);background:var(--red-soft)}
+.ask .opts{display:flex;gap:6px;flex-wrap:wrap}
+.tabs{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border:0;background:transparent;padding:10px 10px;font-size:12px;color:var(--text3);border-bottom:2px solid transparent;white-space:nowrap}
+.tabs button.on{color:var(--text);border-bottom-color:var(--ink);font-weight:650}
+.tabs button .n{font-size:10px;margin-left:4px;color:var(--text3)}
+.sh-body{overflow:auto;min-height:0}
+.term{background:var(--terminal);color:var(--terminal-text);padding:18px 20px;min-height:100%}
+.term pre{margin:0;white-space:pre-wrap;font-family:var(--mono);font-size:12.3px;line-height:1.45}
+.pad{padding:16px 18px;display:flex;flex-direction:column;gap:14px}
+table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--text3);font-weight:700;padding:6px 8px;border-bottom:1px solid var(--line)}td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.sev{font-size:10px;font-weight:700;border-radius:5px;padding:1px 5px}.sev.H{color:var(--red);background:var(--red-soft)}.sev.M{color:var(--amber);background:var(--amber-soft)}.sev.L{color:var(--text3);background:var(--soft)}
+.diff{font-family:var(--mono);font-size:11.8px;line-height:1.5;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.diff .f{padding:6px 10px;background:var(--panel3);font-weight:600;display:flex;gap:8px}.diff .l{padding:0 10px;white-space:pre}.diff .l.a{background:var(--green-soft);color:var(--green)}.diff .l.d{background:var(--red-soft);color:var(--red)}
+.tl{display:flex;flex-direction:column}.tl .e{display:grid;grid-template-columns:52px 14px 1fr;gap:8px;font-size:12px;padding:6px 0}.tl .e .t{color:var(--text3);font-size:11px}.tl .e .p{width:9px;height:9px;border-radius:50%;background:var(--text3);margin-top:3px}.tl .e .p.g{background:var(--green)}.tl .e .p.a{background:var(--amber)}.tl .e .p.r{background:var(--red)}.tl .e .p.k{background:var(--ink)}
+.plan h4{margin:0 0 6px;font-size:12px}.plan p,.plan li{font-size:12.5px;color:var(--text2);line-height:1.5}.plan ul{margin:0;padding-left:18px}
+.sh-foot{border-top:1px solid var(--line);padding:10px 14px;display:flex;gap:8px;align-items:center;background:var(--panel2)}
+.sh-foot input{flex:1;height:34px;border:1px solid var(--line2);border-radius:9px;background:var(--panel);padding:0 12px;outline:none;font-family:var(--mono);font-size:12px}
+.sh-foot .hint{font-size:11px;color:var(--text3)}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--ink-on);font-size:12px;padding:8px 14px;border-radius:9px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:40}.toast.show{opacity:1}
+@media (max-width:1100px){.app{grid-template-columns:200px minmax(0,1fr)}.inspector{display:none}.sheet{width:100vw}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head><body>
+<main class="app">
+  <aside class="rail">
+    <div class="brandrow">AI Multi-Instance</div>
+    <div class="rail-section">Orquestadores <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div>
+    <button class="rail-tab active" id="orqTab"><span class="dot"></span><span class="lbl">KESTRA</span><span class="st amber" id="orqBadge"></span></button>
+    <div class="orq-meta mono" id="orqMeta"></div>
+    <div id="railAutos"></div>
+    <button class="rail-tab"><span class="dot"></span><span class="lbl">Trabajo</span><span class="st muted">3</span></button>
+    <div class="rail-section">Instances</div>
+    <button class="rail-tab"><span class="dot"></span><span class="lbl">dashboard</span></button>
+    <button class="rail-tab"><span class="dot"></span><span class="lbl">notes</span></button>
+    <button class="rail-tab new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New instance</button>
+    <div class="rail-spacer"></div>
+    <button class="rail-action" id="notifBtn"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg> Avisos: solo te necesita</button>
+    <button class="rail-action" onclick="toggleTheme()"><svg viewBox="0 0 24 24"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4a8.5 8.5 0 1 0 11.2 11.2Z"/></svg> Appearance</button>
+    <button class="rail-action"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg> Settings</button>
+  </aside>
+
+  <section class="center">
+    <header class="sessionbar" id="bar"></header>
+    <div class="toolbar" id="toolbar"></div>
+    <div class="view" id="view"></div>
+  </section>
+
+  <aside class="inspector" id="inspector"></aside>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="sheet" id="sheet" aria-label="Sesion"></aside>
+<div class="toast" id="toast"></div>
+
+<script>
+// Datos de ejemplo, genericos. En MI salen de: hooks de estado (agentState), metadata.json de Doer
+// (etapas, rondas, costo), Jira (cola y bloqueos), gates.conf y merges.log del vault del orquestador.
+const STAGES=["Intake","Plan","Codigo","Prueba","Commit"];
+const MIN=60000, NOW=Date.now(), ago=m=>NOW-m*MIN;
+const clock=t=>new Date(t).toLocaleTimeString("es",{hour:"2-digit",minute:"2-digit"});
+
+const autos=[
+ {key:"API-14",title:"Endpoint de pantallas con ACK",repo:"api",epic:"Backend",state:"waiting",col:"work",stage:1,started:ago(42),since:ago(6),cost:1.84,budget:8,
+  engine:"Claude",model:"opus",effort:"medium",ctx:38,tokens:"↓412k ↑21k",add:0,del:0,files:0,
+  ask:{kind:"Decision",text:"Codex marco 1 HIGH en la ronda 3: el reintento puede duplicar comandos. Propongo una clave de idempotencia por comando (uuid del panel, unica en la tabla de comandos). ¿La acepto y sigo a codigo?",opts:["Aceptar y seguir","Ronda 4","Simplificar"]},
+  status:"Esperando decision sobre el HIGH de Codex (ronda 3).",
+  rounds:[{n:1,c:"0 / 2 M",x:"2 H / 1 M",g:"1 H"},{n:2,c:"0",x:"1 H / 2 M",g:"0"},{n:3,c:"0",x:"1 H",g:"0"}],
+  findings:[{s:"H",e:"Codex",t:"Reintento del canal sin idempotencia: un ACK perdido duplica el comando en la pantalla."},{s:"M",e:"Codex",t:"Falta limite de comandos pendientes por pantalla."},{s:"M",e:"Claude",t:"El plan no dice que pasa si la pantalla vuelve con otra version del player."}],
+  timeline:[[ago(42),"k","Arranco /wk:doer API-14 --no-pr"],[ago(40),"g","Intake: ticket de Jira, rama api-14-screen-ack"],[ago(31),"k","Plan escrito (plan.md, 9 pasos)"],[ago(24),"a","Crosscheck ronda 1: 3 HIGH"],[ago(15),"a","Ronda 2: 1 HIGH"],[ago(6),"a","Ronda 3: 1 HIGH de Codex, pide decision"]],
+  costStages:[0.21,1.63,0,0,0]},
+ {key:"PLY-3",title:"Reconexion escalonada del player",repo:"player",epic:"Player",state:"stuck",col:"work",stage:2,started:ago(128),since:ago(14),cost:4.02,budget:8,
+  engine:"Claude",model:"opus",effort:"medium",ctx:71,tokens:"↓1.2M ↑64k",add:188,del:23,files:6,
+  ask:{kind:"Atascada",text:"14 min sin actividad. La ultima salida es npm test colgado en reconnect.test.ts (timer falso sin avanzar).",opts:["Mandar Ctrl+C","Reiniciar Auto","Abrir terminal"]},
+  status:"npm test colgado en reconnect.test.ts.",
+  rounds:[{n:1,c:"0",x:"1 H",g:"0"},{n:2,c:"0",x:"0",g:"0"}],findings:[{s:"M",e:"Gemini",t:"El backoff deberia tener jitter para no reconectar todas las pantallas a la vez."}],
+  timeline:[[ago(128),"k","Arranco"],[ago(110),"g","Plan aprobado en ronda 2"],[ago(96),"k","Tests primero: commit 3f1a2c0 (fallan como se espera)"],[ago(40),"k","Codigo: backoff 1s, 2s, 4s, 8s con tope 60s"],[ago(14),"r","npm test sin salida desde hace 14 min"]],
+  costStages:[0.18,1.10,2.74,0,0]},
+ {key:"WEB-7",title:"Lista de pantallas con estado",repo:"panel",epic:"Panel",state:"working",col:"work",stage:2,started:ago(75),cost:3.10,budget:8,
+  engine:"Claude",model:"opus",effort:"medium",ctx:44,tokens:"↓690k ↑38k",add:342,del:12,files:9,
+  status:"Editando ScreensTable.tsx; 14 de 22 tests en verde.",
+  rounds:[{n:1,c:"0",x:"0",g:"0"}],findings:[],
+  timeline:[[ago(75),"k","Arranco"],[ago(62),"g","Plan aprobado en ronda 1"],[ago(50),"k","Tests primero: 22 tests, todos en rojo"],[ago(1),"k","14 de 22 en verde"]],
+  costStages:[0.15,0.62,2.33,0,0]},
+ {key:"DOC-9",title:"Guia de operacion del backend",repo:"api",epic:"Backend",state:"working",col:"work",stage:0,started:ago(4),cost:0.12,budget:3,
+  engine:"Claude",model:"sonnet",effort:"medium",ctx:6,tokens:"↓31k ↑2k",add:0,del:0,files:0,
+  status:"Leyendo el ticket y las reglas del repo.",rounds:[],findings:[],
+  timeline:[[ago(4),"k","Arranco"]],costStages:[0.12,0,0,0,0]},
+ {key:"AND-2",title:"Cascaron Android en kiosko",repo:"android",epic:"Android",state:"working",col:"gates",stage:4,started:ago(96),cost:2.65,budget:8,
+  engine:"Claude",model:"opus",effort:"medium",ctx:52,tokens:"↓880k ↑41k",add:276,del:40,files:11,gates:[["assembleDebug","ok","1m 52s"],["lint","ok","38s"],["test","ok","2m 10s"],["CI GitHub","run","3m"]],
+  status:"Gates locales en verde; esperando CI (build).",rounds:[{n:1,c:"0",x:"1 H",g:"0"},{n:2,c:"0",x:"0",g:"0"}],findings:[],
+  timeline:[[ago(96),"k","Arranco"],[ago(20),"g","Squash a 1 commit (9c2e41d)"],[ago(6),"g","merge.sh: rebase y gates en verde"],[ago(3),"a","Push, esperando CI"]],costStages:[0.2,0.8,1.4,0,0.25]},
+ {key:"BIL-1",title:"Cuentas y planes base",repo:"billing",epic:"Cobro",state:"idle",col:"ready",stage:5,started:ago(160),finished:ago(9),cost:5.20,budget:8,
+  engine:"Claude",model:"opus",effort:"medium",ctx:63,tokens:"↓1.5M ↑70k",add:312,del:0,files:14,
+  status:"1 commit, 312 lineas, tests 2 veces en verde. Entra a merge.sh.",rounds:[{n:1,c:"0",x:"2 H",g:"0"},{n:2,c:"0",x:"0",g:"0"}],findings:[],
+  timeline:[[ago(160),"k","Arranco"],[ago(9),"g","Stage 5: 3 mensajes, tomo el recomendado"]],costStages:[0.3,1.2,3.3,0,0.4]},
+];
+const queue=[{key:"API-15",title:"Telemetria de salud por pantalla",repo:"api",note:"espera a API-14"},{key:"IOS-1",title:"Cascaron iPad en kiosko",repo:"ios"},{key:"WEB-8",title:"Editor de playlist",repo:"panel",note:"espera a API-14"},{key:"WIN-1",title:"Cascaron Windows",repo:"windows",note:"espera a PLY-3"}];
+const merged=[{key:"API-13",title:"Modelo de pantallas",repo:"api",sha:"a1c9f02",cost:3.4,dur:"1h 52m",at:ago(140),lines:"+284 −12"},{key:"PLY-2",title:"Player base",repo:"player",sha:"77be310",cost:2.1,dur:"1h 05m",at:ago(95),lines:"+198 −0"},{key:"AND-1",title:"Esqueleto del cascaron",repo:"android",sha:"e04d5aa",cost:1.7,dur:"48m",at:ago(60),lines:"+150 −4",red:true}];
+const feed=[[ago(1),"WEB-7","14 de 22 tests en verde"],[ago(3),"AND-2","push, esperando CI"],[ago(6),"API-14","pide decision (ronda 3)"],[ago(9),"BIL-1","listo para merge"],[ago(14),"PLY-3","sin actividad"],[ago(60),"AND-1","CI rojo, revertido"]];
+const COLS=[{id:"queue",name:"Cola"},{id:"work",name:"En curso"},{id:"gates",name:"Gates y CI"},{id:"ready",name:"Listo para merge"},{id:"merged",name:"Mergeado hoy"}];
+const STATE={working:["trabajando",""],waiting:["te necesita","amber"],stuck:["atascada","red"],idle:["lista","green"]};
+const TABS=["Terminal","Resumen","Plan","Crosscheck","Diff","Gates","Costo"];
+let open=null, tab="Terminal", filter="todos", wide=false;
+const $=id=>document.getElementById(id);
+const fmt=ms=>{const m=Math.max(0,Math.floor(ms/MIN));return m>=60?`${Math.floor(m/60)}h ${m%60}m`:`${m}m`};
+const steps=a=>`<div class="steps">${STAGES.map((_,i)=>`<i class="${i<a.stage?"d":i===a.stage?"n":""}"></i>`).join("")}</div>`;
+const needList=()=>autos.filter(a=>a.state==="waiting"||a.state==="stuck").sort((x,y)=>x.since-y.since);
+
+function rail(){
+  const live=autos.filter(a=>a.col!=="merged");
+  $("orqBadge").textContent=needList().length||"";
+  $("orqMeta").textContent=`${live.length} autos · $${spent().toFixed(0)} hoy`;
+  $("railAutos").innerHTML=live.map(a=>{const[w,t]=STATE[a.state];return `<button class="rail-tab child ${open===a.key?"active":""} ${open!==a.key&&a.state!=="working"&&a.state!=="idle"?a.state:""}" onclick="openSheet('${a.key}')"><span class="sdot ${a.state}"></span><span class="lbl"><span class="key">${a.key}</span> ${a.title}</span><span class="st ${t}">${a.state==="working"?"":w}</span></button>`}).join("");
+}
+const spent=()=>autos.reduce((s,a)=>s+a.cost,0)+merged.reduce((s,m)=>s+m.cost,0);
+
+function card(a){const[w,t]=STATE[a.state];const el=(a.finished||Date.now())-a.started;
+  return `<button class="card ${a.state} ${open===a.key?"sel":""}" onclick="openSheet('${a.key}')"><div class="top"><span class="key mono">${a.key}</span><span class="tag">${a.repo}</span><span class="sub" style="margin-left:auto">${STAGES[Math.min(a.stage,4)]}</span></div>
+  <div class="title">${a.title}</div>${steps(a)}<div class="status">${a.ask?a.ask.text:a.status}</div>
+  <div class="foot"><span class="st ${t}">${w}</span><span class="mono">${fmt(el)}${a.since?` · ${fmt(Date.now()-a.since)}`:""}</span>${a.files?`<span class="diffstat mono"><span class="a">+${a.add}</span> <span class="d">−${a.del}</span></span>`:""}<span class="r mono">$${a.cost.toFixed(2)}</span></div></button>`}
+
+function board(){
+  const n=s=>autos.filter(a=>a.state===s).length;
+  $("bar").innerHTML=`<span class="name">KESTRA</span><span class="mono">tablero · personal</span><div class="stats"><span class="red"><b>${n("waiting")+n("stuck")}</b> te necesitan</span><span><b>${n("working")}</b> trabajando</span><span><b>${merged.length}</b> mergeados</span><span><b>$${spent().toFixed(2)}</b> hoy</span></div>`;
+  const repos=["todos",...new Set([...autos,...queue].map(a=>a.repo))];
+  $("toolbar").innerHTML=repos.map(r=>`<button class="chipf ${filter===r?"on":""}" onclick="filter='${r}';board()">${r}</button>`).join("")+`<label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="Buscar ticket o texto"><kbd>/</kbd></label>`;
+  const pass=a=>filter==="todos"||a.repo===filter;
+  const needs=needList().filter(pass);
+  const col=id=>{
+    if(id==="queue")return queue.filter(pass).map(q=>`<div class="card"><div class="top"><span class="key mono">${q.key}</span><span class="tag">${q.repo}</span></div><div class="title">${q.title}</div>${q.note?`<div class="sub">${q.note}</div>`:`<div class="sub">siguiente libre</div>`}</div>`).join("")||`<div class="empty">vacia</div>`;
+    if(id==="merged")return merged.filter(pass).map(m=>`<div class="card"><div class="top"><span class="key mono">${m.key}</span><span class="tag">${m.repo}</span><span class="sub mono" style="margin-left:auto">${m.sha}</span></div><div class="title">${m.title}</div><div class="foot"><span class="st ${m.red?"red":"green"}">${m.red?"CI rojo, revertido":"mergeado "+clock(m.at)}</span><span class="diffstat mono">${m.lines}</span><span class="r mono">$${m.cost.toFixed(2)}</span></div></div>`).join("")||`<div class="empty">nada aun</div>`;
+    const list=autos.filter(a=>a.col===id&&pass(a));return list.length?list.map(card).join(""):`<div class="empty">vacio</div>`};
+  const count=id=>id==="queue"?queue.filter(pass).length:id==="merged"?merged.filter(pass).length:autos.filter(a=>a.col===id&&pass(a)).length;
+  $("view").innerHTML=`<div class="board-wrap">
+    ${needs.length?`<section><div class="eyebrow">Te necesita <kbd>N</kbd></div><div class="needs">${needs.map(a=>`<div class="need ${a.state==="stuck"?"stuck":""}"><span class="who"><span class="kind ${a.state==="stuck"?"red":"amber"}">${a.ask.kind}</span><br><span class="mono muted">${a.key}</span> ${a.repo}</span><span class="q">${a.ask.text}</span><span class="since mono ${a.state==="stuck"?"red":"amber"}">${fmt(Date.now()-a.since)}</span><button class="btn ink" onclick="openSheet('${a.key}')">${a.state==="stuck"?"Ver":"Responder"}</button></div>`).join("")}</div></section>`:""}
+    <section><div class="board">${COLS.map(c=>`<div><div class="col-head">${c.name}<span class="num">${count(c.id)}</span></div><div class="col-body">${col(c.id)}</div></div>`).join("")}</div></section>
+    <section><div class="eyebrow">Actividad</div><div class="feed">${feed.map(([t,k,x])=>`<div class="ev"><span class="t mono">${clock(t)}</span><span class="k mono">${k}</span><span>${x}</span></div>`).join("")}</div></section></div>`;
+  const live=autos.filter(a=>a.col!=="merged");
+  $("inspector").innerHTML=`<div class="inspector-title">KESTRA <span class="sdot working"></span></div>
+    <section class="inspector-section"><div class="eyebrow">Vault</div><div class="mono value muted">~/Work/Orquestador</div><div class="mono value muted">main · 0 sin commit</div></section>
+    <section class="inspector-section"><div class="eyebrow">Autos</div><div class="value">${live.length} activas de 8</div><div class="bar"><i style="width:${live.length/8*100}%"></i></div><div class="row"><span class="k">api</span><span class="t">2</span></div><div class="row"><span class="k">panel</span><span class="t">1</span></div><div class="row"><span class="k">player</span><span class="t">1</span></div></section>
+    <section class="inspector-section"><div class="eyebrow">Hoy</div><div class="row"><span class="k">merges</span><span class="t mono">${merged.length}</span></div><div class="row"><span class="k">reverts</span><span class="t mono red">1</span></div><div class="row"><span class="k">gasto</span><span class="t mono">$${spent().toFixed(2)}</span><span class="r">de $60</span></div><div class="spark">${[2,3,1,4,6,5,7,4,8,6,9,7].map(h=>`<i style="height:${h*10}%"></i>`).join("")}</div></section>
+    <section class="inspector-section"><div class="eyebrow">Breaker</div><div class="mono value green">ok · 1 de 2 reverts en 7 dias</div></section>
+    <section class="inspector-section"><div class="eyebrow">Merge</div><div class="mono value">merge.sh · sin PR</div><div class="mono value muted">tope 400 lineas · 15 archivos</div></section>
+    <section class="inspector-section"><div class="eyebrow">Limites</div><div class="row"><span class="k">Claude 5h</span><span class="t mono amber">63%</span><span class="r">4:30 PM</span></div><div class="row"><span class="k">Claude 7d</span><span class="t mono">25%</span></div><div class="row"><span class="k">Codex</span><span class="t mono red">sin cupo</span><span class="r">7:06 AM</span></div></section>`;
+  document.title=(needList().length?`(${needList().length}) `:"")+"KESTRA";
+  rail();
+}
+
+function tabBody(a){
+  if(tab==="Terminal")return `<div class="term"><pre><span class="muted">~/Work/${a.repo}-wt/${a.key.toLowerCase()}</span> <span class="green">${a.key.toLowerCase()}-${a.repo}</span> ❯ /wk:doer ${a.key} --no-pr  (sigue .doer/tickets/${a.key}/run-rules.md)
+
+<span class="muted">●</span> Stage 1 · Intake
+  ticket ${a.key} leido de Jira · rama ${a.key.toLowerCase()}-${a.repo} desde origin/main
+<span class="muted">●</span> Stage 2 · Plan
+  plan.md escrito (9 pasos) · crosscheck con Claude, Codex y Gemini
+${a.rounds.map(r=>`  ronda ${r.n}   Claude ${r.c} · Codex ${r.x} · Gemini ${r.g}`).join("\n")}
+${a.stage>=2?`<span class="muted">●</span> Stage 3 · Codigo
+  tests primero: commit 3f1a2c0 · ${a.files} archivos, +${a.add} −${a.del}\n`:""}
+${a.ask?`<span class="${a.state==="stuck"?"red":"amber"}">? ${a.ask.text}</span>`:`<span class="muted">⠋</span> ${a.status}`}</pre></div>`;
+  if(tab==="Resumen")return `<div class="pad"><div><div class="eyebrow">Linea de tiempo</div><div class="tl">${a.timeline.map(([t,c,x])=>`<div class="e"><span class="t mono">${clock(t)}</span><span class="p ${c}"></span><span>${x}</span></div>`).join("")}</div></div>
+    <div><div class="eyebrow">Ticket</div><table><tr><td class="muted">Epica</td><td>${a.epic}</td></tr><tr><td class="muted">Jira</td><td class="mono">${a.key} · In Progress</td></tr><tr><td class="muted">Rama</td><td class="mono">${a.key.toLowerCase()}-${a.repo}</td></tr><tr><td class="muted">Worktree</td><td class="mono">~/Work/${a.repo}-wt/${a.key.toLowerCase()}</td></tr><tr><td class="muted">Run rules</td><td class="mono">.doer/tickets/${a.key}/run-rules.md</td></tr></table></div></div>`;
+  if(tab==="Plan")return `<div class="pad plan"><div><h4>Objetivo</h4><p>${a.title}. Lo que el ticket pide en Jira, con sus criterios de aceptacion.</p></div><div><h4>Pasos</h4><ul><li>Tests primero en su propio commit, que fallen antes del cambio.</li><li>Puerto de dominio y adaptador, sin que el dominio sepa del framework.</li><li>Manejo de errores explicito y mensajes claros.</li><li>Documentacion del modulo al dia (README y KDoc o TSDoc).</li></ul></div><div><h4>Supuestos con check</h4><ul><li><span class="mono">grep -r "Screen" src/domain</span> no debe tocar el adaptador.</li></ul></div></div>`;
+  if(tab==="Crosscheck")return `<div class="pad"><div><div class="eyebrow">Rondas</div><table><tr><th>Ronda</th><th>Claude</th><th>Codex</th><th>Gemini</th></tr>${a.rounds.map(r=>`<tr><td class="mono">${r.n}</td><td class="mono">${r.c}</td><td class="mono">${r.x}</td><td class="mono">${r.g}</td></tr>`).join("")||`<tr><td colspan="4" class="muted">Aun no hay rondas</td></tr>`}</table></div>
+    <div><div class="eyebrow">Hallazgos abiertos</div><table>${a.findings.map(f=>`<tr><td style="width:40px"><span class="sev ${f.s}">${f.s==="H"?"HIGH":f.s==="M"?"MED":"LOW"}</span></td><td class="muted" style="width:60px">${f.e}</td><td>${f.t}</td></tr>`).join("")||`<tr><td class="muted">Sin hallazgos</td></tr>`}</table></div></div>`;
+  if(tab==="Diff")return a.files?`<div class="pad"><div class="meta-line"><span><b>${a.files}</b> archivos</span><span class="green">+${a.add}</span><span class="red">−${a.del}</span><span>tope 400</span></div><div class="diff"><div class="f">src/reconnect.ts <span class="muted mono">+42 −8</span></div><div class="l d">-  setTimeout(connect, 1000)</div><div class="l a">+  const delayMs = Math.min(baseDelayMs * 2 ** attempt, maxDelayMs)</div><div class="l a">+  const jitterMs = Math.random() * delayMs * 0.2</div><div class="l a">+  setTimeout(connect, delayMs + jitterMs)</div><div class="l">   attempt += 1</div></div></div>`:`<div class="pad muted">Todavia no hay cambios de codigo.</div>`;
+  if(tab==="Gates")return `<div class="pad"><table><tr><th>Gate</th><th>Estado</th><th>Tiempo</th></tr>${(a.gates||[["test","pendiente",""],["lint","pendiente",""],["typecheck","pendiente",""]]).map(([g,s,t])=>`<tr><td class="mono">${g}</td><td class="${s==="ok"?"green":s==="run"?"amber":"muted"}">${s==="ok"?"verde":s==="run"?"corriendo":s}</td><td class="mono muted">${t}</td></tr>`).join("")}</table></div>`;
+  if(tab==="Costo")return `<div class="pad"><div class="meta-line"><span><b>$${a.cost.toFixed(2)}</b> de $${a.budget} de presupuesto</span><span>${a.tokens}</span><span>contexto ${a.ctx}%</span></div><div class="bar"><i style="width:${Math.min(100,a.cost/a.budget*100)}%"></i></div><table><tr><th>Etapa</th><th>Costo</th></tr>${STAGES.map((s,i)=>`<tr><td>${s}</td><td class="mono">$${a.costStages[i].toFixed(2)}</td></tr>`).join("")}</table></div>`;
+}
+
+function renderSheet(){
+  const a=autos.find(x=>x.key===open); if(!a)return;
+  const[w,t]=STATE[a.state];
+  const counts={Crosscheck:a.findings.length||"",Diff:a.files||""};
+  $("sheet").className=`sheet open ${a.state} ${wide?"wide":""}`;
+  $("sheet").innerHTML=`<div class="sh-head">
+      <div class="sh-row"><span class="sdot ${a.state}"></span><span class="mono muted">${a.key}</span><span class="sh-title">${a.title}</span>
+        <span class="st ${t}" style="font-size:12px;font-weight:650">${w}</span>
+        <button class="iconbtn" title="Anterior (k)" onclick="step(-1)"><svg viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg></button>
+        <button class="iconbtn" title="Siguiente (j)" onclick="step(1)"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+        <button class="iconbtn" title="Ancho" onclick="wide=!wide;renderSheet()"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>
+        <button class="iconbtn" title="Cerrar (Esc)" onclick="closeSheet()"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+      <div class="meta-line"><span><b>${a.repo}</b></span><span class="mono">${a.key.toLowerCase()}-${a.repo}</span><span>${a.engine} · ${a.model} · ${a.effort}</span><span>⏱ <b class="mono">${fmt((a.finished||Date.now())-a.started)}</b></span>${a.since?`<span>espera <b class="mono">${fmt(Date.now()-a.since)}</b></span>`:""}<span><b class="mono">$${a.cost.toFixed(2)}</b></span><span>ctx ${a.ctx}%</span></div>
+      <div class="stepper">${STAGES.map((s,i)=>`<div class="s ${i<a.stage?"d":i===a.stage?"n":""}"><i></i>${s}</div>`).join("")}</div>
+      ${a.ask?`<div class="ask ${a.state==="stuck"?"stuck":""}"><div><b class="${a.state==="stuck"?"red":"amber"}">${a.ask.kind}:</b> ${a.ask.text}</div><div class="opts">${a.ask.opts.map((o,i)=>`<button class="btn sm ${i===0?"ink":""}" onclick="answer('${a.key}','${o}')">${o}</button>`).join("")}</div></div>`:""}
+    </div>
+    <nav class="tabs">${TABS.map(x=>`<button class="${tab===x?"on":""}" onclick="tab='${x}';renderSheet()">${x}${counts[x]?`<span class="n">${counts[x]}</span>`:""}</button>`).join("")}</nav>
+    <div class="sh-body">${tabBody(a)}</div>
+    <div class="sh-foot"><input id="reply" placeholder="Escribir en la terminal de ${a.key} (Enter envia)"><button class="btn ink" onclick="send()">Enviar</button><button class="btn" title="Abre la sesion completa en el centro">Abrir completa</button><button class="btn danger">Reiniciar</button></div>`;
+  $("reply").addEventListener("keydown",e=>{if(e.key==="Enter")send()});
+}
+function openSheet(key){open=key;tab=autos.find(a=>a.key===key).ask?"Terminal":tab;$("scrim").classList.add("open");renderSheet();board()}
+function closeSheet(){open=null;$("sheet").className="sheet";$("scrim").classList.remove("open");board()}
+function step(d){const live=autos.filter(a=>a.col!=="merged");const i=live.findIndex(a=>a.key===open);openSheet(live[(i+d+live.length)%live.length].key)}
+function send(){const v=$("reply").value.trim();if(!v)return;$("reply").value="";toast(`Enviado a ${open}`)}
+function answer(key,opt){const a=autos.find(x=>x.key===key);toast(`${key}: ${opt}`);if(a.state==="waiting"){Object.assign(a,{state:"working",since:null,ask:null,stage:2,status:"Plan aprobado. Escribiendo tests primero."});a.timeline.push([Date.now(),"g",`Carlos: ${opt}`])}renderSheet();board()}
+$("scrim").onclick=closeSheet;
+document.addEventListener("keydown",e=>{if(e.target.tagName==="INPUT")return;if(e.key==="Escape")closeSheet();if(open&&e.key==="j")step(1);if(open&&e.key==="k")step(-1);if(e.key==="n"||e.key==="N"){const n=needList()[0];if(n)openSheet(n.key)}});
+function toggleTheme(){const r=document.documentElement;r.dataset.theme=r.dataset.theme==="dark"?"light":"dark"}
+function toast(m){const e=$("toast");e.textContent=m;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),1600)}
+
+// Simulacion: el trabajo avanza solo
+setInterval(()=>{autos.filter(a=>a.state==="working").forEach(a=>a.cost+=0.01+Math.random()*0.02);board();if(open&&tab!=="Terminal")renderSheet()},3000);
+setTimeout(()=>{const a=autos.find(x=>x.key==="AND-2");Object.assign(a,{col:"ready",state:"idle",status:"Gates y CI verdes. Entra a merge.sh.",finished:Date.now()});a.gates[3]=["CI GitHub","ok","4m 02s"];feed.unshift([Date.now(),"AND-2","CI verde, listo para merge"]);toast("AND-2 listo para merge")},8000);
+setTimeout(()=>{const i=autos.findIndex(a=>a.key==="BIL-1");const b=autos.splice(i,1)[0];merged.unshift({key:b.key,title:b.title,repo:b.repo,sha:"b71e0c4",cost:b.cost,dur:"2h 40m",at:Date.now(),lines:"+312 −0"});feed.unshift([Date.now(),"BIL-1","mergeado b71e0c4"]);if(open==="BIL-1")closeSheet();toast("BIL-1 mergeado")},14000);
+board();
+if(location.hash)openSheet(location.hash.slice(1));
+</script></body></html>

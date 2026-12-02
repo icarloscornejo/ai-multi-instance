@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "stages": {
+    "names": [
+      "Inspect",
+      "Prepare",
+      "Verify"
+    ],
+    "current": 1
+  },
+  "question": {
+    "text": "Preserve the existing interface?",
+    "options": [
+      {
+        "label": "Preserve",
+        "text": "Preserve the existing interface."
+      }
+    ]
+  },
+  "cost": 1.25,
+  "budget": 5,
+  "events": [
+    {
+      "time": 1796150000000,
+      "text": "Preparation started"
+    }
+  ],
+  "tabs": [
+    {
+      "name": "Notes",
+      "type": "markdown",
+      "content": "## Notes\nKeep compatibility."
+    },
+    {
+      "name": "Checks",
+      "type": "table",
+      "columns": [
+        "Check",
+        "Result"
+      ],
+      "rows": [
+        [
+          "Compatibility",
+          "Pending"
+        ]
+      ]
+    },
+    {
+      "name": "Artifacts",
+      "type": "key-value",
+      "values": {
+        "Version": 2,
+        "Ready": false
+      }
+    }
+  ]
+}

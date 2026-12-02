@@ -1,0 +1,38 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { StatusKind } from "../ui";
+import { MetricRow, StatusLabel } from "./primitives";
+
+const TONE_BY_KIND: Record<StatusKind, string> = {
+  waiting: "text-status-warn",
+  stalled: "text-diff-removed",
+  failed: "text-diff-removed",
+  stopped: "text-diff-removed",
+  completed: "text-diff-added",
+  working: "text-txt-dim",
+  idle: "text-txt-dim",
+};
+
+describe("StatusLabel", () => {
+  it.each(Object.entries(TONE_BY_KIND))("renders %s with its color class and word", (kind, toneClassName) => {
+    const markup: string = renderToStaticMarkup(<StatusLabel kind={kind as StatusKind} />);
+    expect(markup).toContain(toneClassName);
+    expect(markup).toContain(kind);
+  });
+
+  it("renders the optional dot only when asked", () => {
+    expect(renderToStaticMarkup(<StatusLabel kind="waiting" showDot />)).toContain("data-dot");
+    expect(renderToStaticMarkup(<StatusLabel kind="waiting" />)).not.toContain("data-dot");
+  });
+});
+
+describe("MetricRow", () => {
+  it("omits the meter when no fraction is given", () => {
+    expect(renderToStaticMarkup(<MetricRow label="Context" value="12k" />)).not.toContain("data-meter");
+  });
+
+  it("renders an empty meter for a zero fraction and clamps above one", () => {
+    expect(renderToStaticMarkup(<MetricRow label="Context" value="0" meterFraction={0} />)).toContain("width:0%");
+    expect(renderToStaticMarkup(<MetricRow label="Context" value="150%" meterFraction={1.5} />)).toContain("width:100%");
+  });
+});

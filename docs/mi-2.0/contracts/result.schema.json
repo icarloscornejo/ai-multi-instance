@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Proposed optional session close result",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "link": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^https?://"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "additionalProperties": false
+}

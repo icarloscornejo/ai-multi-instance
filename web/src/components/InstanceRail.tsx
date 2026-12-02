@@ -160,7 +160,7 @@ function RailRow({
             onCloseRequest(instance);
           }}
           title="Close instance"
-          className="w-0 shrink-0 overflow-hidden text-[12px] leading-none text-txt-dim opacity-0 transition-[width,opacity] hover:text-diff-removed group-hover:w-[12px] group-hover:opacity-100"
+          className="w-0 shrink-0 overflow-hidden text-[12px] leading-none text-txt-dim opacity-0 transition-[width,opacity] hover:text-diff-removed group-hover:w-[12px] group-hover:opacity-100 focus-visible:w-[12px] focus-visible:opacity-100"
         >
           ✕
         </button>

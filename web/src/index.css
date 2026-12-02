@@ -7,7 +7,9 @@
    decida), :root.light lo invierte. Claro pasa a ser la preferencia por defecto en
    theme.ts (getInitialThemePreference ya devuelve "light"), pero el mecanismo de clases no
    cambia para no tocar theme.ts. */
-@theme {
+/* static: Tailwind otherwise drops tokens no utility uses (terminal-text, terminal-muted,
+   shadow-1) from the dark base while :root.light still declares them. */
+@theme static {
   --color-app: #0b0b0c;
   --color-surface: #151516;
   --color-raised: #1b1b1d;
@@ -47,6 +49,25 @@
   /* JetBrains Mono, not the system stack: see main.tsx's import comment. Android has no
      SFMono/Menlo/Monaco and falls through to a much plainer generic monospace. */
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* Nombres V4 (DESIGN-SYSTEM.md) apuntando a los tokens existentes. Se resuelven sobre
+   <html>, el mismo elemento donde :root.light sobreescribe los base, asi siguen al tema. */
+@theme static {
+  --color-bg: var(--color-app);
+  --color-panel: var(--color-surface);
+  --color-panel2: var(--color-raised);
+  --color-panel3: var(--color-raised-2);
+  --color-text: var(--color-txt-primary);
+  --color-text2: var(--color-txt-secondary);
+  --color-text3: var(--color-txt-dim);
+  --color-line: var(--color-border);
+  --color-line2: var(--color-border-strong);
+  --color-ink: var(--color-accent);
+  --color-ink-on: var(--color-on-accent);
+  --color-green: var(--color-diff-added);
+  --color-amber: var(--color-status-warn);
+  --color-red: var(--color-diff-removed);
 }
 
 :root {
@@ -196,4 +217,32 @@ textarea::placeholder {
   background: linear-gradient(90deg, transparent, var(--color-raised-2), transparent);
   transform: translateX(-100%);
   animation: shimmer 1.4s infinite;
+}
+
+/* Foco por teclado (V4): anillo de tinta 2px con 3px de separacion en todo elemento
+   enfocable. Va al final y sin capa para ganar a .note-field y al utility outline-none de
+   Tailwind (mismo nivel de especificidad, decide el orden). */
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 3px;
+}
+/* El rail recorta con overflow-y-auto: ahi el anillo se dibuja hacia adentro para no perderse */
+.rail-scroll :focus-visible {
+  outline-offset: -2px;
+}
+
+/* Sin movimiento no esencial. !important para vencer transiciones inline (BottomSheet,
+   InstanceRail). Los spinners siguen girando: son la senal de carga. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.spinner, .animate-spin),
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+  .skel::after {
+    animation: none;
+  }
 }

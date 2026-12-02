@@ -48,6 +48,25 @@ export function segmentedButtonClassName(selected: boolean): string {
     : `${base} bg-transparent text-txt-secondary hover:text-txt-bright`;
 }
 
+export type StatusKind = "waiting" | "stalled" | "failed" | "stopped" | "completed" | "working" | "idle";
+
+// Color solo para lo que pide atencion o termino: waiting ambar, stalled/failed/stopped rojo,
+// completed verde. Todo lo demas queda neutro.
+export function statusTone(kind: StatusKind): string {
+  switch (kind) {
+    case "waiting":
+      return "text-status-warn";
+    case "stalled":
+    case "failed":
+    case "stopped":
+      return "text-diff-removed";
+    case "completed":
+      return "text-diff-added";
+    default:
+      return "text-txt-dim";
+  }
+}
+
 export function formatCountdown(ms: number): string {
   const totalSeconds: number = Math.max(0, Math.ceil(ms / 1000));
   const minutes: number = Math.floor(totalSeconds / 60);
