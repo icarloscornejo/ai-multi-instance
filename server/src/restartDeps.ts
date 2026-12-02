@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { isAgentReady } from "./agentReadiness";
 import { claudeTranscriptExists, pickClaudeTranscript, readAgentArgs, readAgentConfigDir, readAgentCwd } from "./agentFallback";
 import { parseAgentStateFile, probePaneAgent, readAgentStateFile } from "./agentState";
 import { buildLoaderInvocation } from "./launch";
@@ -36,6 +37,7 @@ export function realRestartDeps(): RestartDeps {
     unsetEnvironment: unsetSessionEnvironment,
     clientActivitySeconds,
     probePane: probePaneAgent,
+    isReady: isAgentReady,
     readAgentState: async (instance) => {
       const raw: string | null = await readAgentStateFile(instance.id);
       return raw === null ? null : parseAgentStateFile(raw);

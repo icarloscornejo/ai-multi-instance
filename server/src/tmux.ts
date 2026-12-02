@@ -472,9 +472,10 @@ export async function sendEnterToPane(target: string): Promise<void> {
   await sendToPane(target, ["Enter"]);
 }
 
-// Shift+Tab, tmux's name for it, is the only key the restart flow needs besides Enter.
-export async function sendKeyToPane(target: string, key: "BTab"): Promise<void> {
-  if (key !== "BTab") throw new TmuxError("Refusing to send a key outside the allow-list");
+// The only keys the restart flow needs besides Enter, in tmux's names: Shift+Tab cycles the mode,
+// C-c drops whatever is half typed at a shell prompt.
+export async function sendKeyToPane(target: string, key: "BTab" | "C-c"): Promise<void> {
+  if (key !== "BTab" && key !== "C-c") throw new TmuxError("Refusing to send a key outside the allow-list");
   await sendToPane(target, [key]);
 }
 

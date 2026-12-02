@@ -193,7 +193,7 @@ export interface RestartResult {
   versionAfter: string | null;
   autoMode: "not-applicable" | "on" | "unconfirmed";
   currentMode?: string;
-  commandSource: "process" | "instance" | "hint";
+  commandSource: "process" | "instance" | "hint" | "launch";
 }
 
 // needSince: waiting since, or when an idle child crossed its parent's threshold (stalled).

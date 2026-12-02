@@ -765,8 +765,11 @@ export function App() {
     if (restartRequest === null) {
       return;
     }
-    const target: Instance = restartRequest;
     setRestartRequest(null);
+    await runRestart(restartRequest);
+  };
+
+  const runRestart = async (target: Instance): Promise<void> => {
     setRestartingInstanceIds((previousIds) => new Set(previousIds).add(target.id));
     restartSequence.current += 1;
     const owner = `restart-${restartSequence.current}`;
@@ -991,6 +994,9 @@ export function App() {
                   onOpen={openSession}
                   onOpenTerminal={() => setWorkspaceView(activeOrchestrator.id, "terminal")}
                   onOpenHistory={() => (isMobile ? openMobileView("history") : setView("history"))}
+                  // No confirmation: nothing is running, so there is no turn to cut.
+                  onRestart={() => void runRestart(activeOrchestrator)}
+                  restarting={restartingInstanceIds.has(activeOrchestrator.id)}
                 />
               </div>
             )}

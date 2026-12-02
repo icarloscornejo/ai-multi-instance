@@ -47,7 +47,7 @@ export async function restartNotice(
         if (result.startedFresh === "no-conversation") notes.push("started fresh, there was no conversation yet");
         if (result.startedFresh === "resume-failed") warnings.push("could not resume the conversation, started fresh");
         if (result.autoMode === "unconfirmed") warnings.push("auto mode not confirmed, check the footer");
-        if (result.commandSource !== "process") warnings.push("launch flags were rebuilt");
+        if (result.commandSource === "instance" || result.commandSource === "hint") warnings.push("launch flags were rebuilt");
         const details: string[] = [...notes, ...warnings];
         const text = `${label} restarted${versions}${details.length > 0 ? `; ${details.join("; ")}` : ""}.`;
         return { tone: warnings.length > 0 ? "warn" : "ok", text };

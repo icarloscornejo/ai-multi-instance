@@ -78,6 +78,7 @@ vi.mock("./git", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./git")>();
   return { ...actual, runGit: vi.fn(), branchUpstream: vi.fn(), currentBranch: vi.fn() };
 });
+vi.mock("./restartDeps", () => ({ realRestartDeps: vi.fn() }));
 vi.mock("./reviewRequests", () => ({ reviewRequestFor: vi.fn() }));
 vi.mock("./prEventsPoller", () => ({ getPrEventsStatus: vi.fn(() => ({})) }));
 vi.mock("./githubToken", () => ({ resolveGithubToken: vi.fn(), invalidateToken: vi.fn() }));
@@ -102,6 +103,7 @@ import { getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession,
 import { resolveAgentStates } from "./agentState";
 import { currentBranch } from "./git";
 import { hashToken, resetChildTracking } from "./orchestrator";
+import { realRestartDeps } from "./restartDeps";
 import { apiRouter } from "./routes";
 
 const COOKIE = { cookie: "ccdash_auth=valid" };
@@ -653,5 +655,62 @@ describe("deleting an orchestrator and choosing what happens to its children", (
     expect((await remove("?children=kill")).status).toBe(400);
     expect(killSession).not.toHaveBeenCalled();
     expect(savedState().instances).toHaveLength(3);
+  });
+});
+
+describe("restarting a stopped orchestrator", () => {
+  it("answers 200, keeps the token working and leaves the children alone", async () => {
+    stateHolder.current = baseState([
+      makeOrchestrator("secret", "orch0001", "boss"),
+      makeInstance({ id: "bbbb2222", tmuxSession: "ccdash-bbbb2222", label: "kid", parentId: "orch0001" }),
+    ]);
+    const before = structuredClone(savedState().instances);
+    let clock = 0;
+    let launched = false;
+    const typedInto: string[] = [];
+    const logged = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.mocked(realRestartDeps).mockReturnValue({
+      getOriginalPaneId: async () => "%1",
+      getOriginalPanePid: async () => 100,
+      getSessionPresence: async () => "present",
+      getPaneCurrentPath: async () => "/work/repo",
+      capturePane: async () => "$ ",
+      sendText: async (target: string) => {
+        typedInto.push(target);
+      },
+      sendEnter: async () => {
+        launched = true;
+      },
+      sendKey: async () => undefined,
+      setEnvironment: async (session: string) => {
+        typedInto.push(session);
+      },
+      unsetEnvironment: async () => undefined,
+      clientActivitySeconds: async () => null,
+      probePane: async () =>
+        launched
+          ? { kind: "agent", provider: "claude", paneJobPid: 400, agentPid: 401, startedAtMs: 0, resumeId: null }
+          : { kind: "none", shellOwnsForeground: true },
+      isReady: () => true,
+      readAgentArgs: async () => "claude",
+      snapshotSessionId: async () => null,
+      buildInstanceCommand: () => "claude",
+      loaderInvocation: "source loader",
+      withPaneTypingLock: async (_session: string, run: () => Promise<unknown>) => run(),
+      sleep: async (milliseconds: number) => {
+        clock += milliseconds;
+      },
+      now: () => clock,
+    } as unknown as ReturnType<typeof realRestartDeps>);
+
+    const response = await fetch(`${baseUrl}/instances/orch0001/restart`, { method: "POST", headers: COOKIE });
+
+    expect(response.status).toBe(200);
+    expect(new Set(typedInto)).toEqual(new Set(["%1", "ccdash-orch0001"]));
+    expect(savedState().instances).toEqual(before);
+    expect(killSession).not.toHaveBeenCalled();
+    const children = await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } });
+    expect(children.status).toBe(200);
+    expect(JSON.stringify([await response.json(), logged.mock.calls])).not.toContain("secret");
   });
 });

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { resolveProfileDir, sameProfile, type AgentEnvironmentReading } from "./agentFallback";
 import type { ParsedAgentStateFile } from "./agentState";
@@ -66,7 +67,8 @@ export interface RestartResult {
   versionAfter: string | null;
   autoMode: "not-applicable" | "on" | "unconfirmed";
   currentMode?: ScreenMode;
-  commandSource: "process" | "instance" | "hint";
+  // "launch": nothing was running, so the instance's own launch command was used.
+  commandSource: "process" | "instance" | "hint" | "launch";
 }
 
 export interface RestartDeps {
@@ -77,7 +79,9 @@ export interface RestartDeps {
   capturePane: (target: string, lines: number) => Promise<string>;
   sendText: (target: string, text: string) => Promise<void>;
   sendEnter: (target: string) => Promise<void>;
-  sendKey: (target: string, key: "BTab") => Promise<void>;
+  sendKey: (target: string, key: "BTab" | "C-c") => Promise<void>;
+  // False while the session is still booting: the pane then looks idle but is not.
+  isReady: (instanceId: string) => boolean;
   setEnvironment: (session: string, name: string, value: string) => Promise<void>;
   unsetEnvironment: (session: string, name: string) => Promise<void>;
   clientActivitySeconds: (session: string) => Promise<number | null>;
@@ -251,6 +255,10 @@ async function runRestart(instance: InstanceRecord, deps: RestartDeps): Promise<
     // A failed lookup means there is no pane we can safely type into.
     throw new RestartError("session-gone", "The session or its pane is gone, nothing was changed further.");
   }
+  if (agent.kind === "none" && instance.orchestrator !== undefined) {
+    if (agent.shellOwnsForeground !== true) throw new RestartError("busy", "Something else is running in this terminal; close it first.");
+    return relaunchStopped(instance, deps, paneId);
+  }
   if (agent.kind !== "agent" || agent.provider !== "claude") {
     throw new RestartError("no-agent", "No Claude session is running in this pane.");
   }
@@ -377,28 +385,11 @@ async function runRestart(instance: InstanceRecord, deps: RestartDeps): Promise<
 
   await deps.withPaneTypingLock(session, async () => {
     await requireSamePane(deps, session, paneId);
-    const dropEnvironment = async (): Promise<void> => {
-      await deps.unsetEnvironment(session, LAUNCH_COMMAND_ENV_NAME).catch(() => undefined);
-    };
-    try {
-      await deps.setEnvironment(session, LAUNCH_COMMAND_ENV_NAME, launchCommand);
-      await deps.sendText(paneId, deps.loaderInvocation);
-    } catch {
-      await dropEnvironment();
-      throw new RestartError("relaunch-failed", "Could not start the relaunch; the session is at the shell prompt.");
-    }
-    try {
-      await deps.sendEnter(paneId);
-    } catch (error) {
-      // A timed-out Enter may still have reached the loader, which already read the command.
-      if ((error as { killed?: boolean } | null)?.killed === true) return;
-      await dropEnvironment();
-      throw new RestartError("relaunch-failed", "Could not press Enter for the relaunch; the loader line is still in the prompt.");
-    }
+    await typeLoader(deps, session, paneId, launchCommand);
   });
 
   const resumed: boolean = !startedFresh && sessionId !== null;
-  const relaunched: AgentFound = await verifyRelaunch(instance, deps, paneId, agent.paneJobPid, resumed);
+  const relaunched: AgentFound = await verifyRelaunch(instance, deps, paneId, { previousPaneJobPid: agent.paneJobPid, resumed });
   const versionAfter: string | null = await deps.readAgentArgs(relaunched.agentPid).then(versionFromPath, () => null);
   // The running process tells which half of the wrapper ran; without its args the resume is assumed to have held.
   const fellBackToFresh: boolean = resumed && relaunched.paneJobArgs !== undefined && !/(^| )--resume( |=)/.test(relaunched.paneJobArgs);
@@ -424,13 +415,85 @@ async function runRestart(instance: InstanceRecord, deps: RestartDeps): Promise<
   }
 }
 
+// Only the body of a typing lock: the caller holds it (the lock is not reentrant).
+async function typeLoader(deps: RestartDeps, session: string, paneId: string, launchCommand: string): Promise<void> {
+  const dropEnvironment = async (): Promise<void> => {
+    await deps.unsetEnvironment(session, LAUNCH_COMMAND_ENV_NAME).catch(() => undefined);
+  };
+  try {
+    await deps.setEnvironment(session, LAUNCH_COMMAND_ENV_NAME, launchCommand);
+    await deps.sendText(paneId, deps.loaderInvocation);
+  } catch {
+    await dropEnvironment();
+    throw new RestartError("relaunch-failed", "Could not start the relaunch; the session is at the shell prompt.");
+  }
+  try {
+    await deps.sendEnter(paneId);
+  } catch (error) {
+    // A timed-out Enter may still have reached the loader, which already read the command.
+    if ((error as { killed?: boolean } | null)?.killed === true) return;
+    await dropEnvironment();
+    throw new RestartError("relaunch-failed", "Could not press Enter for the relaunch; the loader line is still in the prompt.");
+  }
+}
+
+// An orchestrator whose agent is gone. Its credentials live only in the pane's shell (the loader
+// exported them there and the server keeps just the hash), so the same shell launches it again.
+async function relaunchStopped(instance: InstanceRecord, deps: RestartDeps, paneId: string): Promise<RestartResult> {
+  const session: string = instance.tmuxSession;
+  if (!deps.isReady(instance.id)) throw new RestartError("busy", "The session is still starting; try again in a moment.");
+
+  const candidate: string | null = (await deps.snapshotSessionId(instance)) ?? instance.sessionId ?? null;
+  const sessionId: string | null = candidate !== null && isValidSessionId(candidate) ? candidate : null;
+  const fresh: string = deps.buildInstanceCommand(instance, null);
+  const command: string = sessionId === null ? fresh : wrapWithFreshFallback(deps.buildInstanceCommand(instance, sessionId), fresh);
+  const nonce: string = randomBytes(8).toString("hex");
+  // A shell tmux recreated has no credentials. "+x" never expands the token, even under set -x, and
+  // the joined marker never appears in the command text itself.
+  const guarded: string =
+    `if [ -z "\${MI_TOKEN+x}" ]; then printf 'MI: this shell lost the orchestrator credentials (%s-%s)\\n' nocred ${nonce}; ` +
+    `else ${command}; fi`;
+  const paneCwd: string = await deps.getPaneCurrentPath(paneId);
+  const launchCommand: string = paneCwd === instance.locationPath ? guarded : `cd -- ${quoteForShell(instance.locationPath)} && { ${guarded}; }`;
+
+  await deps.withPaneTypingLock(session, async () => {
+    await requireSamePane(deps, session, paneId);
+    const probe: PaneAgent = await deps.probePane(instance, { bypassCache: true });
+    if (probe.kind !== "none" || probe.shellOwnsForeground !== true) {
+      throw new RestartError("busy", "The terminal changed just now; nothing was typed.");
+    }
+    const idleSeconds: number | null = await deps.clientActivitySeconds(session);
+    if (idleSeconds !== null && idleSeconds < MIN_CLIENT_IDLE_SECONDS) {
+      throw new RestartError("client-active", "Someone is typing in this session right now; try again in a moment.");
+    }
+    // Anything half typed at the prompt would be glued to the loader line.
+    await deps.sendKey(paneId, "C-c");
+    await deps.sleep(EXIT_GAP_MS);
+    await typeLoader(deps, session, paneId, launchCommand);
+  });
+
+  const resumed: boolean = sessionId !== null;
+  const relaunched: AgentFound = await verifyRelaunch(instance, deps, paneId, { resumed, noCredentialsMarker: `nocred-${nonce}` });
+  const fellBackToFresh: boolean =
+    resumed && instance.provider === "claude" && relaunched.paneJobArgs !== undefined && !/(^| )--resume( |=)/.test(relaunched.paneJobArgs);
+  return {
+    ok: true,
+    sessionId,
+    versionBefore: null,
+    versionAfter: await deps.readAgentArgs(relaunched.agentPid).then(versionFromPath, () => null),
+    autoMode: "not-applicable",
+    commandSource: "launch",
+    ...(!resumed ? { startedFresh: "no-conversation" as const } : fellBackToFresh ? { startedFresh: "resume-failed" as const } : {}),
+  };
+}
+
 async function verifyRelaunch(
   instance: InstanceRecord,
   deps: RestartDeps,
   paneId: string,
-  previousPaneJobPid: number,
-  resumed: boolean
+  options: { resumed: boolean; previousPaneJobPid?: number; noCredentialsMarker?: string }
 ): Promise<AgentFound> {
+  const { resumed, previousPaneJobPid, noCredentialsMarker } = options;
   const session: string = instance.tmuxSession;
   const deadline: number = deps.now() + VERIFY_TIMEOUT_MS;
   let seen: AgentFound | null = null;
@@ -443,7 +506,15 @@ async function verifyRelaunch(
       throw new RestartError("session-gone", "The session disappeared during the relaunch.");
     }
     await requireSamePane(deps, session, paneId);
-    if (probe.kind === "agent" && probe.provider === "claude" && probe.paneJobPid !== previousPaneJobPid) {
+    if (noCredentialsMarker !== undefined && probe.kind === "none" && probe.shellOwnsForeground === true) {
+      if ((await deps.capturePane(paneId, CAPTURE_LINES)).includes(noCredentialsMarker)) {
+        throw new RestartError(
+          "relaunch-failed",
+          "This terminal no longer has the orchestrator's credentials, so it cannot be restarted from here."
+        );
+      }
+    }
+    if (probe.kind === "agent" && probe.provider === instance.provider && probe.paneJobPid !== previousPaneJobPid) {
       // A new pid means the fallback replaced the resumed process between two polls: start its clock over.
       if (seen === null || seen.paneJobPid !== probe.paneJobPid) {
         seen = probe;

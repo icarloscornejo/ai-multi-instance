@@ -20,6 +20,8 @@ interface BoardProps {
   liveStatus: LiveStatus | null;
   onOpen: (instanceId: string) => void;
   onOpenTerminal: () => void;
+  onRestart: () => void;
+  restarting: boolean;
   // Absent until there is a history view to open.
   onOpenHistory?: () => void;
 }
@@ -75,7 +77,7 @@ function JiraQueueRow({ row }: { row: QueueRow }) {
   );
 }
 
-export function Board({ orchestrator, instances, entries, needs, liveStatus, onOpen, onOpenTerminal, onOpenHistory }: BoardProps) {
+export function Board({ orchestrator, instances, entries, needs, liveStatus, onOpen, onOpenTerminal, onRestart, restarting, onOpenHistory }: BoardProps) {
   const children: Instance[] = instances.filter((instance) => instance.parentId === orchestrator.id);
   const data = useBoardData(children.map((child) => child.id));
   const [search, setSearch] = useState<string>("");
@@ -137,10 +139,13 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
 
         {isStopped(liveStatus) && (
           <div role="status" className="flex flex-wrap items-center gap-[12px] rounded-md border border-diff-removed bg-surface p-[14px]">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-[200px] flex-1">
               <strong className="text-[13px] text-diff-removed">Orchestrator stopped</strong>
               <p className="text-[12px] text-txt-secondary">{children.length} child sessions keep running.</p>
             </div>
+            <Button variant="primary" onClick={onRestart} disabled={restarting}>
+              {restarting ? "Restarting..." : "Restart"}
+            </Button>
             <Button onClick={onOpenTerminal}>Open terminal</Button>
           </div>
         )}

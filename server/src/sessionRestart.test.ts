@@ -95,6 +95,8 @@ interface World {
   transcript?: boolean | ((profileDir: string, cwd: string, sessionId: string) => boolean);
   // The first launch with --resume dies at once; the shell then runs the fresh command (or nothing follows).
   resumeFails?: "fresh-follows" | "nothing-follows";
+  // No agent in the pane: the shell is at its prompt and the first Enter is already the relaunch.
+  stopped?: boolean;
   deps?: Partial<RestartDeps>;
 }
 
@@ -155,7 +157,7 @@ function harness(world: World = {}) {
   const transcriptLookups: string[] = [];
   function newAgent(): PaneAgent {
     const args = resumeCommandSent() ? `${PS_ARGS} --resume ${STATE_ID}` : PS_ARGS;
-    return { kind: "agent", provider: "claude", paneJobPid: 400, agentPid: 401, startedAtMs: 0, resumeId: null, paneJobArgs: args } as PaneAgent;
+    return { kind: "agent", provider: world.provider ?? "claude", paneJobPid: 400, agentPid: 401, startedAtMs: 0, resumeId: null, paneJobArgs: args } as PaneAgent;
   }
   function relaunchedPaneJobPid(): number {
     const since = relaunchAt === null ? 0 : clock - relaunchAt;
@@ -211,8 +213,8 @@ function harness(world: World = {}) {
       enters += 1;
       events.push("enter");
       targets.push(target);
-      if (enters === 1) exitEnterAt = clock;
-      if (enters === 2) {
+      if (enters === 1 && !world.stopped) exitEnterAt = clock;
+      if (enters === (world.stopped ? 1 : 2)) {
         if (world.failLoaderEnter !== undefined) {
           if ((world.failLoaderEnter as Error & { killed?: boolean }).killed === true) relaunchAt = clock;
           throw world.failLoaderEnter;
@@ -256,8 +258,9 @@ function harness(world: World = {}) {
       if (exitEnterAt !== null && clock >= exitEnterAt + exitDelayMs) {
         return { kind: "none", shellOwnsForeground: world.lingeringWrapper !== true } as PaneAgent;
       }
-      return oldAgent;
+      return world.stopped ? ({ kind: "none", shellOwnsForeground: true } as PaneAgent) : oldAgent;
     },
+    isReady: () => true,
     readAgentState: async () => {
       events.push("state");
       stateReads += 1;
@@ -1316,5 +1319,109 @@ describe("handleRestartRequest and restartErrorStatus", () => {
     expect(error.code).toBe("missing");
     expect(error.missing).toEqual(["command", "sessionId"]);
     expect(error.relaunchSent).toBe(false);
+  });
+});
+
+describe("restartClaudeSession: a stopped orchestrator", () => {
+  const BOSS: Partial<InstanceRecord> = {
+    orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } },
+    sessionId: INSTANCE_SESSION_ID,
+  };
+  const stopped = (world: World = {}): World => ({ stopped: true, instance: BOSS, ...world });
+  const launched = (h: Harness): string => h.envSets[0].value;
+
+  it("relaunches in the live shell through the loader, with no /exit and no credential touched", async () => {
+    const { h, result } = await succeeds(stopped());
+
+    expect(h.texts).toEqual([LOADER_LINE]);
+    expect(h.keys).toEqual(["C-c"]);
+    expect(h.envSets.map((set) => set.name)).toEqual(["AI_LAUNCH_COMMAND"]);
+    expect(h.unsets).toEqual([]);
+    expect(launched(h)).toContain(`INSTANCE_BUILDER ${INSTANCE_SESSION_ID}`);
+    expect(launched(h)).toContain('if [ -z "${MI_TOKEN+x}" ]');
+    // Only the "is it set" form may name the token: any other expansion would put its value in a trace.
+    expect(launched(h)).not.toMatch(/\$\{?MI_TOKEN(?!\+x)/);
+    expect(result).toMatchObject({ sessionId: INSTANCE_SESSION_ID, commandSource: "launch", autoMode: "not-applicable" });
+  });
+
+  it("types under one lock: client check, C-c, loader line, Enter", async () => {
+    const { h } = await succeeds(stopped());
+    const section = lockSections(h.events).find((events) => events.includes("key:C-c")) ?? [];
+    const order = ["clients", "key:C-c", `text:${LOADER_LINE}`, "enter"].map((event) => section.indexOf(event));
+
+    expect(order.every((position) => position >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("prefers the pane's snapshot id and starts fresh with no id at all", async () => {
+    const withSnapshot = await succeeds(stopped({ snapshotId: SNAPSHOT_ID }));
+    expect(withSnapshot.result.sessionId).toBe(SNAPSHOT_ID);
+
+    const without = await succeeds(stopped({ instance: { ...BOSS, sessionId: undefined } }));
+    expect(without.result).toMatchObject({ sessionId: null, startedFresh: "no-conversation" });
+    expect(launched(without.h)).toContain("INSTANCE_BUILDER null");
+  });
+
+  it("goes to the instance folder when the shell is elsewhere", async () => {
+    const { h } = await succeeds(stopped({ paneCwd: "/tmp" }));
+
+    expect(launched(h).startsWith(`cd -- '${CWD}' && {`)).toBe(true);
+  });
+
+  it("relaunches a codex orchestrator and verifies it as codex", async () => {
+    await succeeds(stopped({ provider: "codex", instance: { ...BOSS, provider: "codex" } }));
+  });
+
+  it.each([
+    ["a booting session", { deps: { isReady: () => false } }, "busy"],
+    ["another command in the foreground", { deps: { probePane: async () => ({ kind: "none", shellOwnsForeground: false }) as PaneAgent } }, "busy"],
+    ["a client typing", { clientActivity: 1 }, "client-active"],
+  ] as const)("refuses %s and sends nothing", async (_name, world, code) => {
+    const { h } = await refused(stopped(world as World), code);
+
+    expect(h.nothingSent()).toBe(true);
+  });
+
+  it("refuses when the pane changes before the lock", async () => {
+    let probes = 0;
+    const probePane = async (): Promise<PaneAgent> => ({ kind: "none", shellOwnsForeground: ++probes === 1 }) as PaneAgent;
+    const { h } = await refused(stopped({ deps: { probePane } }), "busy");
+
+    expect(h.nothingSent()).toBe(true);
+  });
+
+  it("fails fast when the shell no longer has the credentials", async () => {
+    let sent = "";
+    const h = harness(
+      stopped({
+        deps: {
+          probePane: async () => ({ kind: "none", shellOwnsForeground: true }) as PaneAgent,
+          setEnvironment: async (_session, _name, value) => {
+            sent = value;
+          },
+          // What the guard's printf would leave on screen.
+          capturePane: async () => `MI: this shell lost the orchestrator credentials (nocred-${/nocred (\w+)/.exec(sent)?.[1]})`,
+        },
+      })
+    );
+    const before = h.clock();
+
+    await expect(restartClaudeSession(h.instance, h.deps)).rejects.toMatchObject({ code: "relaunch-failed" });
+    expect(h.clock() - before).toBeLessThan(5_000);
+  });
+
+  it("launches once for two requests at the same time", async () => {
+    const h = harness(stopped());
+    const request = () =>
+      handleRestartRequest(h.instance.id, {
+        loadInstance: async () => h.instance,
+        restart: (instance) => restartClaudeSession(instance, h.deps),
+        log: () => undefined,
+      });
+
+    const answers = await Promise.all([request(), request()]);
+
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(h.texts).toEqual([LOADER_LINE]);
   });
 });

@@ -58,6 +58,10 @@ describe("restartNotice", () => {
     expect((await restartNotice("Auto-CC", Promise.resolve({ ...result, commandSource: "hint" }), 10_000)).tone).toBe("warn");
   });
 
+  it("does not warn about the flags when a stopped orchestrator was launched again", async () => {
+    expect((await restartNotice("Boss", Promise.resolve({ ...result, commandSource: "launch" }), 10_000)).tone).toBe("ok");
+  });
+
   it("shows the server error text, as a warning when the relaunch was already sent", async () => {
     const failed = await restartNotice("Auto-CC", Promise.reject(new ApiError("There is text in the prompt.", 409)), 10_000);
     const sent = await restartNotice("Auto-CC", Promise.reject(new ApiError("Relaunch may be starting.", 504, true)), 10_000);
