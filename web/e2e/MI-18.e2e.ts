@@ -147,8 +147,11 @@ test("mobile: Back closes the view and leaves no dead history entry", async ({ p
   // Opening a session from the view: one Back lands on home, not on the view.
   await entry(page, 2).click();
   await rows(page).nth(1).getByRole("button", { name: "Respond" }).click();
-  await expect(entry(page, 2)).toHaveCount(0);
+  // The terminal header carries its own Needs you button, so Back is what tells the screens apart.
+  await expect(page.getByTitle("Back")).toBeVisible();
+  await expect(view(page)).toHaveCount(0);
   await page.goBack();
+  await expect(page.getByTitle("Back")).toHaveCount(0);
   await expect(entry(page, 2)).toBeVisible();
   await expect(view(page)).toHaveCount(0);
   await expect.poll(historyState).toBeNull();

@@ -204,7 +204,7 @@ for (const width of [1440, 390]) {
 test("the mobile settings sheet shows the data", async ({ page }) => {
   await openApp(page, 390);
   await page.getByText("kestra", { exact: true }).first().click();
-  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("button", { name: "Session actions" }).click();
   await page.getByText("Instance settings").click();
   await expect(page.getByRole("dialog")).toContainText("External data");
   await expect(page.getByRole("dialog")).toContainText("Prepare");

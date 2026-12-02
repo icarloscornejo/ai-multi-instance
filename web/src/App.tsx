@@ -967,6 +967,9 @@ export function App() {
           restartPending={restartingInstanceIds.has(activeInstance.id)}
           onRestartRequest={setRestartRequest}
           prEventsInfo={prEvents[activeInstance.id]}
+          needCount={needs.length}
+          onNeedsClick={() => openMobileView("needs")}
+          onSettingsClick={() => setSettingsOpen(true)}
         />
       )}
 

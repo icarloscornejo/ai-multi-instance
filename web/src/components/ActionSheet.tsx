@@ -1,9 +1,13 @@
-import { BottomSheet } from "./BottomSheet";
+import { Modal } from "./Modal";
+import { Button } from "./primitives";
 
 export interface ActionSheetAction {
   label: string;
   onSelect: () => void;
   danger?: boolean;
+  disabled?: boolean;
+  // Why it is disabled.
+  title?: string;
 }
 
 interface ActionSheetProps {
@@ -12,36 +16,26 @@ interface ActionSheetProps {
   onClose: () => void;
 }
 
-export function ActionSheet({ title, actions, onClose }: ActionSheetProps) {
+// V4 draws the actions as a centered dialog of plain buttons, closed with its X.
+export function ActionSheet({ title = "Actions", actions, onClose }: ActionSheetProps) {
   return (
-    <BottomSheet onClose={onClose}>
-      {title !== undefined && (
-        <div className="px-[20px] pb-[10px] text-[13px] font-semibold text-txt-bright">{title}</div>
-      )}
-      <div className="flex flex-col pb-[6px]">
-        {actions.map((action) => (
-          <button
-            key={action.label}
-            type="button"
-            onClick={() => {
-              action.onSelect();
-              onClose();
-            }}
-            className={`px-[20px] py-[14px] text-left text-[14px] ${
-              action.danger === true ? "text-diff-removed" : "text-txt-bright"
-            } hover:bg-raised`}
-          >
-            {action.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={onClose}
-          className="mt-[6px] border-t border-border px-[20px] py-[14px] text-left text-[14px] text-txt-secondary hover:bg-raised"
+    <Modal title={title} onClose={onClose}>
+      {actions.map((action) => (
+        <Button
+          key={action.label}
+          variant={action.danger === true ? "danger" : "secondary"}
+          disabled={action.disabled}
+          title={action.title}
+          className="shrink-0"
+          onClick={() => {
+            // Closed first, so a dialog the action opens returns focus to the trigger.
+            onClose();
+            action.onSelect();
+          }}
         >
-          Cancel
-        </button>
-      </div>
-    </BottomSheet>
+          {action.label}
+        </Button>
+      ))}
+    </Modal>
   );
 }

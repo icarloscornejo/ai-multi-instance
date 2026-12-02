@@ -354,7 +354,7 @@ for (const theme of THEMES) {
   test(`gate and mobile sheet borders reach 3:1, ${theme}`, async ({ page }) => {
     await openApp(page, { theme, width: 390 });
     await page.getByText("plain-one", { exact: true }).first().click();
-    await page.getByTitle("More").click();
+    await page.getByTitle("Session actions").click();
     await button(page, "Instance settings").click();
     await expectBorders(page.getByRole("textbox", { name: "Label" }));
 

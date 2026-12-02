@@ -194,7 +194,7 @@ async function waitForCardData(page: Page): Promise<void> {
 
 async function openMobileSettingsSheet(page: Page, stub: SocketStub): Promise<void> {
   await openMobileTerminalOnly(page, stub);
-  await page.getByTitle("More").click();
+  await page.getByTitle("Session actions").click();
   await page.getByRole("button", { name: "Instance settings" }).click();
 }
 
@@ -214,7 +214,7 @@ const openChooseSource = async (page: Page): Promise<void> => {
 };
 
 // docs-site is the only idle instance, so Restart is enabled for it. Desktop selects it in the
-// rail and uses the sidebar; mobile opens its terminal and goes through the "More" sheet.
+// rail and uses the sidebar; mobile opens its terminal and goes through the session actions.
 const selectDocsSite = async (page: Page, width: number): Promise<void> => {
   await waitForMainLoaded(page);
   await page.getByText("docs-site", { exact: true }).first().click();
@@ -268,7 +268,7 @@ const MODAL_SCREENS: Partial<Record<Screen, ScreenSpec>> = {
     open: async (page, _stub, width) => {
       await selectDocsSite(page, width);
       if (isMobileWidth(width)) {
-        await page.getByTitle("More").click();
+        await page.getByTitle("Session actions").click();
         await page.getByRole("button", { name: "Close instance" }).click();
       } else {
         await page.getByRole("complementary", { name: "Inspector" }).getByRole("button", { name: "Close instance" }).click();
@@ -282,7 +282,7 @@ const MODAL_SCREENS: Partial<Record<Screen, ScreenSpec>> = {
     open: async (page, _stub, width) => {
       await selectDocsSite(page, width);
       if (isMobileWidth(width)) {
-        await page.getByTitle("More").click();
+        await page.getByTitle("Session actions").click();
         await page.getByRole("button", { name: "Instance settings" }).click();
       }
       await page.getByRole("button", { name: "Restart", exact: true }).click();
@@ -472,7 +472,8 @@ for (const viewport of PHONE_VIEWPORTS) {
       await page.goto("/");
       await openMobileTerminalOnly(page, stub);
 
-      for (const title of ["Back", "Switch instance", "More"]) {
+      // The header's Settings glyph is narrower than the target by design (V4: 32x40).
+      for (const title of ["Back", "Inspector", "Switch instance", "Session actions"]) {
         const box = await sizeOf(page.getByTitle(title));
         expect(box.width, `${title} width`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
         expect(box.height, `${title} height`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
