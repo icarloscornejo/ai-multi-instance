@@ -234,6 +234,21 @@ describe("listing and deleting", () => {
     expect(await store.list({ parentId: "pppp0000", parentCreatedAt: "2026-07-01T00:00:00.000Z" })).toEqual([]);
   });
 
+  it("removes exactly the record chosen by its record id, even when two share a session id", async () => {
+    await store.recordClosed(makeRecord({ id: "one", startedAt: new Date(2026, 5, 15, 12, 30, 0).toISOString() }));
+    const sameSession = (await store.list({})).filter((record) => record.id === "one");
+    expect(sameSession).toHaveLength(2);
+
+    expect(await store.remove(sameSession[0].recordId)).toBe(true);
+    expect(await store.remove(sameSession[0].recordId)).toBe(false);
+
+    expect((await store.list({})).filter((record) => record.id === "one")).toHaveLength(1);
+  });
+
+  it("removes everything and reports how many", async () => {
+    expect(await store.removeAll()).toBe(3);
+    expect(await store.list({})).toEqual([]);
+  });
 });
 
 describe("the file on disk", () => {

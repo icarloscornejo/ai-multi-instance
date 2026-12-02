@@ -38,4 +38,6 @@ All under `/api/orchestrator/children`, all with the bearer token. Only the call
 - `POST /orchestrator/children/:id/detach` clears `parentId`; the instance and its session stay untouched.
 - `GET /orchestrator/children/history` lists this orchestrator's closed children, newest first, with the same optional `from`, `to` (local days, `YYYY-MM-DD`), `repo` and `result` (`completed|failed|cancelled|closed`) filters. A child the person cancelled shows `result: {status: "cancelled", text: "Cancelled by user"}`. Records are kept for `historyRetentionDays`, and are best effort: a failed write or a crash right after a close can lose one.
 
+For the person (dashboard session, no orchestrator token): `GET /api/history` (same filters, all records), `GET /api/activity` (created, closed, detached, restarted, cleanup-kept and stalled entries, newest first, bounded), `DELETE /api/history/:recordId?confirm=yes` and `DELETE /api/history?confirm=all`. Deleting only touches the history file, never a live session, and the history of an orchestrator's children keeps its name.
+
 If MI listens on an address that is not local (`HOST` set to a public address), creating an orchestrator answers 409, because its token routes could not be reached.

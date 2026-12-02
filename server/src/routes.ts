@@ -38,7 +38,7 @@ import {
   type CloseResult,
 } from "./orchestrator";
 import { deliverInitialMessage } from "./childMessage";
-import { DEFAULT_RETENTION_DAYS, historyStore, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter } from "./history";
+import { DEFAULT_RETENTION_DAYS, historyStore, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter, type NewActivity } from "./history";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
 import { PASTED_IMAGE_EXTENSIONS, savePastedImage } from "./pastedImages";
@@ -1474,7 +1474,9 @@ apiRouter.post(
       "launch-agent": shellOnly ? "Opening shell" : `Launching ${instance.command}`,
     };
 
-    let persisted = false;    let createdWorktreeDir: string | null = null;
+    let persisted = false;
+    let createdRetentionDays: number = DEFAULT_RETENTION_DAYS;
+    let createdWorktreeDir: string | null = null;
     let releaseWorktreeOps: (() => void) | null = null;
     // Best-effort and never forced: a failed launch must not leave a worktree behind, but must
     // never discard work either (removeWorktreeSafely keeps it when anything would be lost).
@@ -1655,10 +1657,13 @@ apiRouter.post(
                 ) {
                   throw new InstanceCommitConflictError("The orchestrator no longer exists");
                 }
+                createdRetentionDays = retentionDaysFor(instance, draft.instances.find((existing) => existing.id === instance.parentId));
                 draft.instances.push(instance);
                 return { result: undefined, nextState: draft };
               });
               persisted = true;
+              // Enqueued here, in order with any later detach, and never awaited: a history problem must not undo a saved instance.
+              safeLog({ type: "created", sessionId: instance.id, label: instance.label, retentionDays: createdRetentionDays });
               releaseSlot();
               // Saved, so every later worktree operation sees this instance; the rest of the
               // launch (agent boot) no longer needs the lock.
@@ -1849,6 +1854,18 @@ apiRouter.post(
       restart: (instance) => restartClaudeSession(instance, restartDeps),
       log: (line) => console.log(`[server] ${line}`),
     });
+    // Only a restart that really ran: a refused one (409) changed nothing.
+    if (status === 200) {
+      try {
+        const state: DashboardState = await loadState();
+        const restarted = state.instances.find((candidate) => candidate.id === request.params.id);
+        if (restarted !== undefined) {
+          safeLog({ type: "restarted", sessionId: restarted.id, label: restarted.label, retentionDays: retentionDaysFor(restarted, state.instances.find((candidate) => candidate.id === restarted.parentId)) });
+        }
+      } catch (error) {
+        console.error("[server] could not log activity:", (error as Error).message);
+      }
+    }
     response.status(status).json(body);
   })
 );
@@ -1946,11 +1963,22 @@ interface ClosedFacts {
   parentCreatedAt: string | null;
   parentName: string | null;
   retentionDays: number;
+  detachedChildren: { id: string; label: string; retentionDays: number }[];
 }
 
 // The orchestrator's own retention applies to its children, else the instance's own, else the default.
 function retentionDaysFor(instance: InstanceRecord, parent: InstanceRecord | undefined): number {
   return parent?.orchestrator?.config.historyRetentionDays ?? instance.orchestrator?.config.historyRetentionDays ?? DEFAULT_RETENTION_DAYS;
+}
+
+// Enqueues synchronously (so order is kept) and never throws or waits: a history problem must not
+// change what a create, restart or detach already answered.
+function safeLog(entry: NewActivity): void {
+  try {
+    void historyStore.logActivity(entry).catch((error: Error) => console.error("[server] could not log activity:", error.message));
+  } catch (error) {
+    console.error("[server] could not log activity:", (error as Error).message);
+  }
 }
 
 // The statusline writes 0 when Claude gave no cost, so 0 is stored as unknown.
@@ -2091,12 +2119,15 @@ async function closeInstance(instanceId: string, requireParentId?: string, resul
       }
       // Read from this draft, not from before the lock: a rename or the parent's deletion may have won the race.
       const parent: InstanceRecord | undefined = draft.instances.find((candidate) => candidate.id === current.parentId);
+      const detachedChildren: ClosedFacts["detachedChildren"] = [];
       draft.instances = draft.instances.filter((candidate) => candidate.id !== instanceId);
       // The children of a deleted orchestrator become normal instances in the same save: a
       // parentId pointing at nothing would make the registry invalid.
       if (current.orchestrator !== undefined) {
         for (const child of draft.instances) {
-          if (child.parentId === instanceId) delete child.parentId;
+          if (child.parentId !== instanceId) continue;
+          detachedChildren.push({ id: child.id, label: child.label, retentionDays: retentionDaysFor(child, current) });
+          delete child.parentId;
         }
       }
       // Another instance at, or inside, the worktree folder still needs it.
@@ -2110,11 +2141,17 @@ async function closeInstance(instanceId: string, requireParentId?: string, resul
         parentCreatedAt: parent?.createdAt ?? null,
         parentName: parent?.label ?? null,
         retentionDays: retentionDaysFor(current, parent),
+        detachedChildren,
       };
       return { result: { removedByThisRequest: true, shared, closed }, nextState: draft };
     });
 
     const facts: ClosedFacts | undefined = removal.closed;
+    if (facts !== undefined) {
+      for (const child of facts.detachedChildren) {
+        safeLog({ type: "detached", sessionId: child.id, label: child.label, retentionDays: child.retentionDays });
+      }
+    }
 
     // One exit for every confirmed removal: the worktree cleanup may be skipped or throw, the history entry is not.
     let warning: string | null = null;
@@ -2124,6 +2161,7 @@ async function closeInstance(instanceId: string, requireParentId?: string, resul
       }
     } finally {
       if (facts !== undefined) {
+        if (warning !== null) safeLog({ type: "cleanup-kept", sessionId: instanceId, label: facts.label, retentionDays: facts.retentionDays });
         const closeResult: CloseResult | null = result !== undefined ? result : facts.parentId !== null ? { status: "cancelled", text: "Cancelled by user" } : null;
         await recordClosedSafely(instanceId, facts, closeResult, branchAtClose, costUsd);
       }
@@ -2248,15 +2286,18 @@ apiRouter.post(
       return;
     }
     // Under the child's lock, so a close in flight finishes first and a detached child is never killed.
-    const detached: boolean = await withSessionLock(child.tmuxSession, () =>
-      updateState(async (draft) => {
+    const detachedEntry: NewActivity | null = await withSessionLock(child.tmuxSession, () =>
+      updateState<NewActivity | null>(async (draft) => {
         const current = draft.instances.find((candidate) => candidate.id === childId && candidate.parentId === parent.id);
-        if (current === undefined) return { result: false };
+        if (current === undefined) return { result: null };
+        // Label and retention are read here, before the link goes: a rename may have won the race.
+        const entry: NewActivity = { type: "detached", sessionId: childId, label: current.label, retentionDays: retentionDaysFor(current, draft.instances.find((candidate) => candidate.id === parent.id)) };
         delete current.parentId;
-        return { result: true, nextState: draft };
+        return { result: entry, nextState: draft };
       })
     );
-    if (detached) {
+    if (detachedEntry !== null) safeLog(detachedEntry);
+    if (detachedEntry !== null) {
       response.json({ id: childId, detached: true });
     } else {
       response.status(404).json({ error: "Child not found." });
@@ -2283,6 +2324,50 @@ function parseHistoryFilter(query: Request["query"]): HistoryFilter | { error: s
   }
   return filter;
 }
+
+apiRouter.get(
+  "/history",
+  wrapAsync(async (request, response) => {
+    const filter = parseHistoryFilter(request.query);
+    if ("error" in filter) {
+      response.status(400).json({ error: filter.error });
+      return;
+    }
+    response.json(await historyStore.list(filter));
+  })
+);
+
+apiRouter.get(
+  "/activity",
+  wrapAsync(async (_request, response) => {
+    response.json(await historyStore.listActivity());
+  })
+);
+
+// Both deletes need an explicit confirmation and only ever touch the history file, never an instance or its session.
+apiRouter.delete(
+  "/history/:recordId",
+  wrapAsync(async (request, response) => {
+    if (request.query.confirm !== "yes") {
+      response.status(400).json({ error: "Confirm the deletion with confirm=yes." });
+      return;
+    }
+    if (await historyStore.remove(request.params.recordId)) response.status(204).end();
+    else response.status(404).json({ error: "History record not found." });
+  })
+);
+
+apiRouter.delete(
+  "/history",
+  wrapAsync(async (request, response) => {
+    if (request.query.confirm !== "all") {
+      response.status(400).json({ error: "Confirm deleting the whole history with confirm=all." });
+      return;
+    }
+    await historyStore.removeAll();
+    response.status(204).end();
+  })
+);
 
 // Behind the token middleware (the /orchestrator/children prefix). A parent id can be reused after the
 // parent is deleted, so the parent's creation time must match too.

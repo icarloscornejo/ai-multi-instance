@@ -85,6 +85,11 @@ vi.mock("./liveStatus", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./liveStatus")>()),
   snapshotDirectory: () => snapshotFolder.current,
 }));
+vi.mock("./restartDeps", () => ({ realRestartDeps: vi.fn(() => ({})) }));
+vi.mock("./sessionRestart", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sessionRestart")>()),
+  handleRestartRequest: vi.fn(),
+}));
 
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -95,6 +100,7 @@ import { initializeInstanceSession } from "./terminal";
 import { getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, pasteToSession } from "./tmux";
 import { resolveAgentStates } from "./agentState";
 import { currentBranch } from "./git";
+import { handleRestartRequest } from "./sessionRestart";
 import { hashToken, resetChildTracking } from "./orchestrator";
 import { _useHistoryStoreForTests, createHistoryStore, type HistoryRecord, type HistoryStore } from "./history";
 import { apiRouter } from "./routes";
@@ -198,7 +204,9 @@ beforeEach(async () => {
   vi.mocked(pathExists).mockReset().mockResolvedValue(true);
   vi.mocked(getOriginalPaneId).mockReset().mockResolvedValue("%1");
   vi.mocked(pasteToSession).mockReset().mockResolvedValue({ submitted: true });
-  vi.mocked(resolveAgentStates).mockReset().mockResolvedValue({});});
+  vi.mocked(resolveAgentStates).mockReset().mockResolvedValue({});
+  vi.mocked(handleRestartRequest).mockReset().mockResolvedValue({ status: 200, body: {} } as never);
+});
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -274,7 +282,7 @@ describe("recording every close path", () => {
     expect(savedState().instances).toEqual([]);
   });
 
-  it("records the worktree's source repo and branch, and still records when the worktree is kept", async () => {
+  it("logs cleanup-kept in the record's last events when the worktree is kept", async () => {
     stateHolder.current = baseState([makeInstance({ worktree: { sourcePath: "/work/repo", branch: "feat/w", created: false } })]);
 
     expect((await deleteInstance("aaaa1111")).status).toBe(200);
@@ -282,7 +290,7 @@ describe("recording every close path", () => {
     const [record] = await historyStore.list({});
     expect(record.repo).toBe("/work/repo");
     expect(record.branch).toBe("feat/w");
-    expect(record.lastEvents.map((event) => event.type)).toEqual(["closed"]);
+    expect(record.lastEvents.map((event) => event.type)).toEqual(["cleanup-kept", "closed"]);
   });
 
   it("stores the final cost only for a Claude session that reported a positive one", async () => {
@@ -299,7 +307,7 @@ describe("recording every close path", () => {
 });
 
 describe("an orchestrator that is deleted", () => {
-  it("keeps its children's history with its name", async () => {
+  it("keeps its children's history with its name and logs each detached child", async () => {
     stateHolder.current = baseState([makeBoss("secret", "orch0001", "boss"), makeKid("kid00001", "orch0001"), makeKid("kid00002", "orch0001")]);
     await deleteInstance("kid00001");
 
@@ -308,6 +316,9 @@ describe("an orchestrator that is deleted", () => {
     const records = await historyStore.list({});
     expect(records.map((record) => record.id).sort()).toEqual(["kid00001", "orch0001"]);
     expect(records.find((record) => record.id === "kid00001")?.parentName).toBe("boss");
+    const detached = (await historyStore.listActivity()).filter((entry) => entry.type === "detached");
+    expect(detached.map((entry) => entry.sessionId)).toEqual(["kid00002"]);
+    expect(detached[0].label).toBe("kid-kid00002");
   });
 
   it("gives a person-closed child either its parent and cancelled, or neither, when the parent is deleted at the same time", async () => {
@@ -335,29 +346,89 @@ describe("an orchestrator that is deleted", () => {
   });
 });
 
-describe("the orchestrator's history route", () => {
+describe("lifecycle activity", () => {
+  it("logs created for a new instance, detached for an explicit detach and restarted after a good restart", async () => {
+    initMock.mockImplementation(async (_instance, onSessionCreated) => {
+      await onSessionCreated?.();
+    });
+    const created = await fetch(`${baseUrl}/instances`, { method: "POST", headers: { "Content-Type": "application/json", ...COOKIE }, body: JSON.stringify({ locationPath: "/work/repo", label: "fresh" }) });
+    await created.text();
+    stateHolder.current = baseState([...savedState().instances, makeBoss("secret", "orch0001", "boss"), makeKid("kid00001", "orch0001")]);
+
+    await fetch(`${baseUrl}/orchestrator/children/kid00001/detach`, { method: "POST", headers: BOSS_HEADERS });
+    await fetch(`${baseUrl}/instances/kid00001/restart`, { method: "POST", headers: COOKIE });
+
+    const types = (await historyStore.listActivity()).map((entry) => entry.type).sort();
+    expect(types).toEqual(["created", "detached", "restarted"]);
+  });
+
+  it("does not log restarted when the restart fails, and a failing log never changes the answer", async () => {
+    stateHolder.current = baseState([makeInstance()]);
+    vi.mocked(handleRestartRequest).mockResolvedValue({ status: 409, body: { code: "restart-in-progress" } } as never);
+    expect((await fetch(`${baseUrl}/instances/aaaa1111/restart`, { method: "POST", headers: COOKIE })).status).toBe(409);
+    expect(await historyStore.listActivity()).toEqual([]);
+
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(historyStore, "logActivity").mockRejectedValue(new Error("disk full"));
+    vi.mocked(handleRestartRequest).mockResolvedValue({ status: 200, body: {} } as never);
+    expect((await fetch(`${baseUrl}/instances/aaaa1111/restart`, { method: "POST", headers: COOKIE })).status).toBe(200);
+  });
+});
+
+describe("the history API", () => {
   const seed = async (): Promise<void> => {
-    const base = { tag: null, branch: null, parentId: "orch0001", parentCreatedAt: "2026-01-01T00:00:00.000Z", parentName: "boss", costUsd: null, retentionDays: 30 } as const;
+    const base = { tag: null, branch: null, parentId: null, parentCreatedAt: null, parentName: null, costUsd: null, retentionDays: 30 } as const;
     const now = Date.now();
     await historyStore.recordClosed({ ...base, id: "one00001", label: "one", repo: "/work/a", result: { status: "completed", text: "ok" }, startedAt: new Date(now - 7200_000).toISOString(), endedAt: new Date(now - 3600_000).toISOString() });
     await historyStore.recordClosed({ ...base, id: "two00002", label: "two", repo: "/work/b", result: { status: "failed", text: "no" }, startedAt: new Date(now - 7200_000).toISOString(), endedAt: new Date(now - 1800_000).toISOString() });
   };
 
-  it("lists newest first and filters by repo, result and date", async () => {
-    stateHolder.current = baseState([makeBoss("secret", "orch0001", "boss")]);
+  it("needs the password, lists newest first and filters by repo and result", async () => {
     await seed();
-    const ids = async (query: string): Promise<string[]> => (await getJson(`/orchestrator/children/history${query}`, BOSS_HEADERS)).body.map((record: HistoryRecord) => record.id);
-
-    expect(await ids("")).toEqual(["two00002", "one00001"]);
-    expect(await ids("?repo=/work/a")).toEqual(["one00001"]);
-    expect(await ids("?result=failed")).toEqual(["two00002"]);
-    expect(await ids("?from=2999-01-01")).toEqual([]);
+    expect((await getJson("/history", {})).status).toBe(401);
+    expect((await getJson("/history", COOKIE)).body.map((record: HistoryRecord) => record.id)).toEqual(["two00002", "one00001"]);
+    expect((await getJson("/history?repo=/work/a", COOKIE)).body.map((record: HistoryRecord) => record.id)).toEqual(["one00001"]);
+    expect((await getJson("/history?result=failed", COOKIE)).body.map((record: HistoryRecord) => record.id)).toEqual(["two00002"]);
+    expect((await getJson("/history?from=2999-01-01", COOKIE)).body).toEqual([]);
+    expect((await getJson("/activity", COOKIE)).status).toBe(200);
   });
 
   it("answers 400 for a bad date, a rolled over date, an inverted range, a repeated parameter or an unknown result", async () => {
-    stateHolder.current = baseState([makeBoss("secret", "orch0001", "boss")]);
     for (const query of ["from=nope", "from=2026-02-31", "from=2026-06-02&to=2026-06-01", "repo=/a&repo=/b", "result=exploded"]) {
-      expect((await getJson(`/orchestrator/children/history?${query}`, BOSS_HEADERS)).status, query).toBe(400);
+      expect((await getJson(`/history?${query}`, COOKIE)).status, query).toBe(400);
     }
+    stateHolder.current = baseState([makeBoss("secret", "orch0001", "boss")]);
+    for (const query of ["from=2026-02-31", "result=exploded"]) {
+      expect((await getJson(`/orchestrator/children/history?${query}`, BOSS_HEADERS)).status, `token ${query}`).toBe(400);
+    }
+  });
+
+  it("deletes one record by its record id only with confirmation, 404 when missing, and never touches live instances", async () => {
+    await seed();
+    stateHolder.current = baseState([makeInstance()]);
+    const [newest] = await historyStore.list({});
+    const remove = (suffix: string): Promise<Response> => fetch(`${baseUrl}/history/${suffix}`, { method: "DELETE", headers: COOKIE });
+
+    expect((await remove(newest.recordId)).status).toBe(400);
+    expect((await remove(`${newest.recordId}?confirm=yes`)).status).toBe(204);
+    expect((await remove(`${newest.recordId}?confirm=yes`)).status).toBe(404);
+
+    expect(await historyStore.list({})).toHaveLength(1);
+    expect(savedState().instances).toHaveLength(1);
+    expect(killSession).not.toHaveBeenCalled();
+  });
+
+  it("deletes everything only with confirm=all", async () => {
+    await seed();
+    stateHolder.current = baseState([makeInstance()]);
+
+    expect((await fetch(`${baseUrl}/history`, { method: "DELETE", headers: COOKIE })).status).toBe(400);
+    expect((await fetch(`${baseUrl}/history?confirm=yes`, { method: "DELETE", headers: COOKIE })).status).toBe(400);
+    expect(await historyStore.list({})).toHaveLength(2);
+    expect((await fetch(`${baseUrl}/history?confirm=all`, { method: "DELETE", headers: COOKIE })).status).toBe(204);
+
+    expect(await historyStore.list({})).toEqual([]);
+    expect(savedState().instances).toHaveLength(1);
+    expect(killSession).not.toHaveBeenCalled();
   });
 });

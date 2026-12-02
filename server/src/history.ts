@@ -74,6 +74,8 @@ export interface HistoryStore {
   logActivity(entry: NewActivity): Promise<void>;
   list(filter: HistoryFilter): Promise<HistoryRecord[]>;
   listActivity(): Promise<ActivityEntry[]>;
+  remove(recordId: string): Promise<boolean>;
+  removeAll(): Promise<number>;
   purge(): Promise<{ records: number; activity: number }>;
 }
 
@@ -280,6 +282,22 @@ export function createHistoryStore(
         return (await load()).activity.filter((entry) => !isExpired(entry.at, entry.retentionDays, nowMs)).reverse();
       }),
 
+    remove: (recordId) =>
+      enqueue(async () => {
+        const file: HistoryFile = await load();
+        const remaining: HistoryRecord[] = file.records.filter((record) => record.recordId !== recordId);
+        if (remaining.length === file.records.length) return false;
+        await save({ ...file, records: remaining });
+        return true;
+      }),
+
+    removeAll: () =>
+      enqueue(async () => {
+        const file: HistoryFile = await load();
+        await save({ ...file, records: [] });
+        return file.records.length;
+      }),
+
     purge: () =>
       enqueue(async () => {
         const nowMs: number = now();
@@ -304,6 +322,8 @@ export const historyStore: HistoryStore = {
   logActivity: (entry) => activeStore.logActivity(entry),
   list: (filter) => activeStore.list(filter),
   listActivity: () => activeStore.listActivity(),
+  remove: (recordId) => activeStore.remove(recordId),
+  removeAll: () => activeStore.removeAll(),
   purge: () => activeStore.purge(),
 };
 
