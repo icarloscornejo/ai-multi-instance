@@ -189,6 +189,25 @@ export interface RestartResult {
 // needSince: waiting since, or when an idle child crossed its parent's threshold (stalled).
 export type AgentStatesResponse = Record<string, { state: AgentState; updatedAt: string; needSince?: string }>;
 
+// The fields of server/src/history.ts's HistoryRecord that the board reads.
+export interface HistoryRecord {
+  recordId: string;
+  id: string;
+  label: string;
+  tag: { label: string; link?: string } | null;
+  repo: string;
+  parentId: string | null;
+  parentCreatedAt: string | null;
+  result: { status: "completed" | "failed" | "cancelled" } | null;
+  costUsd: number | null;
+  endedAt: string;
+}
+
+// The fields of the external data snapshot that the board reads (docs/mi-2.0/contracts).
+export interface SessionData {
+  snapshot: { stages?: { names: string[]; current: number }; cost?: number } | null;
+}
+
 export interface LiveStatus {
   available: boolean;
   // Set when available is false and the server knows why: no agent is running in the pane, or

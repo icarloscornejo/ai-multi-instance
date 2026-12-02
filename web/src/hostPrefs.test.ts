@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getHostInspectorVisible, setHostInspectorVisible } from "./hostPrefs";
+import {
+  getHostBoardOrchestrators,
+  getHostInspectorVisible,
+  setHostBoardOrchestrators,
+  setHostInspectorVisible,
+} from "./hostPrefs";
 
 const STORAGE_KEY = "ccdash.inspectorVisible";
 
@@ -12,6 +17,16 @@ beforeEach(() => {
     setItem: (key: string, value: string): void => {
       storage.set(key, value);
     },
+  });
+});
+
+describe("board view preference", () => {
+  it("starts empty, round trips and reads junk as empty", () => {
+    expect(getHostBoardOrchestrators()).toEqual([]);
+    setHostBoardOrchestrators(["boss"]);
+    expect(getHostBoardOrchestrators()).toEqual(["boss"]);
+    storage.set("ccdash.boardOrchestrators", "{not json");
+    expect(getHostBoardOrchestrators()).toEqual([]);
   });
 });
 

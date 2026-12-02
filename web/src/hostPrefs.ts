@@ -52,8 +52,12 @@ export function setHostInspectorVisible(visible: boolean): void {
 const COLLAPSED_ORCHESTRATORS_STORAGE_KEY = "ccdash.collapsedOrchestrators";
 
 export function getHostCollapsedOrchestrators(): string[] {
+  return readIdList(COLLAPSED_ORCHESTRATORS_STORAGE_KEY);
+}
+
+function readIdList(storageKey: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(COLLAPSED_ORCHESTRATORS_STORAGE_KEY) ?? "[]");
+    const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
     return Array.isArray(parsed) && parsed.every((id) => typeof id === "string") ? parsed : [];
   } catch (error) {
     if (error instanceof SyntaxError) return [];
@@ -63,4 +67,15 @@ export function getHostCollapsedOrchestrators(): string[] {
 
 export function setHostCollapsedOrchestrators(instanceIds: string[]): void {
   localStorage.setItem(COLLAPSED_ORCHESTRATORS_STORAGE_KEY, JSON.stringify(instanceIds));
+}
+
+// Orchestrators this device shows as Board instead of Terminal.
+const BOARD_ORCHESTRATORS_STORAGE_KEY = "ccdash.boardOrchestrators";
+
+export function getHostBoardOrchestrators(): string[] {
+  return readIdList(BOARD_ORCHESTRATORS_STORAGE_KEY);
+}
+
+export function setHostBoardOrchestrators(instanceIds: string[]): void {
+  localStorage.setItem(BOARD_ORCHESTRATORS_STORAGE_KEY, JSON.stringify(instanceIds));
 }

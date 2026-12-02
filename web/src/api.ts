@@ -14,6 +14,8 @@ import type {
   TunnelStatus,
   UpdateInstancePayload,
   UpdateStatus,
+  HistoryRecord,
+  SessionData,
 } from "./types";
 import { ApiError } from "./apiError";
 import { consumeLaunchStream, type LaunchEvent } from "./launchSteps";
@@ -92,8 +94,13 @@ export const api = {
   getPrEvents: (signal?: AbortSignal): Promise<PrEventsResponse> =>
     requestJson("/api/instances/pr-events", { signal }),
 
-  getInstanceLiveStatus: (instanceId: string): Promise<LiveStatus> =>
-    requestJson(`/api/instances/${instanceId}/live-status`),
+  getInstanceLiveStatus: (instanceId: string, signal?: AbortSignal): Promise<LiveStatus> =>
+    requestJson(`/api/instances/${instanceId}/live-status`, { signal }),
+
+  getHistoryToday: (signal?: AbortSignal): Promise<HistoryRecord[]> => requestJson("/api/history?from=today", { signal }),
+
+  getSessionData: (instanceId: string, signal?: AbortSignal): Promise<SessionData> =>
+    requestJson(`/api/instances/${instanceId}/session-data`, { signal }),
 
   listLocations: (): Promise<LocationInfo[]> => requestJson("/api/locations"),
 

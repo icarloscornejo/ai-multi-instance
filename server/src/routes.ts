@@ -2405,13 +2405,21 @@ apiRouter.post(
 
 // ---- History routes ----------------------------------------------------------------------------
 
+function localDayName(nowMs: number): string {
+  const now = new Date(nowMs);
+  const twoDigits = (part: number): string => String(part).padStart(2, "0");
+  return `${now.getFullYear()}-${twoDigits(now.getMonth() + 1)}-${twoDigits(now.getDate())}`;
+}
+
 // Query values must be single strings, real local days and a known result, else the caller gets the reason.
 function parseHistoryFilter(query: Request["query"]): HistoryFilter | { error: string } {
   const filter: HistoryFilter = {};
   for (const key of ["from", "to", "repo", "result"] as const) {
-    const value: unknown = query[key];
-    if (value === undefined) continue;
-    if (typeof value !== "string") return { error: `Send ${key} once, as text.` };
+    const sent: unknown = query[key];
+    if (sent === undefined) continue;
+    if (typeof sent !== "string") return { error: `Send ${key} once, as text.` };
+    // The day belongs to the Mac running MI, so a viewing device cannot name it itself.
+    const value: string = (key === "from" || key === "to") && sent === "today" ? localDayName(Date.now()) : sent;
     if ((key === "from" || key === "to") && parseLocalDay(value) === null) return { error: `${key} must be a real day as YYYY-MM-DD.` };
     if (key === "result" && !RESULT_FILTERS.includes(value)) return { error: "result must be completed, failed, cancelled or closed." };
     if (key === "result") filter.result = value as HistoryResultFilter;

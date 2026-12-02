@@ -71,30 +71,37 @@ export function NeedsYou({ needs, onOpen, onClose }: { needs: Need[]; onOpen: (i
             No sessions need you.
           </p>
         ) : (
-          <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-            {needs.map(({ instance, parent, kind, since }) => (
-              <li key={instance.id} className="flex flex-col gap-[10px] p-[12px_13px] sm:flex-row sm:items-center">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-[9px] text-[13px]">
-                    <strong className="text-txt-bright">{instance.tag?.label ?? instance.label}</strong>
-                    <StatusLabel kind={kind} showDot />
-                    {parent !== undefined && <span className="text-txt-secondary">{parent.label}</span>}
-                  </div>
-                  <TerminalTail instanceId={instance.id} />
-                </div>
-                <div className="flex shrink-0 items-center justify-between gap-[10px]">
-                  <span className="font-mono text-[11px] text-txt-secondary">
-                    {formatWaited(since, Date.now())} {kind}
-                  </span>
-                  <Button variant={kind === "waiting" ? "primary" : "secondary"} onClick={() => onOpen(instance.id)}>
-                    {kind === "waiting" ? "Respond" : "Inspect"}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <NeedList needs={needs} onOpen={onOpen} />
         )}
       </div>
     </section>
+  );
+}
+
+// Shared by the global inbox and an orchestrator's board.
+export function NeedList({ needs, onOpen }: { needs: Need[]; onOpen: (instanceId: string) => void }) {
+  return (
+    <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+      {needs.map(({ instance, parent, kind, since }) => (
+        <li key={instance.id} className="flex flex-col gap-[10px] p-[12px_13px] sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-[9px] text-[13px]">
+              <strong className="text-txt-bright">{instance.tag?.label ?? instance.label}</strong>
+              <StatusLabel kind={kind} showDot />
+              {parent !== undefined && <span className="text-txt-secondary">{parent.label}</span>}
+            </div>
+            <TerminalTail instanceId={instance.id} />
+          </div>
+          <div className="flex shrink-0 items-center justify-between gap-[10px]">
+            <span className="font-mono text-[11px] text-txt-secondary">
+              {formatWaited(since, Date.now())} {kind}
+            </span>
+            <Button variant={kind === "waiting" ? "primary" : "secondary"} onClick={() => onOpen(instance.id)}>
+              {kind === "waiting" ? "Respond" : "Inspect"}
+            </Button>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
