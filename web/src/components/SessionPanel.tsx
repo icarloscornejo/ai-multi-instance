@@ -22,8 +22,6 @@ interface SessionPanelProps {
   entry: AgentStatesResponse[string] | undefined;
   restartPending: boolean;
   isMobile: boolean;
-  wide: boolean;
-  onToggleWide: () => void;
   onStep: (step: 1 | -1) => void;
   onClose: () => void;
   onOpenFull: () => void;
@@ -245,11 +243,6 @@ export function SessionPanel(props: SessionPanelProps) {
         <IconButton label="Next session" className={`min-w-[30px]! ${ghostClassName}`} onClick={() => onStep(1)}>
           ›
         </IconButton>
-        {!isMobile && (
-          <Button aria-pressed={props.wide} onClick={props.onToggleWide}>
-            Wide panel
-          </Button>
-        )}
         <Button className="max-[767px]:min-h-[40px]" onClick={props.onOpenFull}>
           Open full
         </Button>

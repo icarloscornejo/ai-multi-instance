@@ -199,7 +199,6 @@ export function App() {
   // a child that vanished never leaves an empty overlay.
   // Restored on a reload, so the history entry never outlives its panel.
   const [panelId, setPanelId] = useState<string | null>(() => window.history.state?.panel ?? null);
-  const [panelWide, setPanelWide] = useState<boolean>(false);
   const panelOpenerRef = useRef<HTMLElement | null>(null);
   // Set when the delete dialog was opened by the panel's Cancel; it outlives the child there.
   const [deleteFromPanel, setDeleteFromPanel] = useState<boolean>(false);
@@ -1164,7 +1163,7 @@ export function App() {
                   ? `fixed bottom-0 right-0 top-0 z-40 flex min-w-0 flex-col bg-terminal shadow-modal ${
                       isMobile
                         ? "left-0"
-                        : `overflow-hidden rounded-l-[16px] border border-border-strong ${panelWide ? "w-[96vw]" : "w-[min(790px,96vw)]"}`
+                        : "w-[min(790px,96vw)] overflow-hidden rounded-l-[16px] border border-border-strong"
                     }`
                   : isMobile && mobileScreen !== "terminal"
                     ? "hidden"
@@ -1179,8 +1178,6 @@ export function App() {
                   entry={agentEntries[panelChild.id]}
                   restartPending={restartingInstanceIds.has(panelChild.id)}
                   isMobile={isMobile}
-                  wide={panelWide}
-                  onToggleWide={() => setPanelWide((wide) => !wide)}
                   onStep={stepPanel}
                   onClose={closePanel}
                   onOpenFull={() => openNeed(panelChild.id)}

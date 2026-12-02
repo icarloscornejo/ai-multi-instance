@@ -91,7 +91,7 @@ async function openBoard(page: Page, width = 1440): Promise<void> {
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Board" }).click();
 }
 
-test("a card opens the panel over the board; wide, switch, close, one socket each", async ({ page }) => {
+test("a card opens the panel over the board; switch, close, one socket each", async ({ page }) => {
   const { stub, sent, unmocked } = await openApp(page);
   await openBoard(page);
   await card(page, "child-a").click();
@@ -107,9 +107,8 @@ test("a card opens the panel over the board; wide, switch, close, one socket eac
   await expect(board(page)).toBeVisible();
   await expect.poll(() => stub.readyIds.has("child-a")).toBe(true);
 
-  const narrow: number = (await first.boundingBox())?.width ?? 0;
-  await button(first, "Wide panel").click();
-  expect((await first.boundingBox())?.width ?? 0).toBeGreaterThan(narrow);
+  await expect(button(first, "Open full")).toBeVisible();
+  await expect(button(first, "Wide panel")).toHaveCount(0);
 
   await first.getByRole("heading").focus();
   await page.keyboard.press("j");
