@@ -172,7 +172,7 @@ test("/ does nothing under Needs you, and Respond opens the orchestrator's child
   await page.getByRole("button", { name: "Needs you, 2 sessions" }).click();
   await expect(board(page)).toHaveCount(0);
   await page.keyboard.press("/");
-  await page.getByRole("region", { name: "Needs you" }).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Needs you, 2 sessions" }).click();
   await expect(search(page)).not.toBeFocused();
 });
 

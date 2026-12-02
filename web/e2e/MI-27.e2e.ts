@@ -149,7 +149,7 @@ for (const theme of [...THEMES, "system"] as const) {
     await needsEntry(page).click();
     await expect(page.getByRole("region", { name: "Needs you" })).toBeVisible();
     await scan('section[aria-label="Needs you"]');
-    await page.getByRole("region", { name: "Needs you" }).getByRole("button", { name: "Close" }).click();
+    await needsEntry(page).click();
     await board(page).getByRole("button", { name: "History" }).click();
     await expect(page.getByRole("region", { name: "History" })).toContainText("bad-child");
     await scan('section[aria-label="History"]');

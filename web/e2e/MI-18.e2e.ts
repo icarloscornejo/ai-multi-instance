@@ -63,8 +63,9 @@ test("rail counts the needs and the view lists them oldest first", async ({ page
   await expect(rows(page).first()).toContainText("stalled");
   await expect(rows(page).first()).toContainText("kestra");
   await expect(rows(page).first()).toContainText("12m stalled");
-  await expect(rows(page).first()).toContainText("last line of stalled-child");
+  await expect(rows(page).first()).toContainText("Idle threshold exceeded");
   await expect(rows(page).nth(1)).toContainText("3m waiting");
+  await expect(rows(page).nth(1)).toContainText("last line of waiting-solo · Do you want to proceed?");
 
   await rows(page).nth(1).getByRole("button", { name: "Respond" }).click();
   await expect(view(page)).toHaveCount(0);
@@ -103,11 +104,12 @@ test("opening the view takes the keyboard away from the terminal", async ({ page
   await expect(view(page)).toHaveCount(0);
 });
 
-test("nothing needs you: empty state and Close", async ({ page }) => {
+test("nothing needs you: empty state, left through the rail", async ({ page }) => {
   await openApp(page, 1440, {});
   await entry(page, 0).click();
-  await expect(view(page)).toContainText("No sessions need you");
-  await view(page).getByRole("button", { name: "Close" }).click();
+  await expect(view(page)).toContainText("No sessions need attention");
+  await expect(view(page).getByRole("button", { name: "Close" })).toHaveCount(0);
+  await entry(page, 0).click();
   await expect(view(page)).toHaveCount(0);
 });
 
@@ -164,7 +166,7 @@ for (const theme of THEMES) {
       await page.addInitScript((stored: string) => localStorage.setItem("ccdash.theme", stored), theme);
       await openApp(page, width);
       await entry(page, 2).click();
-      await expect(rows(page).first()).toContainText("last line of");
+      await expect(rows(page).nth(1)).toContainText("last line of");
       await expect(page).toHaveScreenshot(`needs-you-${theme}-${width}.png`);
     });
   }

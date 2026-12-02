@@ -1,38 +1,98 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { formatWaited, type Need } from "../needsYou";
+import type { SessionData } from "../types";
 import { Button, StatusLabel } from "./primitives";
 
-const TAIL_POLL_MS = 5_000;
+const ROW_POLL_MS = 5_000;
 
-function TerminalTail({ instanceId }: { instanceId: string }) {
-  const [lines, setLines] = useState<string[]>([]);
+export function needReason(kind: Need["kind"], data: SessionData | undefined, lines: string[]): string {
+  if (kind === "stalled") return "Idle threshold exceeded · session still active";
+  return data?.snapshot?.question?.text ?? lines.slice(-2).join(" · ");
+}
+
+// What a row says besides its name: the external snapshot, plus the terminal tail when a
+// waiting session has no external question.
+function useRowData(instanceId: string, kind: Need["kind"]): { data: SessionData | undefined; lines: string[] } {
+  const [row, setRow] = useState<{ data: SessionData | undefined; lines: string[] }>({ data: undefined, lines: [] });
 
   useEffect(() => {
     let cancelled: boolean = false;
-    const refresh = (): void => {
+    const refresh = async (): Promise<void> => {
       if (document.hidden) return;
-      api
-        .getTerminalTail(instanceId, AbortSignal.timeout(TAIL_POLL_MS))
-        .then((tail) => {
-          if (!cancelled) setLines(tail.lines);
-        })
-        // A blip keeps the last lines; the next tick tries again.
+      // A blip keeps what was last read; the next tick tries again.
+      const data: SessionData | undefined = await api
+        .getSessionData(instanceId, AbortSignal.timeout(ROW_POLL_MS))
         .catch(() => undefined);
+      const tail: { lines: string[] } | undefined =
+        kind === "waiting" && data?.snapshot?.question === undefined
+          ? await api.getTerminalTail(instanceId, AbortSignal.timeout(ROW_POLL_MS)).catch(() => undefined)
+          : undefined;
+      if (!cancelled) setRow((previous) => ({ data: data ?? previous.data, lines: tail?.lines ?? previous.lines }));
     };
-    refresh();
-    const intervalId: number = window.setInterval(refresh, TAIL_POLL_MS);
+    void refresh();
+    const intervalId: number = window.setInterval(() => void refresh(), ROW_POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [instanceId]);
+  }, [instanceId, kind]);
 
-  if (lines.length === 0) return null;
+  return row;
+}
+
+function ChevronIcon() {
+  // Inline on the text baseline, as in the V4: that is what makes these buttons 38px tall.
   return (
-    <pre className="mt-[6px] overflow-hidden whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.5] text-txt-secondary">
-      {lines.join("\n")}
-    </pre>
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="inline h-[17px] w-[17px] align-baseline"
+    >
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) => void }) {
+  const { instance, parent, kind, since } = need;
+  const { data, lines } = useRowData(instance.id, kind);
+  const reason: string = needReason(kind, data, lines);
+  const staleSince: string | null | undefined = data?.snapshot && data.stale ? data.updatedAt : undefined;
+
+  return (
+    <li className="grid grid-cols-[4px_minmax(0,1fr)_auto] items-center gap-[12px] border-line p-[12px_13px_12px_0] max-md:grid-cols-[3px_minmax(0,1fr)] max-md:gap-[9px] max-md:p-[11px_11px_11px_0] [&+li]:border-t">
+      <div
+        aria-hidden="true"
+        className={`h-full min-h-[44px] w-[3px] rounded-r-[3px] ${kind === "waiting" ? "bg-status-warn" : "bg-diff-removed"}`}
+      />
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-[9px]">
+          <strong className="text-txt-bright">{instance.tag?.label ?? instance.label}</strong>
+          <StatusLabel kind={kind} showDot />
+          <span className="text-[12px] text-txt-secondary">{parent?.label ?? "Standalone"}</span>
+        </div>
+        {reason !== "" && <p className="mt-[5px] leading-[1.45] text-txt-primary [overflow-wrap:anywhere]">{reason}</p>}
+        {staleSince && (
+          <small className="text-[12px] text-txt-secondary">
+            External data updated {Math.max(0, Math.floor((Date.now() - Date.parse(staleSince)) / 60_000))}m ago
+          </small>
+        )}
+      </div>
+      <div className="flex items-center gap-[8px] max-md:col-start-2 max-md:justify-between">
+        <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-txt-secondary">
+          {formatWaited(since, Date.now())} {kind}
+        </span>
+        <Button variant={kind === "waiting" ? "primary" : "secondary"} className="max-md:min-h-[42px]" onClick={() => onOpen(instance.id)}>
+          {kind === "waiting" ? "Respond" : "Inspect"} <ChevronIcon />
+        </Button>
+      </div>
+    </li>
   );
 }
 
@@ -52,27 +112,39 @@ export function NeedsYou({ needs, onOpen, onClose }: { needs: Need[]; onOpen: (i
       onKeyDown={(event) => {
         if (event.key === "Escape") onClose();
       }}
-      className="h-full overflow-y-auto bg-app p-[20px_16px]"
+      className="h-full overflow-y-auto bg-app text-[13px] leading-[normal] text-txt-primary"
     >
-      <div className="mx-auto flex max-w-[860px] flex-col gap-[14px]">
-        <div className="flex items-center gap-[12px]">
+      <div className="mx-auto flex max-w-[1450px] flex-col gap-[25px] p-[28px_28px_36px] max-[1150px]:p-[24px_22px] max-md:gap-[22px] max-md:p-[19px_14px_28px]">
+        <div className="flex items-start gap-[14px]">
           <div className="min-w-0 flex-1">
-            <h2 ref={headingRef} tabIndex={-1} className="text-[22px] font-bold tracking-[-.02em] text-txt-bright outline-none">
+            <div className="text-[10px] font-bold uppercase tracking-[.09em] text-txt-secondary">Workspace / Inbox</div>
+            {/* An h2: the app already has its one h1. */}
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="mt-[7px] text-[29px] font-[650] leading-[1.15] tracking-[-.045em] text-txt-bright outline-none max-md:text-[26px]"
+            >
               Needs you
             </h2>
-            <p className="text-[13px] text-txt-secondary">Every session that needs your input, oldest first.</p>
+            <p className="mt-[7px] text-[12px] text-txt-secondary">Every session that needs your input, oldest first.</p>
           </div>
-          <Button variant="ghost" onClick={onClose}>
+          {/* Mobile only: this view covers the whole screen and has no top bar to leave it. */}
+          <Button className="md:hidden" onClick={onClose}>
             Close
           </Button>
         </div>
-        {needs.length === 0 ? (
-          <p className="rounded-lg border border-line bg-surface p-[20px] text-center text-[13px] text-txt-secondary">
-            No sessions need you.
-          </p>
-        ) : (
-          <NeedList needs={needs} onOpen={onOpen} />
-        )}
+        <div>
+          <h3 className="mb-[11px] text-[16px] font-[650] tracking-[-.02em] text-txt-bright">
+            Waiting and stalled <span className="text-[11px] tabular-nums text-txt-secondary">{needs.length}</span>
+          </h3>
+          {needs.length === 0 ? (
+            <p className="rounded-[13px] border border-dashed border-line2 p-[35px_18px] text-center leading-[1.6] text-txt-secondary">
+              You’re all caught up. No sessions need attention.
+            </p>
+          ) : (
+            <NeedList needs={needs} onOpen={onOpen} />
+          )}
+        </div>
       </div>
     </section>
   );
@@ -81,26 +153,9 @@ export function NeedsYou({ needs, onOpen, onClose }: { needs: Need[]; onOpen: (i
 // Shared by the global inbox and an orchestrator's board.
 export function NeedList({ needs, onOpen }: { needs: Need[]; onOpen: (instanceId: string) => void }) {
   return (
-    <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-      {needs.map(({ instance, parent, kind, since }) => (
-        <li key={instance.id} className="flex flex-col gap-[10px] p-[12px_13px] sm:flex-row sm:items-center">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-[9px] text-[13px]">
-              <strong className="text-txt-bright">{instance.tag?.label ?? instance.label}</strong>
-              <StatusLabel kind={kind} showDot />
-              {parent !== undefined && <span className="text-txt-secondary">{parent.label}</span>}
-            </div>
-            <TerminalTail instanceId={instance.id} />
-          </div>
-          <div className="flex shrink-0 items-center justify-between gap-[10px]">
-            <span className="font-mono text-[11px] text-txt-secondary">
-              {formatWaited(since, Date.now())} {kind}
-            </span>
-            <Button variant={kind === "waiting" ? "primary" : "secondary"} onClick={() => onOpen(instance.id)}>
-              {kind === "waiting" ? "Respond" : "Inspect"}
-            </Button>
-          </div>
-        </li>
+    <ul className="overflow-hidden rounded-[13px] border border-line bg-surface text-[13px] leading-[normal]">
+      {needs.map((need) => (
+        <NeedRow key={need.instance.id} need={need} onOpen={onOpen} />
       ))}
     </ul>
   );
