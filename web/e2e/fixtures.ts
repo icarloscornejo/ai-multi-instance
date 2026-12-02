@@ -207,6 +207,8 @@ export async function mockApi(page: Page, scenario: Scenario, options: MockOptio
         return json(route, instances);
       } else if (key === "GET /api/instances/agent-states") {
         return json(route, AGENT_STATES);
+      } else if (key === "GET /api/activity") {
+        return json(route, []);
       } else if (key === "GET /api/instances/pr-events") {
         return json(route, {});
       } else if (key === "GET /api/locations") {

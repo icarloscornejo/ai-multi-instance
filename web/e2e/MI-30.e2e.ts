@@ -46,7 +46,7 @@ for (const theme of THEMES) {
       if (width <= 767) await page.getByText("kestra", { exact: true }).first().click();
 
       const notice = page.getByRole("region", { name: "Board", exact: true }).getByRole("status").filter({ hasText: "Orchestrator stopped" });
-      await expect(notice.getByRole("button", { name: "Open terminal" })).toBeVisible();
+      await expect(notice.getByRole("button", { name: "Restart" })).toBeVisible();
       await expect(notice).toHaveScreenshot(`stopped-${width}-${theme}.png`);
 
       await notice.getByRole("button", { name: "Restart" }).dblclick();

@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import { buildCards, buildColumns, hasStages, STATUS_WORDS, type BoardCard, type BoardFilter } from "../boardModel";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { buildCards, buildColumns, hasStages, matchesFilter, type BoardCard, type BoardColumn, type BoardFilter } from "../boardModel";
+import { scopeRecords } from "../history";
 import { useBoardData, useTicketQueue } from "../hooks/useBoardData";
 import { formatWaited, type Need } from "../needsYou";
-import { queueStatus, type QueueRow } from "../ticketQueueModel";
+import { queueStatus, type QueueRow, type QueueStatus } from "../ticketQueueModel";
 import type { AgentStatesResponse, Instance, LiveStatus } from "../types";
-import { inputClassName, statusTone, type StatusKind } from "../ui";
+import { inputClassName, type StatusKind } from "../ui";
 import { NeedList } from "./NeedsYou";
-import { Button, SectionHeader, SegmentedControl } from "./primitives";
+import { Button, SegmentedControl, StatusLabel } from "./primitives";
 
 export const isStopped = (liveStatus: LiveStatus | null): boolean =>
   liveStatus !== null && !liveStatus.unreachable && !liveStatus.available && liveStatus.reason === "no-agent";
@@ -24,72 +25,173 @@ interface BoardProps {
   restarting: boolean;
   // Absent until there is a history view to open.
   onOpenHistory?: () => void;
+  // The global Needs you view; without it there is no "All sessions" button.
+  onOpenNeeds?: () => void;
 }
 
-function cardTime(card: BoardCard): string {
-  if (card.at === null) return "";
-  return card.instanceId === null
-    ? new Date(card.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : formatWaited(card.at, Date.now());
+type Layout = "list" | "board";
+
+const ACTIVITY_POLL_MS = 10_000;
+const ACTIVITY_SHOWN = 6;
+const ACTIVITY_WORDS: Record<string, string> = {
+  created: "Session started",
+  closed: "Session closed",
+  detached: "Detached",
+  restarted: "Restarted",
+  "cleanup-kept": "Cleanup kept the worktree",
+  stalled: "Stalled",
+};
+
+interface ActivityEntry {
+  at: string;
+  type: string;
+  sessionId: string;
+  label: string;
 }
 
-function Card({ card, onOpen }: { card: BoardCard; onOpen: (instanceId: string) => void }) {
-  // Completed and Closed are neutral or green; Failed red. "no status" stays neutral.
-  const tone: string = statusTone(card.word.toLowerCase() as StatusKind);
+const MUTED = "text-[12px] text-txt-secondary";
+const EMPTY =
+  "rounded-[13px] border border-dashed border-line2 px-[18px] py-[35px] text-center text-[13px] leading-[1.6] text-txt-secondary";
+const VALUE = "text-[11px] text-txt-secondary [overflow-wrap:anywhere]";
+const SECTION_HEAD = "mb-[11px] flex items-center justify-between gap-[9px]";
+const H3 = "text-[16px] font-[650] tracking-[-.02em] text-txt-bright";
+const COUNT = "text-[11px] font-[650] tabular-nums text-txt-secondary";
+
+const clock = (iso: string): string =>
+  new Date(iso).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+// One row shape: a card in the board's columns, a table line in the list, a card again on mobile.
+function rowClassName(layout: Layout): string {
+  const mobile = "flex w-full flex-wrap items-center gap-[8px] rounded-[13px] border border-line bg-surface text-left";
+  return layout === "board"
+    ? `${mobile} min-h-[78px] gap-[7px]! p-[11px] md:min-h-[100px] md:flex-col md:flex-nowrap md:items-start md:rounded-[10px] md:p-[11px]`
+    : `${mobile} min-h-[74px] p-[13px] md:grid md:min-h-[52px] md:grid-cols-[minmax(0,1.7fr)_minmax(70px,.75fr)_minmax(75px,.75fr)_minmax(65px,.55fr)_18px] md:gap-[12px] md:rounded-none md:border-0 md:border-t md:px-[13px] md:py-[9px] md:first:border-t-0 md:focus-visible:-outline-offset-2!`;
+}
+
+function RowMain({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <span className="min-w-0 flex-[1_1_65%] md:flex-none">
+      <strong className="block text-[13px] text-txt-bright [overflow-wrap:anywhere]">{title}</strong>
+      <small className="mt-[4px] block text-[11px] text-txt-secondary [overflow-wrap:anywhere]">{subtitle}</small>
+    </span>
+  );
+}
+
+function Row({ card, layout, onClick }: { card: BoardCard; layout: Layout; onClick?: () => void }) {
   const body = (
     <>
-      <strong className="break-words text-[13px] text-txt-bright">{card.title}</strong>
-      <span className="break-all text-[11px] text-txt-secondary">{card.repo}</span>
-      <span className="flex flex-wrap items-center gap-x-[9px] text-[11px]">
-        <span className={`font-semibold ${tone}`}>{card.word}</span>
-        <span className="font-mono text-txt-secondary">{cardTime(card)}</span>
-        {card.cost !== null && <span className="font-mono text-txt-secondary">{card.cost}</span>}
+      <RowMain title={card.title} subtitle={card.subtitle} />
+      <span className="flex md:min-w-0">
+        <StatusLabel kind={card.word.toLowerCase() as StatusKind} showDot />
       </span>
+      <span className={`${VALUE} hidden ${layout === "list" ? "md:block" : ""}`}>{card.detail}</span>
+      <span className={VALUE}>
+        {card.cost ?? "-"}
+        <small className="mt-[4px] block text-[11px]">
+          {card.instanceId === null ? clock(card.at) : formatWaited(card.at, Date.now())}
+        </small>
+      </span>
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        className={`ml-auto h-[17px] w-[17px] shrink-0 md:ml-0 ${layout === "board" ? "hidden" : ""}`}
+      >
+        <path d="m9 6 6 6-6 6" />
+      </svg>
     </>
   );
-  const className = "flex w-full flex-col items-start gap-[6px] rounded-md border border-line bg-surface p-[11px] text-left";
-  const instanceId: string | null = card.instanceId;
-  return instanceId === null ? (
-    <div data-board-card="" className={className}>
+  return onClick === undefined ? (
+    <div data-board-card="" className={rowClassName(layout)}>
       {body}
     </div>
   ) : (
-    <button type="button" data-board-card="" className={`${className} hover:bg-raised`} onClick={() => onOpen(instanceId)}>
+    <button type="button" data-board-card="" className={`${rowClassName(layout)} hover:bg-raised`} onClick={onClick}>
       {body}
     </button>
   );
 }
 
-// Read only: the row is a link to Jira and there is nothing else to do with it here.
-function JiraQueueRow({ row }: { row: QueueRow }) {
+// Read only, as in the V4: priority and blockers are managed in Jira.
+function QueueTicket({ row, layout }: { row: QueueRow; layout: Layout }) {
   return (
-    <a
-      href={row.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="flex flex-col items-start gap-[6px] rounded-md border border-line bg-surface p-[11px] hover:bg-raised"
-    >
-      <strong className="break-all text-[13px] text-txt-bright">{row.key}</strong>
-      <span className="break-words text-[12px] text-txt-secondary">{row.summary}</span>
-      <span className="text-[11px] font-semibold text-txt-secondary">{row.state}</span>
-      {row.detail !== null && <span className="text-[11px] text-txt-secondary [overflow-wrap:anywhere]">{row.detail}</span>}
-    </a>
+    <div data-queue-row="" title={row.detail ?? undefined} className={rowClassName(layout)}>
+      <RowMain title={row.key} subtitle={row.summary} />
+      <span className={VALUE}>{row.state}</span>
+    </div>
   );
 }
 
-export function Board({ orchestrator, instances, entries, needs, liveStatus, onOpen, onOpenTerminal, onRestart, restarting, onOpenHistory }: BoardProps) {
+function Group({ title, count, layout, children }: { title: string; count: number | null; layout: Layout; children: ReactNode }) {
+  const panel =
+    layout === "board"
+      ? "md:min-h-[52px] md:gap-[6px] md:rounded-[13px] md:bg-panel3 md:p-[5px]"
+      : "md:gap-0 md:overflow-hidden md:rounded-[13px] md:border md:border-line md:bg-surface";
+  return (
+    <section aria-label={title} className="min-w-0">
+      <div className="mb-[8px] flex items-center gap-[8px] px-[2px]">
+        <h3 className="text-[12px] font-[650] text-txt-bright">{title}</h3>
+        {count !== null && <span className={COUNT}>{count}</span>}
+      </div>
+      <div className={`flex flex-col gap-[7px] ${panel}`}>{children}</div>
+    </section>
+  );
+}
+
+function QueueErrors({ errors }: { errors: string[] }) {
+  return errors.map((error) => (
+    <p key={error} role="status" className="break-words p-[8px] text-[12px] text-status-warn">
+      {error}
+    </p>
+  ));
+}
+
+// Every child's events, newest first. A failed request keeps the last list.
+function useActivity(): ActivityEntry[] {
+  const [activity, setActivity] = useState<ActivityEntry[]>([]);
+  useEffect(() => {
+    const cleanup = new AbortController();
+    const load = (): void => {
+      if (document.hidden) return;
+      fetch("/api/activity", { signal: cleanup.signal })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body: unknown) => {
+          if (Array.isArray(body)) setActivity(body as ActivityEntry[]);
+        })
+        // The other polls already surface an unreachable server or a lost session.
+        .catch(() => undefined);
+    };
+    load();
+    const intervalId: number = window.setInterval(load, ACTIVITY_POLL_MS);
+    return () => {
+      cleanup.abort();
+      window.clearInterval(intervalId);
+    };
+  }, []);
+  return activity;
+}
+
+export function Board({ orchestrator, instances, entries, needs, liveStatus, onOpen, onRestart, restarting, onOpenHistory, onOpenNeeds }: BoardProps) {
   const children: Instance[] = instances.filter((instance) => instance.parentId === orchestrator.id);
   const data = useBoardData(children.map((child) => child.id));
+  const activity = useActivity();
   const [search, setSearch] = useState<string>("");
-  const [status, setStatus] = useState<BoardFilter["status"]>("all");
-  const [layout, setLayout] = useState<"list" | "board">("board");
+  const [repo, setRepo] = useState<string>("All");
+  const [layout, setLayout] = useState<Layout>("list");
   const [group, setGroup] = useState<BoardFilter["group"]>("status");
+  const [queueShown, setQueueShown] = useState<boolean>(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // Takes the keyboard away from the terminal this view covers, and "/" reaches the search.
+  // Takes the keyboard away from the terminal this view covers.
   useEffect(() => {
     headingRef.current?.focus();
+  }, [queueShown]);
+
+  // "/" reaches the search.
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as Element | null;
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
@@ -102,136 +204,249 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
   }, []);
 
   const cards: BoardCard[] = buildCards({ orchestrator, instances, entries, ...data });
-  const childNeeds: Need[] = needs
-    .filter((need) => need.instance.parentId === orchestrator.id)
-    // The parent's name is the board's own title.
-    .map((need) => ({ ...need, parent: undefined }));
+  const childNeeds: Need[] = needs.filter((need) => need.instance.parentId === orchestrator.id);
   const staged: boolean = hasStages(cards);
   const jiraProjects: string[] = orchestrator.orchestrator?.config.jiraProjects ?? [];
   const jira = useTicketQueue(jiraProjects);
-  // The status filter is about sessions, so only the search narrows the queue.
-  const queue = queueStatus(jiraProjects, jira.queues, jira.errors, search);
-  const columns = buildColumns(cards, {
+  // The repository filter is about sessions, so only the search narrows the queue.
+  const queue: QueueStatus = queueStatus(jiraProjects, jira.queues, jira.errors, search);
+  const columns: BoardColumn[] = buildColumns(cards, {
     search,
-    status,
+    repo,
     group: staged ? group : "status",
     hasJira: jiraProjects.length > 0,
   });
-  const counts: string = [
-    `${children.length} active`,
-    `${cards.filter((card) => card.status === "working").length} working`,
-    `${childNeeds.length} need you`,
-    data.historyFailed ? "closed today unknown" : `${cards.filter((card) => card.status === "completed").length} closed today`,
-  ].join(" · ");
+  const repos: string[] = [...new Set(cards.map((card) => card.repo))];
+  const activeShown: number = cards.filter((card) => card.instanceId !== null && matchesFilter(card, { search, repo })).length;
+  const closedToday: number = cards.filter((card) => card.instanceId === null).length;
+  const stopped: boolean = isStopped(liveStatus);
 
-  return (
-    <section aria-label="Board" className="h-full overflow-y-auto bg-app p-[20px_16px]">
-      <div className="flex flex-col gap-[14px]">
-        <div className="flex items-start gap-[12px]">
-          <div className="min-w-0 flex-1">
-            <h2 ref={headingRef} tabIndex={-1} className="break-words text-[22px] font-bold text-txt-bright outline-none!">
-              {orchestrator.label}
-            </h2>
-            <p className="text-[13px] text-txt-secondary">{counts}</p>
-          </div>
+  // Entries carry no parent, so keep the ones of this board's open and just closed sessions.
+  const names = new Map<string, string>([
+    ...scopeRecords(data.history, orchestrator).map((record): [string, string] => [record.id, record.tag?.label ?? record.label]),
+    ...children.map((child): [string, string] => [child.id, child.tag?.label ?? child.label]),
+  ]);
+  const events: ActivityEntry[] = activity
+    .filter((entry) => names.has(entry.sessionId))
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, ACTIVITY_SHOWN);
+
+  const headline = (eyebrow: string, title: string, description: string, actions: ReactNode) => (
+    <div className="flex flex-wrap items-end gap-[12px] max-md:items-start">
+      <div className="mr-auto min-w-0 max-w-full">
+        <p className="text-[10px] font-bold uppercase tracking-[.09em] text-txt-secondary">{eyebrow}</p>
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className="mt-[7px] break-words text-[29px] font-[650] leading-[1.15] tracking-[-.045em] text-txt-bright outline-none! max-md:text-[26px]"
+        >
+          {title}
+        </h2>
+        <p className={`${MUTED} mt-[7px]`}>{description}</p>
+      </div>
+      {actions}
+    </div>
+  );
+
+  const shell = (content: ReactNode) => (
+    <section aria-label="Board" className="h-full overflow-y-auto bg-app text-[13px] leading-[normal] text-txt-primary">
+      <div className="mx-auto flex max-w-[1450px] flex-col gap-[25px] p-[28px_28px_36px] max-[1150px]:p-[24px_22px] max-md:gap-[22px] max-md:p-[19px_14px_28px]">
+        {content}
+      </div>
+    </section>
+  );
+
+  if (queueShown) {
+    return shell(
+      <>
+        {headline(
+          "Orchestration / Jira",
+          "Jira queue",
+          `${jiraProjects.join(", ")} · Read-only · Manage priority and blockers in Jira.`,
+          <Button onClick={() => setQueueShown(false)}>Back to board</Button>,
+        )}
+        <QueueErrors errors={queue.errors} />
+        {(["Ready", "Blocked", "In sequence"] as const).map((state) => {
+          // The search belongs to the board; this view always shows the whole queue.
+          const rows: QueueRow[] = queueStatus(jiraProjects, jira.queues, jira.errors, "").rows.filter((row) => row.state === state);
+          return (
+            <section key={state} aria-label={state}>
+              <div className={SECTION_HEAD}>
+                <h3 className={H3}>{state}</h3>
+                <span className={COUNT}>{rows.length}</span>
+              </div>
+              <div className="flex flex-col gap-[7px] md:gap-0 md:overflow-hidden md:rounded-[13px] md:border md:border-line md:bg-surface">
+                {rows.map((row) => (
+                  <QueueTicket key={row.url} row={row} layout="list" />
+                ))}
+                {rows.length === 0 && <div className={EMPTY}>No tickets</div>}
+              </div>
+            </section>
+          );
+        })}
+      </>,
+    );
+  }
+
+  return shell(
+    <>
+      {headline(
+        "Orchestration / Overview",
+        orchestrator.label,
+        `${children.length} active child sessions · ${stopped ? "Stopped" : "Live monitoring"}`,
+        <>
           {onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>}
-        </div>
+          {jiraProjects.length > 0 && <Button onClick={() => setQueueShown(true)}>Jira queue</Button>}
+        </>,
+      )}
 
-        {isStopped(liveStatus) && (
-          <div role="status" className="flex flex-wrap items-center gap-[12px] rounded-md border border-diff-removed bg-surface p-[14px]">
-            <div className="min-w-[200px] flex-1">
-              <strong className="text-[13px] text-diff-removed">Orchestrator stopped</strong>
-              <p className="text-[12px] text-txt-secondary">{children.length} child sessions keep running.</p>
-            </div>
-            <Button variant="primary" onClick={onRestart} disabled={restarting}>
-              {restarting ? "Restarting..." : "Restart"}
-            </Button>
-            <Button onClick={onOpenTerminal}>Open terminal</Button>
+      {stopped && (
+        <div
+          role="status"
+          className="flex items-center gap-[12px] rounded-[10px] border border-l-[3px] border-line2 border-l-diff-removed bg-surface p-[14px] max-md:flex-wrap max-md:items-start"
+        >
+          <div className="min-w-0 flex-1">
+            <strong className="text-[13px] text-diff-removed">Orchestrator stopped</strong>
+            <p className={`${MUTED} mt-[5px] leading-[1.5]`}>
+              {children.length} child sessions remain active. You can interact with them directly.
+            </p>
           </div>
-        )}
+          <Button variant="primary" onClick={onRestart} disabled={restarting}>
+            {restarting ? "Restarting..." : "Restart"}
+          </Button>
+        </div>
+      )}
 
-        {childNeeds.length > 0 && (
-          <section aria-label="Needs your attention" className="flex flex-col gap-[8px]">
-            <SectionHeader>Needs your attention</SectionHeader>
-            <NeedList needs={childNeeds} onOpen={onOpen} />
-          </section>
+      <section aria-label="Needs your attention">
+        <div className={SECTION_HEAD}>
+          <h3 className={H3}>
+            Needs your attention <span className={COUNT}>{childNeeds.length}</span>
+          </h3>
+          {onOpenNeeds !== undefined && (
+            <Button className="border-transparent! bg-transparent!" onClick={onOpenNeeds}>
+              All sessions →
+            </Button>
+          )}
+        </div>
+        {childNeeds.length > 0 ? (
+          <NeedList needs={childNeeds} onOpen={onOpen} />
+        ) : (
+          <div className={EMPTY}>You’re all caught up. No sessions need attention.</div>
         )}
+      </section>
 
-        <div className="flex flex-wrap items-center gap-[8px]">
+      <div className="flex flex-wrap items-center gap-[18px] border-y border-line py-[12px] text-[13px] max-md:gap-[12px]">
+        {[
+          { label: "Active", value: children.length },
+          { label: "Working", value: cards.filter((card) => card.status === "working").length },
+          { label: "Needs you", value: childNeeds.length, tone: childNeeds.length > 0 ? "text-status-warn" : "" },
+          { label: "Closed today", value: data.historyFailed ? "?" : closedToday },
+        ].map(({ label, value, tone = "" }) => (
+          <span key={label}>
+            <b className={`mr-[5px] text-[18px] font-[650] tracking-[-.03em] tabular-nums max-md:text-[16px] ${tone}`}>{value}</b>
+            {label}
+          </span>
+        ))}
+      </div>
+
+      <section aria-label="Sessions">
+        <div className={SECTION_HEAD}>
+          <h3 className={H3}>Sessions</h3>
+          <span className={MUTED}>{activeShown} active shown</span>
+        </div>
+        <div className="mb-[12px] flex flex-wrap items-center gap-[8px]">
           <input
             ref={searchRef}
             type="search"
             aria-label="Search sessions"
-            placeholder="Search sessions ( / )"
+            placeholder="Search sessions…  /"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className={`${inputClassName} min-w-[180px] flex-1`}
+            className={`${inputClassName} min-w-[100px] max-w-[260px] flex-1 max-md:max-w-none max-md:basis-full [&::-webkit-search-cancel-button]:appearance-none`}
           />
-          <select
-            aria-label="Status"
-            value={status}
-            onChange={(event) => setStatus(event.target.value as BoardFilter["status"])}
-            className={`${inputClassName} !w-auto`}
-          >
-            <option value="all">All</option>
-            {Object.entries(STATUS_WORDS).map(([value, word]) => (
-              <option key={value} value={value}>
-                {word.charAt(0).toUpperCase() + word.slice(1)}
-              </option>
+          <select aria-label="Repository" value={repo} onChange={(event) => setRepo(event.target.value)} className={`${inputClassName} !w-auto`}>
+            <option>All</option>
+            {repos.map((name) => (
+              <option key={name}>{name}</option>
             ))}
           </select>
-          <SegmentedControl
-            label="Layout"
-            options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]}
-            value={layout}
-            onChange={setLayout}
-          />
-          {staged && (
+          <select
+            aria-label="Group sessions"
+            value={staged ? group : "status"}
+            onChange={(event) => setGroup(event.target.value as BoardFilter["group"])}
+            className={`${inputClassName} !w-auto`}
+          >
+            <option value="status">Status</option>
+            {staged && <option value="stages">Stages</option>}
+          </select>
+          <div className="max-md:hidden">
             <SegmentedControl
-              label="Group by"
-              options={[{ value: "status", label: "Status" }, { value: "stages", label: "Stages" }]}
-              value={group}
-              onChange={setGroup}
+              label="Layout"
+              options={[{ value: "list", label: "List" }, { value: "board", label: "Board" }]}
+              value={layout}
+              onChange={setLayout}
             />
-          )}
+          </div>
         </div>
-        {data.historyFailed && <p className="text-[12px] text-status-warn">Could not load the sessions closed today.</p>}
+        {data.historyFailed && <p className="mb-[12px] text-[12px] text-status-warn">Could not load the sessions closed today.</p>}
 
-        <div className={layout === "board" ? "flex flex-col gap-[10px] md:flex-row md:overflow-x-auto" : "flex flex-col gap-[14px]"}>
+        <div
+          className={`flex flex-col gap-[16px] ${layout === "board" ? "p-[2px_2px_10px] md:grid md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] md:items-start md:gap-[10px] md:overflow-x-auto" : ""}`}
+        >
           {columns.map((column) => (
-            <section
-              key={column.title}
-              aria-label={column.title}
-              className={`flex flex-col gap-[6px] ${layout === "board" ? "md:min-w-[155px] md:flex-1 md:basis-0" : ""}`}
-            >
-              <SectionHeader>
-                {column.title}
-                {column.queue ? queue.count !== null && ` · ${queue.count}` : ` · ${column.cards.length}`}
-              </SectionHeader>
+            <Group key={column.title} title={column.title} layout={layout} count={column.queue ? queue.count : column.cards.length}>
               {column.queue ? (
                 <>
-                  {queue.errors.map((error) => (
-                    <p key={error} role="status" className="break-words text-[12px] text-status-warn">
-                      {error}
-                    </p>
-                  ))}
+                  <QueueErrors errors={queue.errors} />
                   {queue.rows.map((row) => (
-                    <JiraQueueRow key={row.url} row={row} />
+                    <QueueTicket key={row.url} row={row} layout={layout} />
                   ))}
-                  {queue.note !== null && <p className="text-[12px] text-txt-secondary">{queue.note}</p>}
+                  {queue.note !== null && <div className={EMPTY}>{queue.note}</div>}
                 </>
               ) : (
                 <>
-                  {column.cards.map((card) => (
-                    <Card key={card.key} card={card} onOpen={onOpen} />
-                  ))}
-                  {column.cards.length === 0 && <p className="text-[12px] text-txt-secondary">No sessions</p>}
+                  {column.cards.map((card) => {
+                    const instanceId: string | null = card.instanceId;
+                    return (
+                      <Row
+                        key={card.key}
+                        card={card}
+                        layout={layout}
+                        // A closed session only has its record, which lives in History.
+                        onClick={instanceId === null ? onOpenHistory : () => onOpen(instanceId)}
+                      />
+                    );
+                  })}
+                  {column.cards.length === 0 && <p className={`${MUTED} p-[14px]`}>No sessions</p>}
                 </>
               )}
-            </section>
+            </Group>
           ))}
         </div>
-      </div>
-    </section>
+      </section>
+
+      <section aria-label="Activity">
+        <div className={SECTION_HEAD}>
+          <h3 className={H3}>Activity</h3>
+        </div>
+        {events.length === 0 ? (
+          <p className={MUTED}>No recent events.</p>
+        ) : (
+          <ul>
+            {events.map((event) => (
+              <li
+                key={`${event.at} ${event.sessionId} ${event.type}`}
+                className="grid grid-cols-[48px_minmax(0,1fr)] gap-[12px] border-t border-line py-[10px] text-[13px] leading-[1.45]"
+              >
+                <span className="font-mono text-[11px] text-txt-secondary">{clock(event.at)}</span>
+                <span className="[overflow-wrap:anywhere]">
+                  <strong className="text-txt-bright">{names.get(event.sessionId)}</strong> · {ACTIVITY_WORDS[event.type] ?? event.type}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>,
   );
 }

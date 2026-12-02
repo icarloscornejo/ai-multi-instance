@@ -117,17 +117,18 @@ test("5 children: counts, attention, columns, search, filter and inspector", asy
   const { sent } = await openApp(page);
   await viewSwitch(page, "Board").click();
 
-  await expect(board(page).getByText("5 active · 1 working · 2 need you · 1 closed today")).toBeVisible();
+  await expect(board(page).getByText("5 active child sessions · Live monitoring")).toBeVisible();
+  for (const metric of ["5Active", "1Working", "2Needs you", "1Closed today"]) await expect(board(page).getByText(metric, { exact: true })).toBeVisible();
   const attention = board(page).getByRole("region", { name: "Needs your attention" });
   await expect(attention.getByRole("listitem")).toHaveCount(2);
   await expect(attention.getByRole("listitem").first()).toContainText("child-4");
-  for (const name of ["Working", "Waiting", "Idle", "No status", "Completed"]) await expect(column(page, name)).toBeVisible();
+  for (const name of ["Waiting / Stalled", "Working", "Idle", "No status", "Completed today"]) await expect(column(page, name)).toBeVisible();
   await expect(column(page, "Queued")).toHaveCount(0);
-  await expect(column(page, "Idle").locator("[data-board-card]").first()).toContainText("stalled");
-  await expect(column(page, "Completed")).toContainText("Closed");
-  await expect(column(page, "Completed")).toContainText("$0.75");
+  await expect(column(page, "Waiting / Stalled")).toContainText("Stalled");
+  await expect(column(page, "Completed today")).toContainText("Closed");
+  await expect(column(page, "Completed today")).toContainText("$0.75");
   await expect(column(page, "Working")).toContainText("$1.32");
-  await expect(board(page).getByRole("group", { name: "Group by" })).toHaveCount(0);
+  await expect(board(page).getByRole("combobox", { name: "Group sessions" }).locator("option")).toHaveText(["Status"]);
   await expect(page.locator("[draggable=true]")).toHaveCount(0);
 
   await page.keyboard.press("/");
@@ -137,15 +138,15 @@ test("5 children: counts, attention, columns, search, filter and inspector", asy
   await expect(cards(page)).toHaveCount(1);
   await expect(attention.getByRole("listitem")).toHaveCount(2);
   await search(page).fill("");
-  await board(page).getByRole("combobox", { name: "Status" }).selectOption("stalled");
-  await expect(cards(page)).toHaveCount(1);
+  await board(page).getByRole("combobox", { name: "Repository" }).selectOption("shop");
+  await expect(cards(page)).toHaveCount(6);
   expect(sent).toEqual([]);
 
   const inspector = page.locator("aside").nth(1);
   await expect(inspector.getByText("Capacity")).toBeVisible();
   await expect(inspector.getByText("5 / 40")).toBeVisible();
 
-  await board(page).getByRole("combobox", { name: "Status" }).selectOption("all");
+  await board(page).getByRole("combobox", { name: "Repository" }).selectOption("All");
   await cards(page).filter({ hasText: "child-2" }).click();
   // The child opens in the side panel; the board stays underneath.
   await expect(page.getByRole("dialog", { name: "child-2" })).toBeVisible();
@@ -180,7 +181,7 @@ for (const count of [0, 15, 30]) {
   test(`${count} children`, async ({ page }) => {
     await openApp(page, { children: count });
     await viewSwitch(page, "Board").click();
-    await expect(board(page).getByText(`${count} active`, { exact: false })).toBeVisible();
+    await expect(board(page).getByText(`${count} active child sessions`, { exact: false })).toBeVisible();
     await expect(cards(page)).toHaveCount(count === 0 ? 0 : count + 1);
     if (count > 0) {
       const last = cards(page).filter({ hasText: `child-${count}` });
@@ -196,14 +197,12 @@ test("Jira configured shows Queued", async ({ page }) => {
   await expect(column(page, "Queued")).toContainText("No tickets");
 });
 
-test("stopped parent: red notice, children stay, Open terminal goes back", async ({ page }) => {
+test("stopped parent: red notice and children stay", async ({ page }) => {
   await openApp(page, { stopped: true });
   await viewSwitch(page, "Board").click();
   const notice = board(page).getByRole("status").filter({ hasText: "Orchestrator stopped" });
-  await expect(notice).toContainText("5 child sessions keep running");
+  await expect(notice).toContainText("5 child sessions remain active");
   await expect(cards(page)).toHaveCount(6);
-  await notice.getByRole("button", { name: "Open terminal" }).click();
-  await expect(board(page)).toHaveCount(0);
 });
 
 for (const theme of THEMES) {
@@ -215,7 +214,7 @@ for (const theme of THEMES) {
       }, theme);
       await openApp(page, { width });
       if (width <= 767) await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
-      await expect(column(page, "Completed")).toBeVisible();
+      await expect(column(page, "Completed today")).toBeVisible();
       await expect(column(page, "Working")).toContainText("$1.32");
       await expect(board(page)).toContainText("Do you want to proceed?");
       await expect(page).toHaveScreenshot(`board-${width}-${theme}.png`);

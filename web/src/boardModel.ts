@@ -1,5 +1,5 @@
-import { formatCompactNumber } from "./liveStatusFormatting";
-import { repoName } from "./history";
+import { formatCompactNumber, PROVIDER_LABELS } from "./liveStatusFormatting";
+import { formatUsage, repoName, scopeRecords } from "./history";
 import type { AgentStatesResponse, HistoryRecord, Instance, LiveStatus, SessionData } from "./types";
 
 export type CardStatus = "working" | "waiting" | "idle" | "stalled" | "none" | "completed";
@@ -9,11 +9,16 @@ export interface BoardCard {
   // null once the session is closed: there is nothing left to open.
   instanceId: string | null;
   title: string;
+  // Session name behind a tag, else the same as the title.
+  name: string;
   repo: string;
+  subtitle: string;
+  // Provider while open, result text once closed.
+  detail: string;
   status: CardStatus;
   word: string;
-  // When the state began or last changed, or when the session closed.
-  at: string | null;
+  // When the session started, or when it closed.
+  at: string;
   cost: string | null;
   stage: string | null;
   // Position of the stage in its pipeline, to order the stage columns.
@@ -31,7 +36,8 @@ export interface BoardSources {
 
 export interface BoardFilter {
   search: string;
-  status: CardStatus | "all";
+  // A repository name, or "All".
+  repo: string;
   group: "status" | "stages";
   hasJira: boolean;
 }
@@ -53,6 +59,8 @@ export const STATUS_WORDS: Record<CardStatus, string> = {
 };
 
 const dollars = (amount: number): string => `$${amount.toFixed(2)}`;
+
+const subtitle = (...parts: (string | null)[]): string => parts.filter((part) => part !== null).join(" · ");
 
 export const cardStatus = (entry: AgentStatesResponse[string] | undefined): CardStatus =>
   entry === undefined ? "none" : entry.state === "idle" && entry.needSince !== undefined ? "stalled" : entry.state;
@@ -78,55 +86,58 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
   const open: BoardCard[] = instances
     .filter((instance) => instance.parentId === orchestrator.id)
     .map((child) => {
-      const entry = entries[child.id];
-      const status: CardStatus = cardStatus(entry);
+      const status: CardStatus = cardStatus(entries[child.id]);
       const stages = sessionData[child.id]?.snapshot?.stages;
+      const repo: string = repoName(child.worktree?.sourcePath ?? child.locationPath);
+      const stage: string | null = stages?.names[stages.current] ?? null;
       return {
         key: child.id,
         instanceId: child.id,
         title: child.tag?.label ?? child.label,
-        repo: repoName(child.worktree?.sourcePath ?? child.locationPath),
+        name: child.label,
+        repo,
+        subtitle: subtitle(child.tag ? child.label : null, repo, stage),
+        detail: PROVIDER_LABELS[child.provider] ?? "",
         status,
         word: STATUS_WORDS[status],
-        at: entry?.needSince ?? entry?.updatedAt ?? null,
+        at: child.createdAt,
         cost: costText(liveStatus[child.id], sessionData[child.id]),
-        stage: stages?.names[stages.current] ?? null,
+        stage,
         stageIndex: stages?.current,
       };
     });
-  const closed: BoardCard[] = history
-    // The creation time too: a deleted orchestrator's id can be used again.
-    .filter((record) => record.parentId === orchestrator.id && record.parentCreatedAt === orchestrator.createdAt)
-    .map((record) => {
+  const closed: BoardCard[] = scopeRecords(history, orchestrator).map((record) => {
       const result: string = record.result?.status ?? "closed";
+      const repo: string = repoName(record.repo);
       return {
         key: record.recordId,
         instanceId: null,
         title: record.tag?.label ?? record.label,
-        repo: repoName(record.repo),
+        name: record.label,
+        repo,
+        subtitle: subtitle(record.tag ? record.label : null, repo, null),
+        detail: record.result?.text || "Closed",
         status: "completed",
         word: result.charAt(0).toUpperCase() + result.slice(1),
         at: record.endedAt,
-        cost: record.costUsd === null ? null : dollars(record.costUsd),
+        cost: formatUsage(record),
         stage: null,
       };
-    });
+  });
   return [...open, ...closed];
 }
 
 export const hasStages = (cards: BoardCard[]): boolean => cards.some((card) => card.stage !== null);
 
-export function buildColumns(cards: BoardCard[], { search, status, group, hasJira }: BoardFilter): BoardColumn[] {
-  const needle: string = search.trim().toLowerCase();
-  const shown: BoardCard[] = cards.filter(
-    (card) =>
-      (status === "all" || card.status === status) &&
-      (needle === "" || `${card.title} ${card.repo}`.toLowerCase().includes(needle)),
-  );
-  const withStatus = (...wanted: CardStatus[]): BoardCard[] =>
-    wanted.flatMap((one) => shown.filter((card) => card.status === one));
+export const matchesFilter = (card: BoardCard, { search, repo }: Pick<BoardFilter, "search" | "repo">): boolean =>
+  (repo === "All" || card.repo === repo) &&
+  `${card.title} ${card.name} ${card.repo}`.toLowerCase().includes(search.trim().toLowerCase());
+
+export function buildColumns(cards: BoardCard[], { search, repo, group, hasJira }: BoardFilter): BoardColumn[] {
+  const shown: BoardCard[] = cards.filter((card) => matchesFilter(card, { search, repo }));
+  const withStatus = (...wanted: CardStatus[]): BoardCard[] => shown.filter((card) => wanted.includes(card.status));
   const queued: BoardColumn[] = hasJira ? [{ title: "Queued", cards: [], queue: true }] : [];
-  const completed: BoardColumn = { title: "Completed", cards: withStatus("completed") };
+  const completed: BoardColumn = { title: "Completed today", cards: withStatus("completed") };
 
   if (group === "stages") {
     const stageOf = (card: BoardCard): string => card.stage ?? "No stage";
@@ -138,9 +149,9 @@ export function buildColumns(cards: BoardCard[], { search, status, group, hasJir
   }
   return [
     ...queued,
+    { title: "Waiting / Stalled", cards: withStatus("waiting", "stalled") },
     { title: "Working", cards: withStatus("working") },
-    { title: "Waiting", cards: withStatus("waiting") },
-    { title: "Idle", cards: withStatus("stalled", "idle") },
+    { title: "Idle", cards: withStatus("idle") },
     // Codex, Cursor or no agent report no state; they must not disappear from the board.
     ...(cards.some((card) => card.status === "none") ? [{ title: "No status", cards: withStatus("none") }] : []),
     completed,

@@ -79,23 +79,26 @@ async function openBoard(
 const board = (page: Page): Locator => page.getByRole("region", { name: "Board", exact: true });
 const queued = (page: Page): Locator => board(page).getByRole("region", { name: "Queued", exact: true });
 
-test("rows from every project in both layouts, as read-only Jira links", async ({ page }) => {
+test("rows from every project in both layouts, read-only, and the Jira queue view", async ({ page }) => {
   // Settings accept a lower-case key; the route does not.
   const { asked, unmocked } = await openBoard(page, ["mi", "ACT"], { MI, ACT });
-  const rows = queued(page).getByRole("link");
+  const rows = queued(page).locator("[data-queue-row]");
   await expect(rows).toHaveCount(4);
   expect(asked).toEqual(["MI", "ACT"]);
   await expect(rows.nth(0)).toContainText("Validate request payloads");
   await expect(rows.nth(0)).toContainText("Ready");
-  await expect(rows.nth(1)).toContainText("Blocked by MI-1");
-  await expect(rows.nth(2)).toContainText("Waiting for MI-1 · shared files: web/src/App.tsx");
-  await expect(rows.nth(0)).toHaveAttribute("href", "https://jira.example/browse/MI-1");
-  await expect(rows.nth(0)).toHaveAttribute("target", "_blank");
-  await expect(rows.nth(0)).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(rows.nth(1)).toHaveAttribute("title", "Blocked by MI-1");
+  await expect(rows.nth(2)).toHaveAttribute("title", "Waiting for MI-1 · shared files: web/src/App.tsx");
   await expect(queued(page).getByRole("button")).toHaveCount(0);
-  await expect(queued(page)).toContainText("Queued · 4");
+  await expect(queued(page).getByRole("link")).toHaveCount(0);
+  await expect(queued(page)).toContainText("Queued4");
 
-  await board(page).getByRole("group", { name: "Layout" }).getByRole("button", { name: "List" }).click();
+  await board(page).getByRole("button", { name: "Jira queue" }).click();
+  await expect(board(page).getByRole("region", { name: "Ready" }).locator("[data-queue-row]")).toHaveCount(2);
+  await expect(board(page).getByRole("region", { name: "Blocked" })).toContainText("MI-2");
+  await board(page).getByRole("button", { name: "Back to board" }).click();
+
+  await board(page).getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
   await expect(rows).toHaveCount(4);
   await board(page).getByRole("searchbox").fill("tablet");
   await expect(rows).toHaveCount(1);
@@ -119,7 +122,7 @@ test("refreshes each minute, keeping stale rows next to a failure until it recov
   const { asked, answers } = await openBoard(page, ["MI", "ACT"], { MI, ACT: 502 });
   const failure = queued(page).getByText("Could not load the Jira queue for ACT.");
   await expect(failure).toBeVisible();
-  await expect(queued(page).getByRole("link")).toHaveCount(3);
+  await expect(queued(page).locator("[data-queue-row]")).toHaveCount(3);
   await page.clock.runFor(30_000);
   expect(asked).toHaveLength(2);
 
@@ -128,7 +131,7 @@ test("refreshes each minute, keeping stale rows next to a failure until it recov
   await page.clock.runFor(31_000);
   await expect(queued(page).getByText("Could not load the Jira queue for MI.")).toBeVisible();
   await expect(failure).toHaveCount(0);
-  await expect(queued(page).getByRole("link")).toHaveCount(4);
+  await expect(queued(page).locator("[data-queue-row]")).toHaveCount(4);
 
   // Coming back to the tab asks again at once.
   const before: number = asked.length;
@@ -149,7 +152,7 @@ for (const theme of THEMES) {
     test(`queue ${width} ${theme}`, async ({ page }) => {
       await page.addInitScript((stored: string) => localStorage.setItem("ccdash.theme", stored), theme);
       await openBoard(page, ["MI"], { MI }, { width, fixedTime: true });
-      await expect(queued(page).getByRole("link")).toHaveCount(3);
+      await expect(queued(page).locator("[data-queue-row]")).toHaveCount(3);
       await queued(page).scrollIntoViewIfNeeded();
       await expect(page).toHaveScreenshot(`queue-${width}-${theme}.png`);
     });

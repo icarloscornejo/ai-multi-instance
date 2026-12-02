@@ -50,7 +50,7 @@ const sources = (extra: Partial<BoardSources> = {}): BoardSources => ({
   ...extra,
 });
 
-const ALL = { search: "", status: "all", group: "status", hasJira: false } as const;
+const ALL = { search: "", repo: "All", group: "status", hasJira: false } as const;
 const titles = (cards: BoardCard[]): string[] => cards.map((card) => card.title);
 
 describe("buildCards", () => {
@@ -79,6 +79,23 @@ describe("buildCards", () => {
     ]);
   });
 
+  it("subtitles with name (only when tagged), repo and stage; times from the start; details provider or result", () => {
+    const cards = buildCards(
+      sources({
+        sessionData: { "stalled-kid": { snapshot: { stages: { names: ["Plan", "Code"], current: 1 } } } },
+        history: [record({ result: { status: "failed", text: "Verification failed" } }), record({ recordId: "r2" })],
+      }),
+    );
+    const pick = (title: string) => cards.filter((card) => card.title === title);
+    expect(pick("ABC-1")[0].subtitle).toBe("stalled-kid · shop · Code");
+    expect(pick("busy-kid")[0].subtitle).toBe("api");
+    expect(pick("busy-kid")[0].at).toBe("2026-11-01T00:00:00Z");
+    expect(pick("old-child").map((card) => [card.detail, card.at])).toEqual([
+      ["Verification failed", "2026-11-02T09:00:00Z"],
+      ["Closed", "2026-11-02T09:00:00Z"],
+    ]);
+  });
+
   it("prefers native cost, then external cost, then tokens, and never sums", () => {
     const cards = buildCards(
       sources({
@@ -100,21 +117,22 @@ describe("buildCards", () => {
 describe("buildColumns", () => {
   const cards = buildCards(sources({ history: [record({})] }));
 
-  it("orders the columns, marks stalled first inside Idle and shows No status only when needed", () => {
+  it("orders the columns, puts stalled with waiting and shows No status only when needed", () => {
     const columns = buildColumns(cards, ALL);
-    expect(columns.map((column) => column.title)).toEqual(["Working", "Waiting", "Idle", "No status", "Completed"]);
-    expect(titles(columns[2].cards)).toEqual(["ABC-1", "idle-kid"]);
+    expect(columns.map((column) => column.title)).toEqual(["Waiting / Stalled", "Working", "Idle", "No status", "Completed today"]);
+    expect(titles(columns[0].cards)).toEqual(["ABC-1", "asking-kid"]);
+    expect(titles(columns[2].cards)).toEqual(["idle-kid"]);
     const without = buildColumns(cards.filter((card) => card.status !== "none"), { ...ALL, hasJira: true });
-    expect(without.map((column) => column.title)).toEqual(["Queued", "Working", "Waiting", "Idle", "Completed"]);
+    expect(without.map((column) => column.title)).toEqual(["Queued", "Waiting / Stalled", "Working", "Idle", "Completed today"]);
     expect(without.map((column) => column.queue === true)).toEqual([true, false, false, false, false]);
   });
 
-  it("searches title and repo and filters by status, keeping the columns", () => {
+  it("searches title, name and repo and filters by repository, keeping the columns", () => {
     const found = buildColumns(cards, { ...ALL, search: "API" });
     expect(found.flatMap((column) => titles(column.cards))).toEqual(["busy-kid"]);
-    expect(found.map((column) => column.title)).toContain("Waiting");
-    const stalled = buildColumns(cards, { ...ALL, status: "stalled" });
-    expect(stalled.flatMap((column) => titles(column.cards))).toEqual(["ABC-1"]);
+    expect(found.map((column) => column.title)).toContain("Waiting / Stalled");
+    expect(buildColumns(cards, { ...ALL, search: "stalled-kid" }).flatMap((column) => titles(column.cards))).toEqual(["ABC-1"]);
+    expect(buildColumns(cards, { ...ALL, repo: "legacy" }).flatMap((column) => titles(column.cards))).toEqual(["old-child"]);
   });
 
   it("groups by stage with a No stage group, offered only when a child has stages", () => {
@@ -127,7 +145,7 @@ describe("buildColumns", () => {
     );
     expect(hasStages(staged)).toBe(true);
     const columns = buildColumns(staged, { ...ALL, group: "stages" });
-    expect(columns.map((column) => column.title)).toEqual(["Code", "No stage", "Completed"]);
+    expect(columns.map((column) => column.title)).toEqual(["Code", "No stage", "Completed today"]);
     expect(titles(columns[0].cards)).toEqual(["busy-kid"]);
   });
 

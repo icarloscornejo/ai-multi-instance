@@ -238,7 +238,7 @@ for (const viewport of VIEWPORTS) {
         ).click();
         await showBoard(page);
         const own: number = instances.filter((instance) => instance.parentId === "boss").length;
-        await expect(board(page).getByText(`${own} active`, { exact: false })).toBeVisible();
+        await expect(board(page).getByText(`${own} active child sessions`, { exact: false })).toBeVisible();
         await expect(board(page).getByRole("region", { name: "Queued", exact: true })).toHaveCount(0);
         const lastCard: Locator = board(page).locator("[data-board-card]").filter({ hasText: `boss-child-${own}` }).first();
         await lastCard.scrollIntoViewIfNeeded();
