@@ -1412,13 +1412,28 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     terminalRef.current?.scrollToBottom();
   }, []);
 
-  const zoomButtonClassName: string = `${isMobile ? "h-[36px] w-[36px] text-[12px] text-txt-secondary" : "h-[22px] w-[22px] text-[10px] text-txt-dim"} rounded-[5px] border border-border font-bold hover:text-txt-secondary`;
+  // Desktop gets the V4 floating pair (38x32 targets on a solid surface for contrast).
+  const zoomButtonClassName: string = isMobile
+    ? "h-[36px] w-[36px] rounded-[5px] border border-border text-[12px] font-bold text-txt-secondary hover:text-txt-secondary"
+    : "min-h-[32px] min-w-[38px] rounded-[8px] text-[11px] font-bold text-txt-secondary hover:bg-raised hover:text-txt-bright";
   const zoomButtons = (
     <>
-      <button type="button" onClick={() => applyZoom(-1)} title="Decrease text size (Cmd -)" className={zoomButtonClassName}>
+      <button
+        type="button"
+        onClick={() => applyZoom(-1)}
+        title="Decrease text size (Cmd -)"
+        aria-label="Decrease terminal font size"
+        className={zoomButtonClassName}
+      >
         A-
       </button>
-      <button type="button" onClick={() => applyZoom(1)} title="Increase text size (Cmd +)" className={zoomButtonClassName}>
+      <button
+        type="button"
+        onClick={() => applyZoom(1)}
+        title="Increase text size (Cmd +)"
+        aria-label="Increase terminal font size"
+        className={zoomButtonClassName}
+      >
         A+
       </button>
     </>
@@ -1480,12 +1495,18 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
             // explicit z-index (up to 8, see @xterm/xterm/css/xterm.css) inside containerRef;
             // without a higher z-index of our own this sibling button sits behind them and
             // never receives (or shows through) a click.
-            className="absolute bottom-[42px] right-[14px] z-10 flex h-[30px] w-[30px] items-center justify-center rounded-full border border-border-strong bg-surface text-txt-secondary shadow-lg"
+            className={`absolute right-[14px] z-10 flex h-[30px] w-[30px] items-center justify-center rounded-full border border-border-strong bg-surface text-txt-secondary shadow-lg ${
+              isMobile ? "bottom-[42px]" : "bottom-[64px]"
+            }`}
           >
             ↓
           </button>
         )}
-        {!isMobile && <div className="absolute bottom-[12px] right-[14px] z-10 flex gap-[6px]">{zoomButtons}</div>}
+        {!isMobile && (
+          <div className="absolute bottom-[16px] right-[14px] z-10 flex gap-[3px] rounded-[10px] border border-border bg-surface p-[3px] shadow-lg">
+            {zoomButtons}
+          </div>
+        )}
       </div>
       {/* On a phone the zoom buttons get their own row under xterm instead of floating over its
           last lines, where the agent's input sits. */}

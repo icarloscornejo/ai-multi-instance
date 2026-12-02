@@ -6,13 +6,13 @@ import {
   formatCompactNumber,
   formatLongResetTime,
   formatShortResetTime,
-  usagePctColorClass,
 } from "../liveStatusFormatting";
 import type { AgentState, Instance, LiveStatus, PrEventsResponse, UpdateInstancePayload } from "../types";
 import { BranchGitLine } from "./BranchGitLine";
 import { prEventsHeading } from "../prEvents";
 import { restartBlockReason } from "../restartAction";
 import { PrEventsControl } from "./PrEventsControl";
+import { MetricRow, SectionHeader } from "./primitives";
 import { worktreeLabel } from "../worktreeLabel";
 import { draftFromConfig } from "../orchestratorConfig";
 import { OrchestratorSettings } from "./OrchestratorFields";
@@ -46,14 +46,18 @@ interface SidebarProps {
   prEventsInfo?: PrEventsResponse[string];
 }
 
-// Each field sits below a top border except the very first one, matching the approved
-// inspector's rhythm (see 03-main.html's .inspector-section).
-function Section({ children }: { children: ReactNode }) {
-  return <div className="break-words border-t border-border pt-[12px] first:border-t-0 first:pt-0">{children}</div>;
+function Section({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
+  return (
+    <section className={`flex flex-col gap-[10px] break-words border-t border-border pt-[12px] first:border-t-0 first:pt-0 ${className}`.trim()}>
+      <SectionHeader>{title}</SectionHeader>
+      {children}
+    </section>
+  );
 }
 
-function Eyebrow({ children }: { children: string }) {
-  return <div className="mb-[6px] text-[10px] font-bold uppercase tracking-[.06em] text-txt-dim">{children}</div>;
+// A meter needs a real number: a missing or non-finite percent must not draw a full bar.
+function pctFraction(pct: number | null | undefined): number | undefined {
+  return typeof pct === "number" && Number.isFinite(pct) ? pct / 100 : undefined;
 }
 
 // navigator.clipboard requires a secure context (https, or the special-cased
@@ -155,13 +159,95 @@ export function InspectorContent({
   const view = describeLiveStatus(liveStatus, instance.provider);
   const dimmed: string = view.kind === "data" && view.stale ? " opacity-60" : "";
   const limitsDimmed: string = view.kind === "data" && view.limitsStale ? " opacity-60" : "";
+  const displayedBranch: string | null = liveBranch ?? gitBranch;
+  const fiveHour = view.kind === "data" ? view.fiveHour : null;
+  const sevenDay = view.kind === "data" ? view.sevenDay : null;
+
+  const live: LiveStatus | null = liveStatus !== null && liveStatus.available && view.kind === "data" ? liveStatus : null;
+  const hasContext: boolean =
+    live !== null && (live.contextUsed !== undefined || (live.contextPct !== undefined && Number.isFinite(live.contextPct)));
+  const hasTokens: boolean = live !== null && (live.inputTokens !== undefined || live.outputTokens !== undefined);
+  const hasExtra: boolean = live !== null && live.extraUsd != null && live.extraLimitUsd != null;
+  // "Updated" does not count: it is a footnote of the metrics, not a metric.
+  const hasProviderRows: boolean =
+    live !== null &&
+    (hasContext ||
+      hasTokens ||
+      live.sessionCostUsd !== undefined ||
+      fiveHour !== null ||
+      sevenDay !== null ||
+      hasExtra ||
+      live.burnPerHour != null ||
+      live.dayTotalUsd != null);
+
+  let contextValue = "";
+  if (live !== null && hasContext) {
+    const pct: number | undefined = Number.isFinite(live.contextPct) ? live.contextPct : undefined;
+    if (live.contextUsed === undefined) {
+      contextValue = `${Math.round(pct ?? 0)}%`;
+    } else if (live.contextSize === undefined) {
+      contextValue = `${formatCompactNumber(live.contextUsed)} tokens`;
+    } else {
+      contextValue = `${formatCompactNumber(live.contextUsed)}/${formatCompactNumber(live.contextSize)}${
+        pct === undefined ? "" : ` (${Math.round(pct)}%)`
+      }`;
+    }
+  }
 
   return (
     <>
       {showHeading && <div className="break-words text-[13px] font-bold text-txt-bright">{instance.label}</div>}
 
-      <Section>
-        <Eyebrow>Location</Eyebrow>
+      <Section title="Session">
+        <MetricRow label="Provider" value={PROVIDER_LABELS[instance.provider]} />
+        {view.kind === "data" && view.runningProvider !== null && (
+          <div className="text-[11px] text-status-warn">Running: {PROVIDER_LABELS[view.runningProvider]}</div>
+        )}
+        <input
+          aria-label="Command"
+          className="note-field font-mono text-[12px] text-txt-body"
+          value={commandDraft}
+          placeholder={PROVIDER_DEFAULT_COMMANDS[instance.provider]}
+          onChange={(event) => setCommandDraft(event.target.value)}
+          onBlur={() =>
+            onUpdate(instance.id, {
+              command: commandDraft.trim() === "" ? PROVIDER_DEFAULT_COMMANDS[instance.provider] : commandDraft.trim(),
+            })
+          }
+        />
+        {live !== null && (live.model !== undefined || live.effort !== undefined) && (
+          <div className={`flex flex-col gap-[10px]${dimmed}`}>
+            {live.model !== undefined && <MetricRow label="Model" value={live.model} />}
+            {live.effort !== undefined && <MetricRow label="Effort" value={live.effort} />}
+          </div>
+        )}
+        {/* With no metrics there is no Provider status section to carry the age, but a stale reading must stay visible. */}
+        {view.kind === "data" && !hasProviderRows && view.stale && view.updatedAgo !== null && (
+          <div className="text-[11px] text-status-warn">Updated {view.updatedAgo}</div>
+        )}
+        {view.kind === "loading" && <div className="text-[11px] text-txt-dimmer">Loading...</div>}
+        {view.kind === "empty" && <div className="text-[11px] leading-[1.5] text-txt-dimmer">{view.message}</div>}
+        {view.kind === "data" && view.unreachable && (
+          <div className="text-[11px] leading-[1.5] text-status-warn">Dashboard unreachable, showing the last data received.</div>
+        )}
+        {view.kind === "data" && view.fromTranscript && (
+          <div className="text-[11px] leading-[1.5] text-txt-dimmer">
+            Read from the agent's own files: it has not reported a statusline yet, so its cost is not available.
+          </div>
+        )}
+      </Section>
+
+      {instance.orchestrator !== undefined && (
+        <Section title="Orchestrator">
+          <OrchestratorSettings
+            key={`${instance.id}:${JSON.stringify(draftFromConfig(instance.orchestrator.config))}`}
+            config={instance.orchestrator.config}
+            onSave={(config) => onUpdate(instance.id, { orchestrator: { config } })}
+          />
+        </Section>
+      )}
+
+      <Section title="Location">
         <div className="flex items-start gap-[8px]">
           <div className="min-w-0 flex-1 font-mono text-[11px] leading-[1.5] text-txt-secondary">
             {pathToTreeLines(instance.locationPath).map((line, index) => (
@@ -173,194 +259,89 @@ export function InspectorContent({
           <CopyButton value={instance.locationPath} title="Copy location path" />
         </div>
         {worktreeInfo !== null && (
-          <div className="mt-[4px] text-[11px] text-txt-dim">
+          <div className="text-[11px] text-txt-dim">
             Worktree of {worktreeInfo.sourceName} ({worktreeInfo.branch})
           </div>
         )}
-      </Section>
-
-      <Section>
-        <Eyebrow>Provider</Eyebrow>
-        <div className="mb-[5px] text-[12px] font-semibold text-txt-body">{PROVIDER_LABELS[instance.provider]}</div>
-        {view.kind === "data" && view.runningProvider !== null && (
-          <div className="mb-[5px] text-[11px] text-status-warn">Running: {PROVIDER_LABELS[view.runningProvider]}</div>
+        {displayedBranch !== null && (
+          <div>
+            <div className="mb-[4px] flex items-center justify-between text-[12px] text-txt-secondary">
+              Branch
+              <CopyButton value={displayedBranch} title="Copy branch name" />
+            </div>
+            <div className="font-mono text-[12px] text-txt-bright">
+              {displayedBranch}
+              {(liveStatus?.gitAdded ?? 0) + (liveStatus?.gitRemoved ?? 0) > 0 && (
+                <span>
+                  {" "}
+                  (+{liveStatus?.gitAdded ?? 0} -{liveStatus?.gitRemoved ?? 0})
+                </span>
+              )}
+            </div>
+            <BranchGitLine liveStatus={liveStatus} branch={displayedBranch ?? undefined} sizeClass="text-[11px]" />
+          </div>
         )}
-        <input
-          className="note-field font-mono text-[12px] text-txt-body"
-          value={commandDraft}
-          placeholder={PROVIDER_DEFAULT_COMMANDS[instance.provider]}
-          onChange={(event) => setCommandDraft(event.target.value)}
-          onBlur={() =>
-            onUpdate(instance.id, {
-              command: commandDraft.trim() === "" ? PROVIDER_DEFAULT_COMMANDS[instance.provider] : commandDraft.trim(),
-            })
-          }
-        />
+        <div>
+          <div className="mb-[6px] text-[12px] text-txt-secondary">{prEventsHeading(prEventsInfo?.provider)}</div>
+          <PrEventsControl instance={instance} info={prEventsInfo} onUpdate={onUpdate} sizeClass="text-[11px]" />
+        </div>
       </Section>
 
-      {instance.orchestrator !== undefined && (
-        <Section>
-          <Eyebrow>Orchestrator</Eyebrow>
-          <OrchestratorSettings
-            key={`${instance.id}:${JSON.stringify(draftFromConfig(instance.orchestrator.config))}`}
-            config={instance.orchestrator.config}
-            onSave={(config) => onUpdate(instance.id, { orchestrator: { config } })}
-          />
-        </Section>
-      )}
-
-      <Section>
-        <Eyebrow>{prEventsHeading(prEventsInfo?.provider)}</Eyebrow>
-        <PrEventsControl instance={instance} info={prEventsInfo} onUpdate={onUpdate} sizeClass="text-[11px]" />
-      </Section>
-
-      {view.kind === "loading" && (
-        <Section>
-          <div className="text-[11px] text-txt-dimmer">Loading...</div>
-        </Section>
-      )}
-      {view.kind === "empty" && (
-        <Section>
-          <div className="text-[11px] leading-[1.5] text-txt-dimmer">{view.message}</div>
-        </Section>
-      )}
-      {view.kind === "data" && view.unreachable && (
-        <Section>
-          <div className="text-[11px] leading-[1.5] text-status-warn">Dashboard unreachable, showing the last data received.</div>
-        </Section>
-      )}
-      {view.kind === "data" && view.fromTranscript && (
-        <Section>
-          <div className="text-[11px] leading-[1.5] text-txt-dimmer">
-            Read from the agent's own files: it has not reported a statusline yet, so its cost is not available.
-          </div>
-        </Section>
-      )}
-
-      {(liveBranch !== undefined || gitBranch !== null) && (
-        <Section>
-          <div className="mb-[6px] flex items-center justify-between">
-            <div className="text-[10px] font-bold uppercase tracking-[.06em] text-txt-dim">Branch</div>
-            <CopyButton value={(liveBranch ?? gitBranch) as string} title="Copy branch name" />
-          </div>
-          <div className="font-mono text-[12px] text-txt-body">
-            {liveBranch ?? gitBranch}
-            {(liveStatus?.gitAdded ?? 0) + (liveStatus?.gitRemoved ?? 0) > 0 && (
-              <span>
-                {" "}
-                (+{liveStatus?.gitAdded ?? 0} -{liveStatus?.gitRemoved ?? 0})
-              </span>
+      {live !== null && hasProviderRows && (
+        <Section title="Provider status">
+          <div className={`flex flex-col gap-[10px]${dimmed}`}>
+            {hasContext && <MetricRow label="Context" value={contextValue} meterFraction={pctFraction(live.contextPct)} />}
+            {hasTokens && (
+              <MetricRow
+                label="Tokens"
+                value={[
+                  live.inputTokens !== undefined ? `↓${formatCompactNumber(live.inputTokens)}` : null,
+                  live.outputTokens !== undefined ? `↑${formatCompactNumber(live.outputTokens)}` : null,
+                ]
+                  .filter((part): part is string => part !== null)
+                  .join(" ")}
+              />
             )}
+            {live.sessionCostUsd !== undefined && <MetricRow label="Session cost" value={`$${live.sessionCostUsd.toFixed(2)}`} />}
+            {(fiveHour !== null || sevenDay !== null) && (
+              <div className={`flex flex-col gap-[10px]${limitsDimmed}`}>
+                {fiveHour !== null && (
+                  <MetricRow
+                    label="5-hour limit"
+                    value={`${Math.round(fiveHour.pct)}%${
+                      fiveHour.resetsAt !== null ? ` → ${formatShortResetTime(fiveHour.resetsAt)}` : ""
+                    }`}
+                    meterFraction={pctFraction(fiveHour.pct)}
+                  />
+                )}
+                {sevenDay !== null && (
+                  <MetricRow
+                    label="7-day limit"
+                    value={`${Math.round(sevenDay.pct)}%${
+                      sevenDay.resetsAt !== null ? ` → ${formatLongResetTime(sevenDay.resetsAt)}` : ""
+                    }`}
+                    meterFraction={pctFraction(sevenDay.pct)}
+                  />
+                )}
+              </div>
+            )}
+            {hasExtra && (
+              <MetricRow
+                label="Extra usage"
+                value={`$${(live.extraUsd ?? 0).toFixed(2)}/$${(live.extraLimitUsd ?? 0).toFixed(2)}`}
+                meterFraction={(live.extraLimitUsd ?? 0) > 0 ? pctFraction(((live.extraUsd ?? 0) / (live.extraLimitUsd ?? 1)) * 100) : undefined}
+              />
+            )}
+            {live.burnPerHour != null && <MetricRow label="Burn" value={`$${live.burnPerHour.toFixed(2)}/h`} />}
+            {live.dayTotalUsd != null && <MetricRow label="Today" value={`$${live.dayTotalUsd.toFixed(2)}`} />}
           </div>
-          <BranchGitLine liveStatus={liveStatus} branch={liveBranch ?? gitBranch ?? undefined} sizeClass="text-[11px]" />
-        </Section>
-      )}
-
-      {liveStatus !== null && liveStatus.available && view.kind === "data" && (
-        <div className={`flex flex-col gap-[14px] border-t border-border pt-[12px]${dimmed}`}>
-          {liveStatus.model !== undefined && (
-            <Section>
-              <Eyebrow>Model</Eyebrow>
-              <div className="font-mono text-[12px] text-txt-body">{liveStatus.model}</div>
-            </Section>
-          )}
-
-          {liveStatus.effort !== undefined && (
-            <Section>
-              <Eyebrow>Effort</Eyebrow>
-              <div className="font-mono text-[12px] text-txt-body">{liveStatus.effort}</div>
-            </Section>
-          )}
-
-          {liveStatus.contextUsed !== undefined && liveStatus.contextSize !== undefined && (
-            <Section>
-              <Eyebrow>Context</Eyebrow>
-              <div className={`font-mono text-[12px] ${usagePctColorClass(liveStatus.contextPct ?? 0)}`}>
-                {formatCompactNumber(liveStatus.contextUsed)}/{formatCompactNumber(liveStatus.contextSize)} ({Math.round(liveStatus.contextPct ?? 0)}%)
-              </div>
-            </Section>
-          )}
-
-          {/* Recovered from a transcript: the window size is unknown, so only the tokens in use. */}
-          {liveStatus.contextUsed !== undefined && liveStatus.contextSize === undefined && (
-            <Section>
-              <Eyebrow>Context</Eyebrow>
-              <div className="font-mono text-[12px] text-txt-body">{formatCompactNumber(liveStatus.contextUsed)} tokens</div>
-            </Section>
-          )}
-
-          {(liveStatus.inputTokens !== undefined || liveStatus.outputTokens !== undefined) && (
-            <Section>
-              <Eyebrow>Tokens</Eyebrow>
-              <div className="font-mono text-[12px] text-txt-body">
-                {liveStatus.inputTokens !== undefined && `↓${formatCompactNumber(liveStatus.inputTokens)}`}
-                {liveStatus.inputTokens !== undefined && liveStatus.outputTokens !== undefined && " "}
-                {liveStatus.outputTokens !== undefined && `↑${formatCompactNumber(liveStatus.outputTokens)}`}
-              </div>
-            </Section>
-          )}
-
-          {liveStatus.sessionCostUsd !== undefined && (
-            <Section>
-              <Eyebrow>Session cost</Eyebrow>
-              <div className="font-mono text-[12px] text-txt-body">${liveStatus.sessionCostUsd.toFixed(2)}</div>
-            </Section>
-          )}
-
-          {view.fiveHour !== null && (
-            <Section>
-              <Eyebrow>5H LIMIT</Eyebrow>
-              <div className={`font-mono text-[12px] text-txt-body${limitsDimmed}`}>
-                <span className={usagePctColorClass(view.fiveHour.pct)}>{Math.round(view.fiveHour.pct)}%</span>
-                {view.fiveHour.resetsAt !== null && <span> → {formatShortResetTime(view.fiveHour.resetsAt)}</span>}
-              </div>
-            </Section>
-          )}
-
-          {view.sevenDay !== null && (
-            <Section>
-              <Eyebrow>7D LIMIT</Eyebrow>
-              <div className={`font-mono text-[12px] text-txt-body${limitsDimmed}`}>
-                <span className={usagePctColorClass(view.sevenDay.pct)}>{Math.round(view.sevenDay.pct)}%</span>
-                {view.sevenDay.resetsAt !== null && <span> → {formatLongResetTime(view.sevenDay.resetsAt)}</span>}
-              </div>
-            </Section>
-          )}
-
-          {liveStatus.extraUsd != null && liveStatus.extraLimitUsd != null && (
-            <Section>
-              <Eyebrow>Extra usage</Eyebrow>
-              <div
-                className={`font-mono text-[12px] ${usagePctColorClass(
-                  liveStatus.extraLimitUsd > 0 ? (liveStatus.extraUsd / liveStatus.extraLimitUsd) * 100 : 0,
-                )}`}
-              >
-                ${liveStatus.extraUsd.toFixed(2)}/${liveStatus.extraLimitUsd.toFixed(2)}
-              </div>
-            </Section>
-          )}
-
-          {liveStatus.burnPerHour != null && (
-            <Section>
-              <Eyebrow>Burn</Eyebrow>
-              <div className="font-mono text-[12px] text-txt-body">${liveStatus.burnPerHour.toFixed(2)}/h</div>
-            </Section>
-          )}
-
-          {liveStatus.dayTotalUsd != null && (
-            <Section>
-              <Eyebrow>Today</Eyebrow>
-              <div className="font-mono text-[12px] text-txt-body">${liveStatus.dayTotalUsd.toFixed(2)}</div>
-            </Section>
-          )}
-
-          {view.updatedAgo !== null && (
+          {view.kind === "data" && view.updatedAgo !== null && (
             <div className={`text-[11px] ${view.stale ? "text-status-warn" : "text-txt-dimmer"}`}>Updated {view.updatedAgo}</div>
           )}
-        </div>
+        </Section>
       )}
 
-      <div className="mt-auto flex flex-col gap-[4px] border-t border-border pt-[10px]">
+      <Section title="Actions" className="mt-auto">
         <button
           type="button"
           onClick={() => onRestartRequest(instance)}
@@ -371,15 +352,14 @@ export function InspectorContent({
           ↻ Restart session
         </button>
         {restartBlocked !== null && <div className="px-[6px] text-[11px] text-txt-dimmer">{restartBlocked}</div>}
-      </div>
-
-      <button
-        type="button"
-        onClick={() => onDeleteRequest(instance)}
-        className="self-start rounded-sm border-t border-border px-[6px] py-[10px] text-[12px] font-semibold text-diff-removed hover:bg-diff-removed-dim"
-      >
-        ✕ Delete instance
-      </button>
+        <button
+          type="button"
+          onClick={() => onDeleteRequest(instance)}
+          className="self-start rounded-sm px-[6px] py-[6px] text-[12px] font-semibold text-diff-removed hover:bg-diff-removed-dim"
+        >
+          ✕ Delete instance
+        </button>
+      </Section>
     </>
   );
 }

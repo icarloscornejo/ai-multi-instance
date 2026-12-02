@@ -517,7 +517,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       await page.goto("/");
       await openMobileSettingsSheet(page, stub);
       const dialog = page.getByRole("dialog", { name: MOBILE_TERMINAL_TARGET });
-      for (const section of ["Location", "Provider", "Branch", "Model", "Effort", "Tokens", "Session cost", "5H LIMIT", "7D LIMIT"]) {
+      for (const section of ["Location", "Provider", "Branch", "Model", "Effort", "Tokens", "Session cost", "5-hour limit", "7-day limit"]) {
         await expect(dialog.getByText(section, { exact: true }), section).toBeVisible();
       }
       await expect(dialog.getByRole("button", { name: /Restart session/ })).toBeVisible();
