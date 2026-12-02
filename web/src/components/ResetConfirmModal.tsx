@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ChangelogEntry } from "../types";
 import { Modal } from "./Modal";
-import { btnDanger, btnGhost } from "../ui";
+import { Button } from "./primitives";
 
 interface ResetConfirmModalProps {
   localOnlyCommits: ChangelogEntry[];
@@ -46,12 +46,12 @@ export function ResetConfirmModal({ localOnlyCommits, onConfirm, onClose }: Rese
       </p>
 
       <div className="flex justify-end gap-[10px]">
-        <button type="button" onClick={onClose} className={btnGhost}>
+        <Button variant="ghost" onClick={onClose}>
           Cancel
-        </button>
-        <button type="button" onClick={() => void handleConfirm()} disabled={resetting} className={btnDanger}>
+        </Button>
+        <Button variant="danger" onClick={() => void handleConfirm()} disabled={resetting}>
           {resetting ? "Resetting..." : "Discard and reset"}
-        </button>
+        </Button>
       </div>
     </Modal>
   );

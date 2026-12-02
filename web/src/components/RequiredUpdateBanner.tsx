@@ -1,4 +1,5 @@
-import { btnDanger, formatCountdown } from "../ui";
+import { formatCountdown } from "../ui";
+import { Button } from "./primitives";
 
 interface RequiredUpdateBannerProps {
   countdownMs: number;
@@ -16,24 +17,25 @@ export function RequiredUpdateBanner({
   onOpenUpdateScreen,
 }: RequiredUpdateBannerProps) {
   return (
-    <div className="flex shrink-0 items-center gap-[10px] border-b border-diff-removed-border bg-diff-removed-dim px-[14px] py-[8px] text-[12px] text-txt-body">
-      <span>⚠</span>
+    // The error color stays on the left bar and the action; the strip itself is neutral. It wraps
+    // so a long blocked reason never pushes the page wider than a phone.
+    <div className="flex shrink-0 flex-wrap items-center gap-x-[10px] gap-y-[6px] border-b border-border border-l-[3px] border-l-diff-removed bg-surface px-[14px] py-[8px] text-[12px] text-txt-body">
       {blockedReason !== null ? (
-        <span>Required update is blocked: {blockedReason}</span>
+        <span className="min-w-0 flex-1 basis-[200px]">Required update is blocked: {blockedReason}</span>
       ) : (
-        <span>
+        <span className="min-w-0 flex-1 basis-[200px]">
           Required update installs automatically in{" "}
           <b className="font-mono tabular-nums">{formatCountdown(countdownMs)}</b>, save your work.
         </span>
       )}
-      <button
-        type="button"
+      <Button
+        variant="danger"
         onClick={blockedReason !== null ? onOpenUpdateScreen : onUpdateNow}
         disabled={applying}
-        className={`${btnDanger} ml-auto px-[12px] py-[5px] text-[11px]`}
+        className="ml-auto px-[12px] py-[5px] text-[11px]"
       >
         {blockedReason !== null ? "Open update screen" : applying ? "Updating..." : "Update now"}
-      </button>
+      </Button>
     </div>
   );
 }

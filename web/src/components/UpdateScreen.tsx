@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { retryDelayMs } from "../retry";
 import type { UpdateStatus } from "../types";
-import { btnGhost, btnPrimary, iconBtnClassName } from "../ui";
+import { deriveUpdateState, type UpdateViewState } from "../updateState";
 import { Modal } from "./Modal";
+import { Button, IconButton } from "./primitives";
 import { ResetConfirmModal } from "./ResetConfirmModal";
 
 // ~250+500+1000+2000ms = up to 3.75s of silent retrying before falling back to the manual
@@ -25,56 +26,45 @@ function SkeletonLine({ widthClassName }: { widthClassName: string }) {
   return <div className={`skel h-[11px] ${widthClassName}`} />;
 }
 
+// One status line per state. Color only where V4 allows it: the offline and diverged marks use
+// the error tone, the rest stays neutral.
 function StatusLine({
-  checking,
-  couldNotCheck,
-  updateAvailable,
+  state,
   changelogCount,
   currentVersion,
   onRetry,
 }: {
-  checking: boolean;
-  couldNotCheck: boolean;
-  updateAvailable: boolean;
+  state: UpdateViewState;
   changelogCount: number;
   currentVersion: string | null;
   onRetry: () => void;
 }) {
-  if (checking) {
-    return (
-      <div className="flex items-center gap-[8px] text-[11.5px] text-txt-secondary">
-        <span className="spinner" />
-        Comparing your version against the latest release
-      </div>
-    );
-  }
-  if (couldNotCheck) {
-    return (
-      <div className="flex items-center gap-[8px] text-[11.5px] text-txt-body">
-        <span className="flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded-full bg-diff-removed text-[10px] font-bold text-on-accent">
-          !
-        </span>
-        No connection.{" "}
-        <button type="button" onClick={onRetry} className="font-semibold text-accent">
-          Retry
-        </button>
-      </div>
-    );
-  }
-  if (!updateAvailable) {
-    return (
-      <div className="flex items-center gap-[8px] text-[11.5px] text-txt-body">
-        <span className="flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded-full bg-diff-added text-[10px] font-bold text-on-accent">
-          ✓
-        </span>
-        You're on the latest version{currentVersion !== null ? ` (${shortHash(currentVersion)})` : ""}
-      </div>
-    );
-  }
+  const failed: boolean = state === "offline" || state === "blocked" || state === "diverged";
   return (
-    <div className="flex items-center gap-[6px] text-[11.5px] font-semibold text-accent">
-      <span className="h-[6px] w-[6px] shrink-0 rounded-full bg-accent" />
-      {changelogCount} {changelogCount === 1 ? "commit" : "commits"} behind
+    <div
+      role="status"
+      className={`flex items-center gap-[8px] text-[12px] ${failed ? "text-diff-removed" : "text-txt-secondary"}`}
+    >
+      {(state === "checking" || state === "applying") && <span className="spinner" aria-hidden="true" />}
+      {state === "checking" && "Comparing your version against the latest release"}
+      {state === "applying" && "Applying update…"}
+      {state === "offline" && (
+        <>
+          No connection.{" "}
+          <button type="button" onClick={onRetry} className="font-semibold text-accent">
+            Retry
+          </button>
+        </>
+      )}
+      {state === "current" && `You're on the latest version${currentVersion !== null ? ` (${shortHash(currentVersion)})` : ""}`}
+      {state === "available" && (
+        <span className="font-semibold text-accent">
+          {changelogCount} {changelogCount === 1 ? "commit" : "commits"} behind
+        </span>
+      )}
+      {state === "restart" && "Update applied. Restart pending."}
+      {state === "blocked" && "Update blocked"}
+      {state === "diverged" && "Local commits have diverged."}
     </div>
   );
 }
@@ -209,30 +199,31 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
 
   const busy: boolean = phase === "checking" || phase === "applying";
   const checking: boolean = phase === "checking";
-  const couldNotCheck: boolean = !checking && errorMessage !== null;
+  const viewState: UpdateViewState = deriveUpdateState(phase, errorMessage, status);
 
   return (
     <Modal
       title="Update"
       onClose={onClose}
-      widthClassName="w-[640px]"
+      widthClassName="w-[540px]"
       headerActions={
-        <button type="button" onClick={runCheck} disabled={busy} title="Check again" className={iconBtnClassName}>
+        <IconButton label="Check again" onClick={runCheck} disabled={busy}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-[14px] w-[14px]">
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
             <path d="M21 3v6h-6" />
           </svg>
-        </button>
+        </IconButton>
       }
     >
-        <div className="grid grid-cols-1 items-stretch gap-[10px] sm:grid-cols-[1fr_auto_1fr]">
+        {/* Side by side from 768px, stacked at 767px and below, the app's own mobile breakpoint. */}
+        <div className="grid grid-cols-1 items-stretch gap-[8px] min-[768px]:grid-cols-[1fr_24px_1fr]">
           <CommitBlock
             label="Current"
             hash={checking ? null : status?.currentCommit ?? null}
             subject={status?.currentSubject ?? null}
             highlighted={false}
           />
-          <div className="flex items-center justify-center text-[16px] text-txt-dim sm:rotate-0 rotate-90">→</div>
+          <div aria-hidden="true" className="flex items-center justify-center text-[16px] text-txt-secondary rotate-90 min-[768px]:rotate-0">→</div>
           <CommitBlock
             label="Latest"
             hash={checking ? null : status?.remoteCommit ?? null}
@@ -242,9 +233,7 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
         </div>
 
         <StatusLine
-          checking={checking}
-          couldNotCheck={couldNotCheck}
-          updateAvailable={status?.updateAvailable === true}
+          state={viewState}
           changelogCount={status?.changelog.length ?? 0}
           currentVersion={status?.currentCommit ?? null}
           onRetry={runCheck}
@@ -260,9 +249,9 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
           <div className="flex flex-wrap items-center justify-between gap-[10px] text-[11.5px] text-txt-dim">
             <span>{status.blockedReason}</span>
             {status.resetLosesWork && (
-              <button type="button" onClick={() => setShowResetConfirm(true)} className={`${btnGhost} shrink-0`}>
+              <Button variant="ghost" onClick={() => setShowResetConfirm(true)} className="shrink-0">
                 Reset to origin/main
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -325,14 +314,14 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
         )}
 
         <div className="flex justify-end gap-[10px]">
-          <button type="button" onClick={onClose} disabled={busy} className={btnGhost}>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
             Close
-          </button>
+          </Button>
           {status !== null && status.updateAvailable && (
-            <button type="button" onClick={runApply} disabled={busy} className={`${btnPrimary} flex items-center gap-[7px]`}>
+            <Button variant="primary" onClick={runApply} disabled={busy} className="flex items-center gap-[7px]">
               {phase === "applying" && <span className="spinner spinner-on-accent h-[12px] w-[12px]" />}
               {phase === "applying" ? "Applying update..." : "Apply update"}
-            </button>
+            </Button>
           )}
         </div>
     </Modal>

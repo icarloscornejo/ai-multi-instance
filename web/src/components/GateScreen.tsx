@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError } from "../api";
+import { Button } from "./primitives";
 
 interface GateScreenProps {
   onUnlocked: () => void;
 }
 
-// Deliberately minimal per the user's own spec: background color, a password input,
-// a "Go" button. No card, no logo, nothing worth reading before the password is right.
+// Deliberately minimal per the user's own spec: a password input and a "Go" button, with the
+// error between them. No card, no logo, nothing worth reading before the password is right.
 export function GateScreen({ onUnlocked }: GateScreenProps) {
   const [password, setPassword] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -30,25 +31,27 @@ export function GateScreen({ onUnlocked }: GateScreenProps) {
   };
 
   return (
-    <div className="flex h-screen items-center justify-center bg-app">
-      <form onSubmit={handleSubmit} className="flex w-[260px] flex-col items-stretch gap-3">
+    <main className="flex h-screen items-center justify-center bg-app p-[20px]">
+      <form onSubmit={handleSubmit} className="flex w-[min(340px,100%)] flex-col items-stretch gap-[12px]">
         <input
           type="password"
           autoFocus
+          autoComplete="current-password"
+          aria-label="Password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           placeholder="Password"
-          className="rounded-md border border-border-strong bg-surface px-3 py-2 text-[14px] text-txt-bright outline-none focus:border-accent-border"
+          className="h-[44px] rounded-md border border-border-strong bg-surface px-[14px] text-[14px] text-txt-bright"
         />
-        {error !== null && <div className="text-[12px] text-diff-removed">{error}</div>}
-        <button
-          type="submit"
-          disabled={submitting || password.length === 0}
-          className="rounded-md bg-accent px-3 py-2 text-[14px] font-medium text-on-accent disabled:opacity-50"
-        >
-          Go
-        </button>
+        {error !== null && (
+          <div role="alert" className="text-[12px] text-diff-removed">
+            {error}
+          </div>
+        )}
+        <Button type="submit" variant="primary" disabled={submitting || password.length === 0} className="h-[44px]">
+          {submitting ? "…" : "Go"}
+        </Button>
       </form>
-    </div>
+    </main>
   );
 }

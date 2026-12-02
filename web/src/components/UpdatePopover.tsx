@@ -1,5 +1,5 @@
 import type { UpdateStatus } from "../types";
-import { btnGhost, btnPrimary } from "../ui";
+import { Button } from "./primitives";
 
 interface UpdatePopoverProps {
   status: UpdateStatus;
@@ -19,8 +19,14 @@ export function UpdatePopover({ status, applying, onSeeWhatsNew, onLater, onUpda
     // exactly the bug this was.
     // Anchored to the left edge of the button, not the right: the 280 px card is wider than the
     // 248 px rail, so a right anchor pushed its left side off screen.
-    <div className="absolute left-0 bottom-[calc(100%+8px)] z-50 w-[280px] rounded-lg border border-border-strong bg-surface p-[14px] shadow-modal">
-      <div className="absolute -bottom-[5px] left-[16px] h-[9px] w-[9px] rotate-45 border-b border-r border-border-strong bg-surface" />
+    <div
+      data-update-popover=""
+      className="absolute left-0 bottom-[calc(100%+8px)] z-50 w-[280px] rounded-lg border border-border-strong bg-surface p-[14px] shadow-modal"
+    >
+      <div
+        data-popover-arrow=""
+        className="absolute -bottom-[5px] left-[16px] h-[9px] w-[9px] rotate-45 border-b border-r border-border-strong bg-surface"
+      />
       <div className="flex items-center gap-[8px]">
         <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-accent" />
         <span className="text-[12.5px] font-bold text-txt-bright">Update available · {shortHash}</span>
@@ -32,22 +38,12 @@ export function UpdatePopover({ status, applying, onSeeWhatsNew, onLater, onUpda
         </button>
       </div>
       <div className="mt-[10px] flex justify-end gap-[8px]">
-        <button
-          type="button"
-          onClick={onLater}
-          disabled={applying}
-          className={`${btnGhost} px-[12px] py-[6px] text-[11.5px]`}
-        >
+        <Button variant="ghost" onClick={onLater} disabled={applying} className="px-[12px] py-[6px] text-[11.5px]">
           Later
-        </button>
-        <button
-          type="button"
-          onClick={onUpdateNow}
-          disabled={applying}
-          className={`${btnPrimary} px-[12px] py-[6px] text-[11.5px]`}
-        >
+        </Button>
+        <Button variant="primary" onClick={onUpdateNow} disabled={applying} className="px-[12px] py-[6px] text-[11.5px]">
           {applying ? "Updating..." : "Update now"}
-        </button>
+        </Button>
       </div>
     </div>
   );

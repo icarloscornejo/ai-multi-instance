@@ -70,7 +70,7 @@ const CONFIG: DashboardConfig = {
   configured: true,
 };
 
-const UPDATE_STATUS: UpdateStatus = {
+export const UPDATE_STATUS: UpdateStatus = {
   startedAtCommit: "aaaaaaa",
   currentCommit: "aaaaaaa",
   remoteCommit: "aaaaaaa",
@@ -254,3 +254,114 @@ export async function stubTerminalSocket(page: Page): Promise<SocketStub> {
   );
   return { readyIds, opens };
 }
+
+// ---- Response table for the state specs (states.e2e.ts) ----
+// Registered on top of mockApi, so every key it does not own falls back to the base mocks.
+
+export interface TableReply {
+  status?: number;
+  body?: unknown;
+  // Fails the request at the network level (fetch rejects with a TypeError).
+  abort?: boolean;
+}
+
+export interface ApiTable {
+  // Answers every later request for the key until cleared.
+  set: (key: string, reply: TableReply) => void;
+  // Answers only the next request for the key, ahead of `set`.
+  queue: (key: string, reply: TableReply) => void;
+  // Stops answering the key, so it falls back to the base mock.
+  clear: (key: string) => void;
+  // Parks the next request for the key until release() is called.
+  hold: (key: string) => { release: (reply: TableReply) => void };
+  calls: (key: string) => number;
+}
+
+export async function installApiTable(page: Page): Promise<ApiTable> {
+  const sticky = new Map<string, TableReply>();
+  const queued = new Map<string, TableReply[]>();
+  const holds = new Map<string, Promise<TableReply>>();
+  const callCounts = new Map<string, number>();
+
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    async (route) => {
+      const request = route.request();
+      const key = `${request.method()} ${new URL(request.url()).pathname}`;
+      const owned: boolean = sticky.has(key) || (queued.get(key)?.length ?? 0) > 0 || holds.has(key);
+      if (!owned) {
+        return route.fallback();
+      }
+      callCounts.set(key, (callCounts.get(key) ?? 0) + 1);
+      let reply: TableReply | undefined;
+      const held = holds.get(key);
+      if (held !== undefined) {
+        holds.delete(key);
+        reply = await held;
+      } else {
+        reply = queued.get(key)?.shift() ?? sticky.get(key);
+      }
+      if (reply === undefined) {
+        return route.fallback();
+      }
+      if (reply.abort === true) {
+        return route.abort("failed");
+      }
+      return json(route, reply.body ?? {}, reply.status ?? 200);
+    },
+  );
+
+  return {
+    set: (key, reply) => void sticky.set(key, reply),
+    queue: (key, reply) => void queued.set(key, [...(queued.get(key) ?? []), reply]),
+    clear: (key) => {
+      sticky.delete(key);
+      queued.delete(key);
+    },
+    hold: (key) => {
+      let release: (reply: TableReply) => void = () => undefined;
+      holds.set(key, new Promise<TableReply>((resolve) => (release = resolve)));
+      return { release: (reply) => release(reply) };
+    },
+    calls: (key) => callCounts.get(key) ?? 0,
+  };
+}
+
+export const REMOTE_COMMIT = "bbbbbbb1234567890abcdef1234567890abcdef0";
+
+export function makeUpdateStatus(overrides: Partial<UpdateStatus> = {}): UpdateStatus {
+  return { ...UPDATE_STATUS, ...overrides };
+}
+
+const CHANGELOG = [
+  { hash: "c91aa20aaaa", shortHash: "c91aa20", date: "2026-03-01", subject: "Add provider status improvements" },
+  { hash: "fa418a3bbbb", shortHash: "fa418a3", date: "2026-02-28", subject: "Improve mobile terminal chrome" },
+  { hash: "311cdb7cccc", shortHash: "311cdb7", date: "2026-02-27", subject: "Fix update polling state" },
+];
+
+export const UPDATE_STATES = {
+  current: makeUpdateStatus(),
+  available: makeUpdateStatus({ updateAvailable: true, remoteCommit: REMOTE_COMMIT, remoteSubject: "Add provider status improvements", changelog: CHANGELOG }),
+  restart: makeUpdateStatus({ pendingRestart: true, restartKind: "auto", remoteCommit: REMOTE_COMMIT }),
+  blocked: makeUpdateStatus({ updateAvailable: true, remoteCommit: REMOTE_COMMIT, changelog: CHANGELOG, blockedReason: "Local changes prevent updating." }),
+  diverged: makeUpdateStatus({
+    diverged: true,
+    remoteCommit: REMOTE_COMMIT,
+    blockedReason: "Local commits have diverged from origin/main.",
+    resetLosesWork: true,
+    localOnlyCommits: [
+      { hash: "d1d1d1d1111", shortHash: "d1d1d1d", date: "2026-03-01", subject: "Local experiment" },
+      { hash: "e2e2e2e2222", shortHash: "e2e2e2e", date: "2026-02-28", subject: "Draft of a new panel" },
+    ],
+  }),
+} as const;
+
+// What the banner needs to show up on first load, before the modal's own check runs.
+export const REQUIRED_BLOCKED = makeUpdateStatus({
+  updateAvailable: true,
+  requiredUpdate: true,
+  remoteCommit: REMOTE_COMMIT,
+  changelog: CHANGELOG,
+  blockedReason: "Local changes prevent updating.",
+});
+export const REQUIRED_OPEN = makeUpdateStatus({ updateAvailable: true, requiredUpdate: true, remoteCommit: REMOTE_COMMIT, changelog: CHANGELOG });
