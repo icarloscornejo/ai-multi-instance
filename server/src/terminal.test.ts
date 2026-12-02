@@ -630,6 +630,86 @@ describe("initializeInstanceSession (onSessionCreated hook)", () => {
   });
 });
 
+// An orchestrator's credentials reach the session before anything is saved: a registered
+// orchestrator whose session lost its token cannot be repaired later (only the hash is kept).
+describe("initializeInstanceSession (extra environment)", () => {
+  const credentials: Record<string, string> = { MI_URL: "http://127.0.0.1:3001/api", MI_TOKEN: "t".repeat(64), MI_INSTANCE_ID: "abc123" };
+
+  it("sets the variables right after createSession and persists only after the launch is prepared", async () => {
+    const calls: string[] = [];
+    vi.mocked(tmux.createSession).mockImplementation(async () => {
+      calls.push("createSession");
+    });
+    vi.mocked(tmux.setSessionEnvironment).mockImplementation(async (_session, name) => {
+      calls.push(`env:${name}`);
+    });
+    vi.mocked(tmux.markSessionLaunching).mockImplementation(async () => {
+      calls.push("markSessionLaunching");
+    });
+    vi.mocked(tmux.waitForChannelSignal).mockResolvedValue(false);
+    vi.mocked(tmux.sendCommandToSession).mockImplementation(async () => {
+      calls.push("sendCommandToSession");
+    });
+
+    await initializeInstanceSession(
+      makeInstance({ shellOnly: false }),
+      async () => {
+        calls.push("hook");
+      },
+      undefined,
+      credentials
+    );
+
+    expect(calls.slice(0, 4)).toEqual(["createSession", "env:MI_URL", "env:MI_TOKEN", "env:MI_INSTANCE_ID"]);
+    expect(calls.indexOf("hook")).toBeGreaterThan(calls.indexOf("markSessionLaunching"));
+    expect(calls.indexOf("hook")).toBeLessThan(calls.indexOf("sendCommandToSession"));
+  });
+
+  it("kills the session and never persists when a variable cannot be set, without leaking the token", async () => {
+    vi.mocked(tmux.createSession).mockResolvedValue(undefined);
+    vi.mocked(tmux.isDuplicateSessionError).mockReturnValue(false);
+    vi.mocked(tmux.setSessionEnvironment).mockImplementation(async (_session, name, value) => {
+      if (name === "MI_TOKEN") throw new Error(`tmux set-environment MI_TOKEN ${value} failed`);
+    });
+    const hook = vi.fn(async () => {});
+
+    const failure = await initializeInstanceSession(makeInstance({ shellOnly: false }), hook, undefined, credentials).catch(
+      (error: Error) => error
+    );
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).not.toContain(credentials.MI_TOKEN);
+    expect(hook).not.toHaveBeenCalled();
+    expect(tmux.killSession).toHaveBeenCalledWith("ccdash-abc123");
+    expect(tmux.sendCommandToSession).not.toHaveBeenCalled();
+  });
+
+  it("kills the session and never persists when a later preparation step fails", async () => {
+    vi.mocked(tmux.createSession).mockResolvedValue(undefined);
+    vi.mocked(tmux.isDuplicateSessionError).mockReturnValue(false);
+    vi.mocked(tmux.setSessionEnvironment).mockResolvedValue(undefined);
+    vi.mocked(tmux.markSessionLaunching).mockRejectedValue(new Error("marker failed"));
+    const hook = vi.fn(async () => {});
+
+    await expect(initializeInstanceSession(makeInstance({ shellOnly: false }), hook, undefined, credentials)).rejects.toThrow("marker failed");
+    expect(hook).not.toHaveBeenCalled();
+    expect(tmux.killSession).toHaveBeenCalledWith("ccdash-abc123");
+  });
+
+  it("keeps the session when the hook already ran and the loader send fails", async () => {
+    vi.mocked(tmux.createSession).mockResolvedValue(undefined);
+    vi.mocked(tmux.setSessionEnvironment).mockResolvedValue(undefined);
+    vi.mocked(tmux.markSessionLaunching).mockResolvedValue(undefined);
+    vi.mocked(tmux.waitForChannelSignal).mockResolvedValue(false);
+    vi.mocked(tmux.sendCommandToSession).mockRejectedValueOnce(new Error("tmux command timed out"));
+    const hook = vi.fn(async () => {});
+
+    await expect(initializeInstanceSession(makeInstance({ shellOnly: false }), hook, undefined, credentials)).rejects.toThrow("timed out");
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(tmux.killSession).not.toHaveBeenCalled();
+  });
+});
+
 describe("validateTerminalSize", () => {
   it("accepts ordinary positive integer dimensions", () => {
     expect(validateTerminalSize(120, 32)).toEqual({ cols: 120, rows: 32 });

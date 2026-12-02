@@ -36,6 +36,23 @@ _ail_channel_raw="$(tmux show-environment AI_LAUNCH_READY_CHANNEL 2>/dev/null)"
 tmux set-environment -u AI_LAUNCH_COMMAND 2>/dev/null
 tmux set-environment -u AI_LAUNCH_READY_CHANNEL 2>/dev/null
 
+# An orchestrator's credentials: exported into this shell, then removed from the tmux environment
+# so they do not sit there. Exported only when tmux still had them: Restart sources this file
+# again after they were cleared and must keep the values the shell already holds. Done before the
+# early return below so a failed launch cannot leave the token behind, and with tracing off so
+# `set -x` never prints it.
+_ail_xtrace=0
+case "$-" in *x*) _ail_xtrace=1; set +x ;; esac
+for _ail_name in MI_URL MI_TOKEN MI_INSTANCE_ID; do
+  _ail_line="$(tmux show-environment "$_ail_name" 2>/dev/null)"
+  case "$_ail_line" in
+    "$_ail_name="*) export "$_ail_name=${_ail_line#"$_ail_name="}" ;;
+  esac
+  tmux set-environment -u "$_ail_name" 2>/dev/null
+done
+if [ "$_ail_xtrace" = 1 ]; then set -x; fi
+unset _ail_name _ail_line _ail_xtrace
+
 case "$_ail_raw" in
   AI_LAUNCH_COMMAND=*)
     _ail_launch_command="${_ail_raw#AI_LAUNCH_COMMAND=}"

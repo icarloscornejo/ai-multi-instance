@@ -23,6 +23,13 @@ import {
   verifyTrustedDeviceToken,
 } from "./auth";
 import { clearAgentReadiness, getReadyChannel } from "./agentReadiness";
+import {
+  createOrchestratorToken,
+  orchestratorBaseUrl,
+  parseOrchestratorConfig,
+  publicInstance,
+  requireOrchestratorToken,
+} from "./orchestrator";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
 import { PASTED_IMAGE_EXTENSIONS, savePastedImage } from "./pastedImages";
@@ -68,6 +75,7 @@ import type {
   CreateInstancePayload,
   DashboardState,
   InstanceRecord,
+  OrchestratorConfig,
   StaleBranchesResponse,
   UpdateInstancePayload,
 } from "./types";
@@ -771,7 +779,15 @@ apiRouter.post(
   })
 );
 
-apiRouter.use(requireAuth);
+// Only requests that passed requireOrchestratorToken (locals.orchestrator) skip the password.
+apiRouter.use("/orchestrator/children", requireOrchestratorToken);
+apiRouter.use((request: Request, response: Response, next: NextFunction): void => {
+  if (response.locals.orchestrator !== undefined) {
+    next();
+    return;
+  }
+  requireAuth(request, response, next);
+});
 
 // Killswitch: rotating the signing secret invalidates every cookie and, through the listener
 // registered in index.ts, cuts the open terminal sockets. The caller gets a fresh cookie so the
@@ -1163,7 +1179,7 @@ apiRouter.get(
   "/instances",
   wrapAsync(async (_request, response) => {
     const state: DashboardState = await loadState();
-    response.json(state.instances);
+    response.json(state.instances.map(publicInstance));
   })
 );
 
@@ -1311,6 +1327,22 @@ apiRouter.post(
       return;
     }
 
+    // An orchestrator is only ever marked here, at creation: the store refuses to change it later.
+    let orchestratorSetup: { config: OrchestratorConfig; baseUrl: string } | undefined;
+    if (payload.orchestrator !== undefined) {
+      const orchestratorConfig: OrchestratorConfig | null = parseOrchestratorConfig(payload.orchestrator);
+      if (shellOnly || orchestratorConfig === null) {
+        response.status(400).json({ error: "Provide a valid orchestrator config, and an agent instead of a shell." });
+        return;
+      }
+      const baseUrl: string | null = orchestratorBaseUrl();
+      if (baseUrl === null) {
+        response.status(409).json({ error: "MI is not listening on a local address, which an orchestrator needs." });
+        return;
+      }
+      orchestratorSetup = { config: orchestratorConfig, baseUrl };
+    }
+
     // A short id can collide with an existing instance, whose DELETE may be holding that
     // session's lock while it waits for the worktree-ops lock this request is about to take;
     // drawing a fresh id against the current state closes that cycle for every instance that
@@ -1342,6 +1374,14 @@ apiRouter.post(
       createdAt: new Date().toISOString(),
       ...(shellOnly ? { shellOnly: true } : {}),
     };
+    // The token goes to the session environment and nowhere else; the record keeps only its hash.
+    let orchestratorEnvironment: Record<string, string> | undefined;
+    if (orchestratorSetup !== undefined) {
+      const { token, tokenHash } = createOrchestratorToken();
+      instance.orchestrator = { config: orchestratorSetup.config };
+      instance.tokenHash = tokenHash;
+      orchestratorEnvironment = { MI_URL: orchestratorSetup.baseUrl, MI_TOKEN: token, MI_INSTANCE_ID: instance.id };
+    }
 
     const resumeKey: string = sessionKeyFor(provider, locationPath, requestedLabel);
     let resumeSessionId: string | undefined =
@@ -1563,7 +1603,8 @@ apiRouter.post(
               } else {
                 progress.stepDone(step);
               }
-            }
+            },
+            orchestratorEnvironment
           )
         );
       } catch (error) {
@@ -1581,7 +1622,7 @@ apiRouter.post(
         );
       }
 
-      progress.done(instance);
+      progress.done(publicInstance(instance));
     } catch (error) {
       // A failure with no more specific handler (writeSessionSnapshot, an unexpected throw).
       // Never rethrow: headers are already sent.
@@ -1625,7 +1666,7 @@ apiRouter.put(
       response.status(400).json({ error: "The order must include exactly the current instance ids." });
       return;
     }
-    response.json(outcome);
+    response.json(outcome.map(publicInstance));
   })
 );
 
@@ -1705,7 +1746,7 @@ apiRouter.patch(
       response.status(outcome.errorStatus).json({ error: outcome.error });
       return;
     }
-    response.json(outcome.instance);
+    response.json(publicInstance(outcome.instance));
   })
 );
 
@@ -1913,6 +1954,13 @@ apiRouter.delete(
           return { result: { removedByThisRequest: false, shared: false } };
         }
         draft.instances = draft.instances.filter((candidate) => candidate.id !== instanceId);
+        // The children of a deleted orchestrator become normal instances in the same save: a
+        // parentId pointing at nothing would make the registry invalid.
+        if (current.orchestrator !== undefined) {
+          for (const child of draft.instances) {
+            if (child.parentId === instanceId) delete child.parentId;
+          }
+        }
         // Another instance at, or inside, the worktree folder still needs it.
         const shared: boolean = draft.instances.some((other) => isSameOrInside(current.locationPath, other.locationPath));
         return { result: { removedByThisRequest: true, shared }, nextState: draft };

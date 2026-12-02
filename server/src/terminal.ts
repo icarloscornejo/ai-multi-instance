@@ -399,7 +399,9 @@ function watchForAgentReady(instance: InstanceRecord, channelName: string): void
 export async function initializeInstanceSession(
   instance: InstanceRecord,
   onSessionCreated?: () => Promise<void>,
-  onProgress?: (step: SessionProgressStep, phase: "start" | "done") => void
+  onProgress?: (step: SessionProgressStep, phase: "start" | "done") => void,
+  // Orchestrator credentials; the persist hook then runs late, so a failed env set saves nothing.
+  extraEnvironment?: Record<string, string>
 ): Promise<void> {
   const reportProgress = (step: SessionProgressStep, phase: "start" | "done"): void => {
     try {
@@ -408,13 +410,27 @@ export async function initializeInstanceSession(
       // A progress sink failure must never interrupt initialization - see the note above.
     }
   };
+  if (extraEnvironment !== undefined && instance.shellOnly === true) {
+    // The late persist only exists on the agent launch path; a shell would never be saved.
+    throw new Error("A shell-only session cannot carry orchestrator credentials");
+  }
   let launchMayHaveBeenApplied = false;
   try {
     reportProgress("create-session", "start");
     await createSession(instance.tmuxSession, instance.locationPath);
     reportProgress("create-session", "done");
-    if (onSessionCreated !== undefined) {
-      await onSessionCreated();
+    if (extraEnvironment !== undefined) {
+      for (const [name, value] of Object.entries(extraEnvironment)) {
+        try {
+          await setSessionEnvironment(instance.tmuxSession, name, value);
+        } catch {
+          // A tmux failure can echo the command line, which holds the value.
+          throw new Error(`Could not set ${name} in the session`);
+        }
+      }
+    }
+    if (extraEnvironment === undefined) {
+      await onSessionCreated?.();
     }
     const channelName: string = buildReadyChannelName(instance);
     await setSessionEnvironment(instance.tmuxSession, READY_CHANNEL_ENV_NAME, channelName);
@@ -430,6 +446,7 @@ export async function initializeInstanceSession(
         buildLaunchCommand(instance, { resumeSessionId: instance.sessionId ?? undefined })
       );
       await markSessionLaunching(instance.tmuxSession);
+      if (extraEnvironment !== undefined) await onSessionCreated?.();
       launchMayHaveBeenApplied = true;
       // Started before sendCommandToSession, not after - see watchForAgentReady's own comment.
       watchForAgentReady(instance, channelName);

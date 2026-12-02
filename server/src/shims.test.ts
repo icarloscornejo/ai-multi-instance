@@ -188,4 +188,56 @@ describe("instance loader", () => {
     });
     expect(result.stdout.trim().split(":")[0]).toBe(shimsDirectory);
   });
+
+  // A tmux stand-in: show-environment answers from FAKE_TMUX_<NAME>, set-environment -u is logged.
+  async function makeFakeTmux(): Promise<{ directory: string; logFile: string }> {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "ai-mi-loader-"));
+    temporaryDirectories.push(directory);
+    const logFile = path.join(directory, "tmux.log");
+    const script = [
+      "#!/bin/sh",
+      'case "$1" in',
+      '  show-environment) eval "value=\\${FAKE_TMUX_$2-__unset__}"; if [ "$value" = "__unset__" ]; then echo "-$2"; else echo "$2=$value"; fi ;;',
+      '  set-environment) echo "$3" >> "$FAKE_TMUX_LOG" ;;',
+      "esac",
+      "",
+    ].join("\n");
+    await fs.writeFile(path.join(directory, "tmux"), script);
+    await fs.chmod(path.join(directory, "tmux"), 0o755);
+    return { directory, logFile };
+  }
+
+  function sourceLoader(shell: string, preamble: string, fake: { directory: string; logFile: string }, env: Record<string, string>) {
+    return spawnSync(shell, ["-c", `${preamble}\nsource '${loader}' >/dev/null; sh -c 'printf "%s\\n%s\\n%s\\n" "$MI_URL" "$MI_TOKEN" "$MI_INSTANCE_ID"'`], {
+      encoding: "utf8",
+      env: { PATH: `${fake.directory}:/usr/bin:/bin`, HOME: os.tmpdir(), FAKE_TMUX_LOG: fake.logFile, ...env },
+    });
+  }
+
+  it.each(["bash", "zsh"])("exports the orchestrator credentials under %s and clears them from tmux, even with no launch command", async (shell) => {
+    const fake = await makeFakeTmux();
+    // A value with "=" and a space, to prove the loader keeps everything after the first "=".
+    const awkwardValue = "va=lue with space";
+    const result = sourceLoader(shell, "", fake, {
+      FAKE_TMUX_MI_URL: "http://127.0.0.1:3001/api",
+      FAKE_TMUX_MI_TOKEN: awkwardValue,
+      FAKE_TMUX_MI_INSTANCE_ID: "abc123",
+    });
+    expect(result.stdout.trim().split("\n")).toEqual(["http://127.0.0.1:3001/api", awkwardValue, "abc123"]);
+    const cleared = (await fs.readFile(fake.logFile, "utf8")).split("\n");
+    expect(cleared).toEqual(expect.arrayContaining(["MI_URL", "MI_TOKEN", "MI_INSTANCE_ID"]));
+  });
+
+  it.each(["bash", "zsh"])("keeps the values already in the shell when it is sourced again with nothing in tmux (%s)", async (shell) => {
+    const fake = await makeFakeTmux();
+    const result = sourceLoader(shell, "export MI_URL=old-url MI_TOKEN=old-token MI_INSTANCE_ID=old-id", fake, {});
+    expect(result.stdout.trim().split("\n")).toEqual(["old-url", "old-token", "old-id"]);
+  });
+
+  it("does not show the token in a shell trace", async () => {
+    const fake = await makeFakeTmux();
+    const traced = "traced-canary-value";
+    const result = sourceLoader("bash", "set -x", fake, { FAKE_TMUX_MI_TOKEN: traced });
+    expect(result.stderr).not.toContain(traced);
+  });
 });

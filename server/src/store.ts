@@ -148,7 +148,7 @@ function isNonEmptyString(value: unknown): boolean {
   return typeof value === "string" && value !== "";
 }
 
-function isValidOrchestrator(value: unknown): boolean {
+export function isValidOrchestrator(value: unknown): boolean {
   if (!isPlainObject(value) || !isPlainObject(value.config)) return false;
   const config: Record<string, unknown> = value.config;
   return (

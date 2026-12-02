@@ -79,6 +79,8 @@ export interface CreateInstancePayload {
   branchAction?: BranchAction;
   shellOnly?: boolean;
   resumeSession?: boolean;
+  // Present only at creation: marks the new instance as an orchestrator. Unset keys take the defaults.
+  orchestrator?: { config?: Partial<OrchestratorConfig> };
 }
 
 export interface LocationInfo {
