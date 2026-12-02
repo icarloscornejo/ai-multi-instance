@@ -1412,6 +1412,18 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     terminalRef.current?.scrollToBottom();
   }, []);
 
+  const zoomButtonClassName: string = `${isMobile ? "h-[36px] w-[36px] text-[12px] text-txt-secondary" : "h-[22px] w-[22px] text-[10px] text-txt-dim"} rounded-[5px] border border-border font-bold hover:text-txt-secondary`;
+  const zoomButtons = (
+    <>
+      <button type="button" onClick={() => applyZoom(-1)} title="Decrease text size (Cmd -)" className={zoomButtonClassName}>
+        A-
+      </button>
+      <button type="button" onClick={() => applyZoom(1)} title="Increase text size (Cmd +)" className={zoomButtonClassName}>
+        A+
+      </button>
+    </>
+  );
+
   return (
     <div className={`flex-1 min-h-0 flex-col ${visible ? "flex" : "hidden"}`}>
       <div
@@ -1473,25 +1485,15 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
             ↓
           </button>
         )}
-        <div className="absolute bottom-[12px] right-[14px] z-10 flex gap-[6px]">
-          <button
-            type="button"
-            onClick={() => applyZoom(-1)}
-            title="Decrease text size (Cmd -)"
-            className="h-[22px] w-[22px] rounded-[5px] border border-border text-[10px] font-bold text-txt-dim hover:text-txt-secondary"
-          >
-            A-
-          </button>
-          <button
-            type="button"
-            onClick={() => applyZoom(1)}
-            title="Increase text size (Cmd +)"
-            className="h-[22px] w-[22px] rounded-[5px] border border-border text-[10px] font-bold text-txt-dim hover:text-txt-secondary"
-          >
-            A+
-          </button>
-        </div>
+        {!isMobile && <div className="absolute bottom-[12px] right-[14px] z-10 flex gap-[6px]">{zoomButtons}</div>}
       </div>
+      {/* On a phone the zoom buttons get their own row under xterm instead of floating over its
+          last lines, where the agent's input sits. */}
+      {isMobile && (
+        <div className="flex h-[44px] shrink-0 items-center justify-end gap-[6px] px-[14px]" style={{ background: terminalThemesByMode[theme].background }}>
+          {zoomButtons}
+        </div>
+      )}
     </div>
   );
 });

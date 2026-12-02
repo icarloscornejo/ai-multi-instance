@@ -23,6 +23,7 @@ type Screen =
   | "empty"
   | "mobile-home"
   | "mobile-terminal"
+  | "mobile-settings-sheet"
   | "setup"
   | "settings"
   | "new-instance";
@@ -99,6 +100,7 @@ const SCREENS: Record<Screen, ScreenSpec> = {
     open: async (page) => {
       await expect(page.getByText("Waiting")).toBeVisible();
       await expect(page.getByText("Working").first()).toBeVisible();
+      await waitForCardData(page);
     },
   },
   "mobile-terminal": {
@@ -121,6 +123,18 @@ const SCREENS: Record<Screen, ScreenSpec> = {
       await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
       // Appearance is a Settings-only section.
       await expect(page.getByRole("group", { name: "Appearance" })).toHaveCount(0);
+    },
+  },
+  "mobile-settings-sheet": {
+    scenario: "app",
+    applies: isMobileWidth,
+    // A mask would be painted over the sheet, so the terminal behind it is hidden instead.
+    hideTerminal: true,
+    open: async (page, stub) => {
+      await openMobileSettingsSheet(page, stub);
+      const dialog = page.getByRole("dialog", { name: MOBILE_TERMINAL_TARGET });
+      await expect(dialog.getByText("Session cost")).toBeVisible();
+      await expect(dialog.getByText("Tokens")).toBeVisible();
     },
   },
   settings: {
@@ -147,8 +161,11 @@ const SCREENS: Record<Screen, ScreenSpec> = {
   "new-instance": {
     scenario: "app",
     applies: () => true,
-    open: async (page) => {
+    open: async (page, _stub, width) => {
       await waitForMainLoaded(page);
+      if (isMobileWidth(width)) {
+        await waitForCardData(page);
+      }
       await Promise.all([
         page.waitForResponse((response) => response.url().includes("/api/locations/branches")),
         page.getByTitle("New instance").click(),
@@ -157,6 +174,18 @@ const SCREENS: Record<Screen, ScreenSpec> = {
     },
   },
 };
+
+// Every home card has loaded its branch (all five) and its cost (the four with an agent).
+async function waitForCardData(page: Page): Promise<void> {
+  await expect(page.getByText("feature/checkout")).toHaveCount(INSTANCES.length);
+  await expect(page.getByText("$1.32")).toHaveCount(INSTANCES.length - 1);
+}
+
+async function openMobileSettingsSheet(page: Page, stub: SocketStub): Promise<void> {
+  await openMobileTerminalOnly(page, stub);
+  await page.getByTitle("More").click();
+  await page.getByRole("button", { name: "Instance settings" }).click();
+}
 
 // The "New instance" control exists on both the desktop rail and the mobile home once loaded.
 async function waitForMainLoaded(page: Page): Promise<void> {
@@ -281,3 +310,101 @@ test("settings recovers from removing the last location", async ({ page }) => {
   await page.getByRole("button", { name: "Add your first location" }).click();
   await expect(page.getByRole("heading", { name: "Locations" })).toBeVisible();
 });
+
+const TOUCH_TARGET_PX = 36;
+const PHONE_VIEWPORTS = VIEWPORTS.filter((viewport) => viewport.width <= 400);
+
+async function openPhoneApp(page: Page, viewport: { width: number; height: number }): Promise<{ stub: SocketStub }> {
+  await page.setViewportSize(viewport);
+  await page.clock.setFixedTime(FIXED_ISO);
+  await mockApi(page, "app");
+  const stub = await stubTerminalSocket(page);
+  return { stub };
+}
+
+async function sizeOf(locator: ReturnType<Page["locator"]>): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await locator.boundingBox();
+  if (box === null) {
+    throw new Error("element has no bounding box");
+  }
+  return box;
+}
+
+for (const viewport of PHONE_VIEWPORTS) {
+  test.describe(`phone behavior ${viewport.width}x${viewport.height}`, () => {
+    test("home cards are tall enough, show cost and branch, waiting first", async ({ page }) => {
+      await openPhoneApp(page, viewport);
+      await page.goto("/");
+      await waitForCardData(page);
+      const cards = page.locator("button", { hasText: "Working" }).or(page.locator("button", { hasText: "Waiting" }));
+      const firstCard = page.locator("button", { hasText: "Waiting" });
+      for (const card of await cards.all()) {
+        expect((await sizeOf(card)).height).toBeGreaterThanOrEqual(74);
+      }
+      await expect(firstCard).toContainText("api-gateway");
+      await expect(firstCard).toContainText("$1.32");
+      await expect(firstCard).toContainText("feature/checkout");
+    });
+
+    test("terminal controls are touch sized and the keyboard does not cover the key bar", async ({ page }) => {
+      const { stub } = await openPhoneApp(page, viewport);
+      // The real keyboard shrinks window.visualViewport, not the layout viewport, so the test
+      // stands in a visualViewport it can resize.
+      await page.addInitScript(() => {
+        const fakeViewport = Object.assign(new EventTarget(), { height: window.innerHeight });
+        Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fakeViewport });
+        (window as unknown as { fakeViewport: typeof fakeViewport }).fakeViewport = fakeViewport;
+      });
+      await page.goto("/");
+      await openMobileTerminalOnly(page, stub);
+
+      for (const title of ["Back", "Switch instance", "More"]) {
+        const box = await sizeOf(page.getByTitle(title));
+        expect(box.width, `${title} width`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
+        expect(box.height, `${title} height`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
+      }
+      const zoomOut = page.getByTitle("Decrease text size (Cmd -)").filter({ visible: true });
+      const zoomIn = page.getByTitle("Increase text size (Cmd +)").filter({ visible: true });
+      for (const control of [zoomOut, zoomIn]) {
+        const box = await sizeOf(control);
+        expect(box.width).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
+        expect(box.height).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
+      }
+      await expect(page.getByTitle("Escape")).toBeVisible();
+
+      const xtermBox = await sizeOf(page.locator(".xterm").filter({ visible: true }));
+      expect((await sizeOf(zoomOut)).y, "A- must sit below the xterm rows").toBeGreaterThanOrEqual(xtermBox.y + xtermBox.height - 1);
+
+      const keyboardHeight = 300;
+      const visibleHeight = viewport.height - keyboardHeight;
+      await page.evaluate((height) => {
+        const fakeViewport = (window as unknown as { fakeViewport: EventTarget & { height: number } }).fakeViewport;
+        fakeViewport.height = height;
+        fakeViewport.dispatchEvent(new Event("resize"));
+      }, visibleHeight);
+      await expect(page.locator(".h-dvh-full")).toHaveCSS("height", `${visibleHeight}px`);
+      const keyBox = await sizeOf(page.getByTitle("Escape"));
+      expect(keyBox.y + keyBox.height, "key bar bottom").toBeLessThanOrEqual(visibleHeight);
+      expect((await sizeOf(page.getByTitle("Back"))).y, "header stays on screen").toBeGreaterThanOrEqual(0);
+    });
+
+    test("settings sheet has the desktop inspector sections", async ({ page }) => {
+      const { stub } = await openPhoneApp(page, viewport);
+      await page.goto("/");
+      await openMobileSettingsSheet(page, stub);
+      const dialog = page.getByRole("dialog", { name: MOBILE_TERMINAL_TARGET });
+      for (const section of ["Location", "Provider", "Branch", "Model", "Effort", "Tokens", "Session cost", "5H LIMIT", "7D LIMIT"]) {
+        await expect(dialog.getByText(section, { exact: true }), section).toBeVisible();
+      }
+      await expect(dialog.getByRole("button", { name: /Restart session/ })).toBeVisible();
+      await expect(dialog.getByLabel("Label")).toHaveValue(MOBILE_TERMINAL_TARGET);
+    });
+  });
+}
+
+async function openMobileTerminalOnly(page: Page, stub: SocketStub): Promise<void> {
+  await expect(page.getByText("Waiting")).toBeVisible();
+  await page.getByText(MOBILE_TERMINAL_TARGET, { exact: true }).click();
+  await expect(page.getByTitle("Back")).toBeVisible();
+  await expect.poll(() => stub.readyIds.has(INSTANCES[1].id)).toBe(true);
+}

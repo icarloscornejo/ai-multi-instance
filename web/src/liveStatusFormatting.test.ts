@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeLiveStatus, formatAge, formatReview, formatUpstream, upstreamFor } from "./liveStatusFormatting";
+import { describeLiveStatus, formatAge, formatReview, formatUpstream, upstreamFor, usageLine } from "./liveStatusFormatting";
 import type { BranchUpstream, LiveStatus } from "./types";
 
 const NOW = Date.parse("2026-10-25T22:30:00Z");
@@ -8,6 +8,31 @@ const nowSeconds = NOW / 1000;
 function status(overrides: Partial<LiveStatus> = {}): LiveStatus {
   return { available: true, provider: "claude", updatedAt: "2026-10-25T22:29:30Z", ...overrides };
 }
+
+describe("usageLine", () => {
+  it("shows the session cost, which wins over tokens", () => {
+    expect(usageLine(status({ sessionCostUsd: 1.321, inputTokens: 120000, outputTokens: 18000 }))).toBe("$1.32");
+  });
+
+  it("keeps a received zero cost", () => {
+    expect(usageLine(status({ sessionCostUsd: 0 }))).toBe("$0.00");
+  });
+
+  it("falls back to both token counts", () => {
+    expect(usageLine(status({ inputTokens: 120000, outputTokens: 18000 }))).toBe("↓120k ↑18k");
+  });
+
+  it("shows a single token count when only one is known", () => {
+    expect(usageLine(status({ inputTokens: 1500 }))).toBe("↓1.5k");
+    expect(usageLine(status({ outputTokens: 900 }))).toBe("↑900");
+  });
+
+  it("has no line when there is no usage data", () => {
+    expect(usageLine(status())).toBeNull();
+    expect(usageLine({ available: false, reason: "no-agent" })).toBeNull();
+    expect(usageLine(null)).toBeNull();
+  });
+});
 
 describe("formatAge", () => {
   it("scales seconds, minutes, hours and days", () => {

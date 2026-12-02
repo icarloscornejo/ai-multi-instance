@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { api } from "../api";
 import type { AgentState, Instance } from "../types";
 import { agentStateLabel, agentStateTone } from "../agentState";
+import { usageLine } from "../liveStatusFormatting";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
 import { worktreeLabel } from "../worktreeLabel";
 
@@ -17,10 +18,6 @@ const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 
 interface InstanceCardProps {
   instance: Instance;
-  // Only the first row in the list carries the active bar in the approved mock
-  // (11-main-mobile.html): it stands in for "most recently opened" since mobile has no
-  // persistent tab selection the way desktop does.
-  isFirst: boolean;
   agentState?: AgentState;
   prEventsPending?: number;
   prEventsProvider?: "gitlab";
@@ -28,16 +25,18 @@ interface InstanceCardProps {
   onLongPress: () => void;
 }
 
-export function InstanceCard({ instance, isFirst, agentState, prEventsPending, prEventsProvider, onOpen, onLongPress }: InstanceCardProps) {
+export function InstanceCard({ instance, agentState, prEventsPending, prEventsProvider, onOpen, onLongPress }: InstanceCardProps) {
   const worktreeInfo = worktreeLabel(instance);
   const prBadge: string | null = prEventsBadgeText(prEventsPending);
   const [branch, setBranch] = useState<string | null>(null);
+  const [usage, setUsage] = useState<string | null>(null);
   const pressTimerRef = useRef<number | null>(null);
   const pressStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef<boolean>(false);
 
-  // One-shot lookup, not polled: the card just needs the branch at a glance,
-  // not live status (that lives in the desktop Sidebar / future settings sheet)
+  // One-shot lookups, not polled: the card just needs the branch and the usage at a glance
+  // (live status lives in the settings sheet). Independent on purpose: a failed usage lookup
+  // must not take the branch with it, and the branch keeps coming from the pane's own git.
   useEffect(() => {
     let cancelled: boolean = false;
     api
@@ -45,6 +44,14 @@ export function InstanceCard({ instance, isFirst, agentState, prEventsPending, p
       .then((result) => {
         if (!cancelled) {
           setBranch(result.branch ?? null);
+        }
+      })
+      .catch(() => undefined);
+    api
+      .getInstanceLiveStatus(instance.id)
+      .then((result) => {
+        if (!cancelled) {
+          setUsage(usageLine(result));
         }
       })
       .catch(() => undefined);
@@ -94,19 +101,19 @@ export function InstanceCard({ instance, isFirst, agentState, prEventsPending, p
         }
         onOpen();
       }}
-      className="relative flex w-full items-center gap-[10px] border-b border-border py-[17px] pl-[14px] pr-[8px] text-left active:bg-raised"
+      className="flex min-h-[74px] w-full items-center gap-[10px] rounded-[13px] border border-border bg-surface px-[13px] py-[13px] text-left active:bg-raised"
     >
-      <span className={`absolute bottom-[18px] left-0 top-[18px] w-[3px] rounded-full ${isFirst ? "bg-accent" : "bg-transparent"}`} />
       <div className="min-w-0 flex-1">
         <span className="block truncate text-[15px] font-semibold tracking-[-.015em] text-txt-bright">{instance.label}</span>
         <div className="mt-[5px] flex flex-col gap-[3px]">
-          <span className="text-[11px] text-txt-dim">
+          {branch !== null && <span className="truncate font-mono text-[11px] text-txt-secondary">{branch}</span>}
+          <span className="truncate text-[11px] text-txt-secondary">
+            {usage !== null && <span className="font-mono">{usage} · </span>}
             {PROVIDER_LABELS[instance.provider]}
             {instance.model !== null ? ` · ${instance.model}` : ""}
             {instance.effort !== null ? ` · ${instance.effort}` : ""}
           </span>
-          {branch !== null && <span className="font-mono text-[11px] text-txt-dim">{branch}</span>}
-          {worktreeInfo !== null && <span className="text-[11px] text-txt-dim">Worktree of {worktreeInfo.sourceName}</span>}
+          {worktreeInfo !== null && <span className="truncate text-[11px] text-txt-dim">Worktree of {worktreeInfo.sourceName}</span>}
         </div>
       </div>
       {prBadge !== null && (

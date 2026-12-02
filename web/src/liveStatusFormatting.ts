@@ -28,6 +28,17 @@ export function usagePctColorClass(pct: number): string {
   return "text-diff-added";
 }
 
+// One-line usage for a list card: the session cost when known, otherwise the token counts
+// (same arrows as the inspector), otherwise nothing.
+export function usageLine(liveStatus: LiveStatus | null): string | null {
+  if (liveStatus === null || !liveStatus.available) return null;
+  if (liveStatus.sessionCostUsd !== undefined) return `$${liveStatus.sessionCostUsd.toFixed(2)}`;
+  const parts: string[] = [];
+  if (liveStatus.inputTokens !== undefined) parts.push(`↓${formatCompactNumber(liveStatus.inputTokens)}`);
+  if (liveStatus.outputTokens !== undefined) parts.push(`↑${formatCompactNumber(liveStatus.outputTokens)}`);
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
 export function formatShortResetTime(epochSeconds: number): string {
   return new Date(epochSeconds * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 }

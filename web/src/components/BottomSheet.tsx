@@ -5,10 +5,12 @@ const DISMISS_THRESHOLD_PX = 80;
 
 interface BottomSheetProps {
   onClose: () => void;
+  // Accessible name of the dialog; sheets with a visible title can omit it.
+  label?: string;
   children: ReactNode;
 }
 
-export function BottomSheet({ onClose, children }: BottomSheetProps) {
+export function BottomSheet({ onClose, label, children }: BottomSheetProps) {
   useModalEscapeStack(onClose);
   const [dragOffset, setDragOffset] = useState<number>(0);
   const dragStartYRef = useRef<number | null>(null);
@@ -49,6 +51,7 @@ export function BottomSheet({ onClose, children }: BottomSheetProps) {
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
+        aria-label={label}
         tabIndex={-1}
         className="flex w-full max-w-[520px] flex-col rounded-t-2xl border-t border-border bg-surface pb-safe outline-none"
         style={{ transform: `translateY(${dragOffset}px)`, transition: dragOffset === 0 ? "transform 0.15s ease-out" : "none" }}

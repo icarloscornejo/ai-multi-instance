@@ -43,7 +43,7 @@ export function MobileHome({
         </button>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-[14px] pb-[96px]">
+      <div className="flex flex-1 flex-col gap-[9px] overflow-y-auto px-[14px] pb-[96px]">
         {instances.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-[16px]">
             <span className="text-[14px] text-txt-dim">No active instances</span>
@@ -59,7 +59,6 @@ export function MobileHome({
               agentState={agentStates[instance.id]}
               prEventsPending={prEvents?.[instance.id]?.pending}
               prEventsProvider={prEvents?.[instance.id]?.provider}
-              isFirst={instance.id === instances[0].id}
               onOpen={() => onOpenInstance(instance.id)}
               onLongPress={() => setLongPressedInstance(instance)}
             />

@@ -15,6 +15,9 @@ import { restartBlockReason } from "../restartAction";
 import { PrEventsControl } from "./PrEventsControl";
 import { worktreeLabel } from "../worktreeLabel";
 
+// A deep path must not push its lines past the narrow phone sheet.
+const MAX_TREE_INDENT_DEPTH = 6;
+
 // Splits an absolute path into indented tree lines so long paths read top-to-bottom
 // instead of wrapping mid-word in the narrow sidebar.
 function pathToTreeLines(path: string): { text: string; depth: number }[] {
@@ -44,7 +47,7 @@ interface SidebarProps {
 // Each field sits below a top border except the very first one, matching the approved
 // inspector's rhythm (see 03-main.html's .inspector-section).
 function Section({ children }: { children: ReactNode }) {
-  return <div className="border-t border-border pt-[12px] first:border-t-0 first:pt-0">{children}</div>;
+  return <div className="break-words border-t border-border pt-[12px] first:border-t-0 first:pt-0">{children}</div>;
 }
 
 function Eyebrow({ children }: { children: string }) {
@@ -121,7 +124,9 @@ function CopyButton({ value, title }: { value: string; title: string }) {
   );
 }
 
-export function Sidebar({
+// The inspector's sections, shared by the desktop sidebar and the phone settings sheet so both
+// follow the same rules. The caller supplies the container (and its gap).
+export function InspectorContent({
   instance,
   liveStatus,
   gitBranch,
@@ -131,7 +136,8 @@ export function Sidebar({
   restartPending,
   onRestartRequest,
   prEventsInfo,
-}: SidebarProps) {
+  showHeading = true,
+}: SidebarProps & { showHeading?: boolean }) {
   const restartBlocked: string | null = restartBlockReason(agentState, restartPending);
   const [commandDraft, setCommandDraft] = useState<string>(instance.command);
 
@@ -149,15 +155,15 @@ export function Sidebar({
   const limitsDimmed: string = view.kind === "data" && view.limitsStale ? " opacity-60" : "";
 
   return (
-    <aside className="flex w-[286px] flex-none flex-col gap-[14px] overflow-y-auto border-l border-border bg-surface p-[18px_16px]">
-      <div className="text-[13px] font-bold text-txt-bright">{instance.label}</div>
+    <>
+      {showHeading && <div className="break-words text-[13px] font-bold text-txt-bright">{instance.label}</div>}
 
       <Section>
         <Eyebrow>Location</Eyebrow>
         <div className="flex items-start gap-[8px]">
           <div className="min-w-0 flex-1 font-mono text-[11px] leading-[1.5] text-txt-secondary">
             {pathToTreeLines(instance.locationPath).map((line, index) => (
-              <div key={index} className="break-all" style={{ paddingLeft: line.depth * 10 }}>
+              <div key={index} className="break-all" style={{ paddingLeft: Math.min(line.depth, MAX_TREE_INDENT_DEPTH) * 10 }}>
                 {line.text}
               </div>
             ))}
@@ -361,6 +367,14 @@ export function Sidebar({
       >
         ✕ Delete instance
       </button>
+    </>
+  );
+}
+
+export function Sidebar(props: SidebarProps) {
+  return (
+    <aside className="flex w-[286px] flex-none flex-col gap-[14px] overflow-y-auto border-l border-border bg-surface p-[18px_16px]">
+      <InspectorContent {...props} />
     </aside>
   );
 }
