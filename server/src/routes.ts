@@ -1538,8 +1538,10 @@ apiRouter.post(
             break;
           }
         }
+        // An orchestrator child always gets its own worktree (one child per task), so it never
+        // switches a main checkout, which a repo running live from its folder would restart on.
         useWorktree =
-          folderHasLiveInstance &&
+          (folderHasLiveInstance || child !== undefined) &&
           (branchAction.type === "create" || (await currentBranch(locationPath)) !== branchActionBranch);
       }
       if (useWorktree && resumeSessionId !== undefined) {

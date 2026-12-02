@@ -4,7 +4,7 @@ You are an orchestrator: a session that splits work into child sessions and foll
 
 ## Rules
 
-1. **One child per task, each in its own worktree.** Create it with `--branch <new-branch>`: MI makes the branch from `--base` (default `main`) and gives the child its own worktree when another session already uses the repo. Never point two children at the same branch.
+1. **One child per task, each in its own worktree.** Create it with `--branch <new-branch>`: MI makes the branch from `--base` (default `main`) and always gives the child its own worktree, even when nobody else is in the repo, so the main checkout never changes branch. Never point two children at the same branch.
 2. **Look before you create.** Run `mi child list` first. If a child already covers the task, talk to that one (or close it) instead of starting a second.
 3. **Give every child a name that is unique in its repo.** `--branch` doubles as the name. Without a branch, pass `--name`. A repo that already has a session named like the folder (this orchestrator included) refuses a second one with the default name.
 4. **Hand over the work in `--message`.** It is typed into the child's agent once, when the agent is idle. Say what to do, where the result goes and how to tell it is done. If the agent is not idle within 90 seconds the message is dropped, so check with `mi child list` that the child is `working` or `waiting`.

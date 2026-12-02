@@ -197,6 +197,14 @@ function makeRunningInstance(overrides: Partial<InstanceRecord> = {}): InstanceR
 beforeAll(async () => {
   const app = express();
   app.use(express.json());
+  // Stands in for requireOrchestratorToken: marks the request as coming from that orchestrator.
+  app.use(async (request, response, next) => {
+    const parentId = request.header("x-test-orchestrator");
+    if (parentId !== undefined) {
+      response.locals.orchestrator = (await vi.mocked(loadState)()).instances.find((instance) => instance.id === parentId);
+    }
+    next();
+  });
   app.use("/", apiRouter);
   // Mirror server/src/index.ts's hardened middleware so a post-header throw is observable.
   app.use((error: Error, _request: express.Request, response: express.Response, next: express.NextFunction) => {
@@ -306,6 +314,39 @@ describe("POST /instances - phase 2 streams NDJSON as 201", () => {
     expect(done.instance.label).toBe("fresh");
     expect(vi.mocked(saveState)).toHaveBeenCalledOnce();
     expect(errorMiddlewareCalls).toHaveLength(0);
+  });
+
+  describe("a branch create in a folder nobody else uses", () => {
+    const createBranch = { branchAction: { type: "create", branch: "feature/x", baseBranch: "main" } };
+
+    async function createAndGitCalls(asChild: boolean): Promise<string[][]> {
+      runGitMock.mockResolvedValue("");
+      // Only the repo folder exists: the sibling worktree folder must be free.
+      vi.mocked(pathExists).mockImplementation(async (target: string) => target === "/work/repo");
+      vi.mocked(loadState).mockResolvedValue({
+        ...baseState(),
+        instances: [makeRunningInstance({ id: "orch0001", tmuxSession: "ccdash-orch0001", locationPath: "/elsewhere", orchestrator: { config: {} } } as Partial<InstanceRecord>)],
+      } as DashboardState);
+      const response = await fetch(`${baseUrl}/instances`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(asChild ? { "x-test-orchestrator": "orch0001" } : {}) },
+        body: JSON.stringify({ locationPath: "/work/repo", ...createBranch }),
+      });
+      await readNdjson(response);
+      return runGitMock.mock.calls.map((call) => call[1] as string[]);
+    }
+
+    it("gives an orchestrator child its own worktree", async () => {
+      const gitCalls = await createAndGitCalls(true);
+      expect(gitCalls.some((args) => args[0] === "worktree" && args.includes("feature/x"))).toBe(true);
+      expect(gitCalls.some((args) => args[0] === "checkout")).toBe(false);
+    });
+
+    it("keeps the UI create on the folder's own checkout", async () => {
+      const gitCalls = await createAndGitCalls(false);
+      expect(gitCalls.some((args) => args[0] === "worktree")).toBe(false);
+      expect(gitCalls.some((args) => args[0] === "checkout" && args.includes("feature/x"))).toBe(true);
+    });
   });
 
   it("unreachable git remote: 201 + a single terminal error with the VPN message, nothing persisted", async () => {
