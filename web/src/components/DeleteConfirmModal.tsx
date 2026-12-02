@@ -36,7 +36,26 @@ export function DeleteConfirmModal({ instance, onConfirm, onClose }: DeleteConfi
   };
 
   return (
-    <Modal title="Delete instance" onClose={onClose}>
+    <Modal
+      title="Delete instance"
+      onClose={onClose}
+      footer={
+        deleteWarning !== null ? (
+          <button type="button" onClick={onClose} className={btnGhost}>
+            Close
+          </button>
+        ) : (
+          <>
+            <button type="button" onClick={onClose} className={btnGhost}>
+              Cancel
+            </button>
+            <button type="button" onClick={() => void handleConfirm()} disabled={deleting} className={btnDanger}>
+              {deleting ? "Deleting..." : "Delete"}
+            </button>
+          </>
+        )
+      }
+    >
       {deleteWarning !== null ? (
         <p className="text-[12.5px] leading-[1.5] text-txt-body">
           <strong className="text-txt-bright">{instance.label}</strong> was deleted. {deleteWarning}
@@ -56,23 +75,6 @@ export function DeleteConfirmModal({ instance, onConfirm, onClose }: DeleteConfi
       )}
 
       {deleteError !== null && <div className={errorTextClassName}>{deleteError}</div>}
-
-      <div className="flex justify-end gap-[10px]">
-        {deleteWarning !== null ? (
-          <button type="button" onClick={onClose} className={btnGhost}>
-            Close
-          </button>
-        ) : (
-          <>
-            <button type="button" onClick={onClose} className={btnGhost}>
-              Cancel
-            </button>
-            <button type="button" onClick={() => void handleConfirm()} disabled={deleting} className={btnDanger}>
-              {deleting ? "Deleting..." : "Delete"}
-            </button>
-          </>
-        )}
-      </div>
     </Modal>
   );
 }

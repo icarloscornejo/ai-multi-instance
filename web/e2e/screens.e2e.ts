@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import {
+  BLOCKED_REQUIRED_UPDATE_STATUS,
   FIXED_ISO,
   INSTANCES,
   LOGIN_401_PATHS,
@@ -26,7 +27,13 @@ type Screen =
   | "mobile-settings-sheet"
   | "setup"
   | "settings"
-  | "new-instance";
+  | "new-instance"
+  | "branch-search"
+  | "cleanup-branches"
+  | "resume-session"
+  | "delete-confirm"
+  | "restart-confirm"
+  | "reset-confirm";
 
 // The inspector starts docked above this width and closed at or below it (the shell's breakpoint).
 const INSPECTOR_DOCKED_ABOVE = 1150;
@@ -44,6 +51,8 @@ async function waitForDesktopShell(page: Page, stub: SocketStub, width: number):
 interface ScreenSpec {
   scenario: Scenario;
   applies: (width: number) => boolean;
+  // Runs after mockApi and before page.goto, for mocks the app reads on its first request.
+  prepare?: (page: Page) => Promise<void>;
   open: (page: Page, stub: SocketStub, width: number) => Promise<void>;
   // A mask paints over everything inside the terminal's box, including an overlay on top of it,
   // so a screen that shows one hides the terminal by CSS instead.
@@ -58,7 +67,7 @@ const settingsButton = (page: Page, width: number) =>
   // Desktop: a text button ("Configure locations" is only its title). Mobile: an icon button.
   isMobileWidth(width) ? page.getByTitle("Settings") : page.getByRole("button", { name: "Settings" });
 
-const SCREENS: Record<Screen, ScreenSpec> = {
+const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
   login: {
     scenario: "login",
     applies: () => true,
@@ -187,6 +196,114 @@ async function openMobileSettingsSheet(page: Page, stub: SocketStub): Promise<vo
   await page.getByRole("button", { name: "Instance settings" }).click();
 }
 
+const openNewInstance = async (page: Page): Promise<void> => {
+  await waitForMainLoaded(page);
+  await Promise.all([
+    page.waitForResponse((response) => response.url().includes("/api/locations/branches")),
+    page.getByTitle("New instance").first().click(),
+  ]);
+  await expect(page.getByRole("dialog", { name: "New instance" })).toBeVisible();
+};
+
+const openChooseSource = async (page: Page): Promise<void> => {
+  await openNewInstance(page);
+  await page.getByRole("dialog", { name: "New instance" }).getByRole("button", { name: /Change/ }).click();
+  await expect(page.getByRole("dialog", { name: "Choose source" })).toBeVisible();
+};
+
+// docs-site is the only idle instance, so Restart is enabled for it. Desktop selects it in the
+// rail and uses the sidebar; mobile opens its terminal and goes through the "More" sheet.
+const selectDocsSite = async (page: Page, width: number): Promise<void> => {
+  await waitForMainLoaded(page);
+  await page.getByText("docs-site", { exact: true }).first().click();
+  if (isMobileWidth(width)) {
+    await expect(page.getByTitle("Back")).toBeVisible();
+  } else {
+    // Narrow desktop keeps the inspector closed until the header button opens it as an overlay.
+    if (width <= INSPECTOR_DOCKED_ABOVE) {
+      await page.getByRole("banner").getByRole("button", { name: /inspector/i }).click();
+    }
+    // The sidebar fills in from live-status after the click; a snapshot taken before that races.
+    await expect(page.getByText("$1.32")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+  }
+};
+
+const MODAL_SCREENS: Partial<Record<Screen, ScreenSpec>> = {
+  "branch-search": {
+    scenario: "app",
+    applies: () => true,
+    open: async (page) => openChooseSource(page),
+  },
+  "cleanup-branches": {
+    scenario: "app",
+    applies: () => true,
+    open: async (page) => {
+      await openChooseSource(page);
+      await page.getByRole("button", { name: "Clean up" }).first().click();
+      await expect(page.getByRole("dialog", { name: /Clean up/ })).toBeVisible();
+      await expect(page.getByText("fix/old-login")).toBeVisible();
+    },
+  },
+  "resume-session": {
+    scenario: "app",
+    applies: () => true,
+    prepare: async (page) => {
+      await page.route(
+        (url) => url.pathname === "/api/instances/resumable",
+        (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ hasSession: true }) }),
+      );
+    },
+    open: async (page) => {
+      await openNewInstance(page);
+      await page.getByRole("button", { name: "Launch" }).click();
+      await expect(page.getByRole("dialog", { name: "Resume session?" })).toBeVisible();
+    },
+  },
+  "delete-confirm": {
+    scenario: "app",
+    applies: () => true,
+    open: async (page, _stub, width) => {
+      await selectDocsSite(page, width);
+      if (isMobileWidth(width)) {
+        await page.getByTitle("More").click();
+        await page.getByRole("button", { name: "Close instance" }).click();
+      } else {
+        await page.getByRole("button", { name: /Delete instance/ }).click();
+      }
+      await expect(page.getByRole("dialog", { name: "Delete instance" })).toBeVisible();
+    },
+  },
+  "restart-confirm": {
+    scenario: "app",
+    applies: () => true,
+    open: async (page, _stub, width) => {
+      await selectDocsSite(page, width);
+      if (isMobileWidth(width)) {
+        await page.getByTitle("More").click();
+        await page.getByRole("button", { name: "Instance settings" }).click();
+      }
+      await page.getByRole("button", { name: /Restart session/ }).click();
+      await expect(page.getByRole("dialog", { name: "Restart session" })).toBeVisible();
+    },
+  },
+  "reset-confirm": {
+    scenario: "app",
+    applies: () => true,
+    prepare: async (page) => {
+      await page.route(
+        (url) => url.pathname === "/api/update/check",
+        (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(BLOCKED_REQUIRED_UPDATE_STATUS) }),
+      );
+    },
+    open: async (page) => {
+      await page.getByRole("button", { name: "Open update screen" }).click();
+      await page.getByRole("button", { name: "Reset to origin/main" }).click();
+      await expect(page.getByRole("dialog", { name: "Reset to origin/main" })).toBeVisible();
+    },
+  },
+};
+
 // The "New instance" control exists on both the desktop rail and the mobile home once loaded.
 async function waitForMainLoaded(page: Page): Promise<void> {
   await expect(page.getByTitle("New instance").first()).toBeVisible();
@@ -220,7 +337,7 @@ const AXE_BASELINE: Record<string, string[]> = JSON.parse(
 );
 const PRINT_AXE = process.env.E2E_PRINT_AXE === "1";
 
-for (const [screenName, screen] of Object.entries(SCREENS) as [Screen, ScreenSpec][]) {
+for (const [screenName, screen] of Object.entries({ ...SCREENS, ...MODAL_SCREENS }) as [Screen, ScreenSpec][]) {
   for (const viewport of VIEWPORTS.filter((candidate) => screen.applies(candidate.width))) {
     for (const theme of THEMES) {
       const title = `${screenName} ${viewport.width}x${viewport.height} ${theme}`;
@@ -244,6 +361,7 @@ for (const [screenName, screen] of Object.entries(SCREENS) as [Screen, ScreenSpe
         await page.clock.setFixedTime(FIXED_ISO);
         await page.addInitScript((storedTheme: Theme) => localStorage.setItem("ccdash.theme", storedTheme), theme);
         const unmocked = await mockApi(page, screen.scenario);
+        await screen.prepare?.(page);
         const stub = await stubTerminalSocket(page);
         await page.goto("/");
         await page.evaluate(() => document.fonts.ready);
@@ -258,8 +376,14 @@ for (const [screenName, screen] of Object.entries(SCREENS) as [Screen, ScreenSpe
         expect(pageErrors, "page errors").toEqual([]);
         expect(unmocked, "API calls without a mock").toEqual([]);
 
+        // The mask paints over everything inside the terminal's box, dialog included, so with a
+        // dialog open the terminal is hidden instead and the dialog stays in the picture.
+        const dialogOpen: boolean = (await page.getByRole("dialog").count()) > 0;
+        if (dialogOpen) {
+          await page.addStyleTag({ content: ".xterm { visibility: hidden; }" });
+        }
         await expect(page).toHaveScreenshot(`${screenName}-${viewport.width}-${theme}.png`, {
-          mask: screen.hideTerminal === true ? [] : [page.locator(".xterm")],
+          mask: screen.hideTerminal === true || dialogOpen ? [] : [page.locator(".xterm")],
         });
 
         const axeKey = `${screenName}:${theme}:${viewport.width}`;

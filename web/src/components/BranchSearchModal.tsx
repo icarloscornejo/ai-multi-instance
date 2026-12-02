@@ -147,7 +147,15 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
 
   return (
     <>
-    <Modal title="Choose source" onClose={onClose} widthClassName="w-[560px]">
+    <Modal
+      title="Choose source"
+      onClose={onClose}
+      footer={
+        <button type="button" onClick={onClose} className={btnGhost}>
+          Cancel
+        </button>
+      }
+    >
       <div className="relative">
         <svg
           viewBox="0 0 24 24"
@@ -308,12 +316,6 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
           )}
         </div>
       )}
-
-      <div className="flex justify-end gap-[10px]">
-        <button type="button" onClick={onClose} className={btnGhost}>
-          Cancel
-        </button>
-      </div>
     </Modal>
 
     {cleanupLocation !== null && (

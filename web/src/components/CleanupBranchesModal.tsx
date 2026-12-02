@@ -93,7 +93,30 @@ export function CleanupBranchesModal({ location, onClose, onDeleted }: CleanupBr
   };
 
   return (
-    <Modal title={`Clean up · ${location.folderName}`} onClose={onClose} widthClassName="w-[480px]">
+    <Modal
+      title={`Clean up · ${location.folderName}`}
+      onClose={onClose}
+      footer={
+        data !== null && data.isGitRepo ? (
+          <>
+            <button type="button" onClick={onClose} className={btnGhost}>
+              Close
+            </button>
+            {data.candidates.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleDelete()}
+                disabled={selected.size === 0 || deleting}
+                className={`${btnDanger} flex items-center gap-[7px]`}
+              >
+                {deleting && <span className="spinner spinner-on-accent h-[12px] w-[12px]" />}
+                {deleting ? "Deleting..." : `Delete ${selected.size} branch${selected.size === 1 ? "" : "es"}`}
+              </button>
+            )}
+          </>
+        ) : undefined
+      }
+    >
       {loadError !== null && <div className={errorTextClassName}>{loadError}</div>}
 
       {loadError === null && data === null && (
@@ -166,23 +189,6 @@ export function CleanupBranchesModal({ location, onClose, onDeleted }: CleanupBr
             </div>
           )}
           {deleteError !== null && <div className={errorTextClassName}>{deleteError}</div>}
-
-          <div className="flex justify-end gap-[10px]">
-            <button type="button" onClick={onClose} className={btnGhost}>
-              Close
-            </button>
-            {data.candidates.length > 0 && (
-              <button
-                type="button"
-                onClick={() => void handleDelete()}
-                disabled={selected.size === 0 || deleting}
-                className={`${btnDanger} flex items-center gap-[7px]`}
-              >
-                {deleting && <span className="spinner spinner-on-accent h-[12px] w-[12px]" />}
-                {deleting ? "Deleting..." : `Delete ${selected.size} branch${selected.size === 1 ? "" : "es"}`}
-              </button>
-            )}
-          </div>
         </>
       )}
     </Modal>

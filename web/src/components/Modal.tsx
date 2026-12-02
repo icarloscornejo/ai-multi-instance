@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { IconButton } from "./primitives";
 
 // Tracks nested modals/sheets so Escape closes only the topmost one instead of the whole stack
 const openModalCloseHandlers: (() => void)[] = [];
@@ -18,15 +19,27 @@ const FOCUSABLE_SELECTOR: string =
 // pointer/touch, already covered by the opaque full-screen backdrop). Shared by Modal and
 // BottomSheet so every overlay in the app gets this for free.
 export function useFocusTrap(containerRef: RefObject<HTMLElement | null>): void {
+  // Read during render: React's autoFocus runs before effects, so by the time the effect runs
+  // focus may already be inside the dialog and the real opener is gone from activeElement.
+  const renderOpenerRef = useRef<HTMLElement | null>(document.activeElement as HTMLElement | null);
   useEffect(() => {
     const container = containerRef.current;
     if (container === null) {
       return;
     }
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    previouslyFocused?.blur();
-    const firstFocusable = container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-    (firstFocusable ?? container).focus();
+    const activeAtMount = document.activeElement as HTMLElement | null;
+    const focusStartedInside: boolean = activeAtMount !== null && container.contains(activeAtMount);
+    // Outside the dialog it is read here, not at render: a sheet that closed in the same update
+    // has refocused its own opener by now, while its removed item was still active at render.
+    const previouslyFocused: HTMLElement | null = focusStartedInside ? renderOpenerRef.current : activeAtMount;
+    if (!focusStartedInside) {
+      previouslyFocused?.blur();
+      // The header close button is skipped so a confirmation still starts on its own controls.
+      const firstFocusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+        (element) => !element.hasAttribute("data-modal-close")
+      );
+      (firstFocusable ?? container).focus();
+    }
 
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Tab") {
@@ -65,25 +78,31 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>): void 
 // Shared by Modal and BottomSheet so a sheet opened on top of a modal (or vice versa)
 // still closes in the right order on Escape
 export function useModalEscapeStack(onClose: () => void): void {
+  // One stack entry per mounted modal, in mount order. Re-registering when onClose changes
+  // identity would move a parent (Update) above the modal it renders (Reset) on any re-render.
+  const latestOnCloseRef = useRef<() => void>(onClose);
+  // Layout effect, not a render write, and declared before the registering effect so it runs first.
+  useLayoutEffect(() => {
+    latestOnCloseRef.current = onClose;
+  });
+
   useEffect(() => {
-    openModalCloseHandlers.push(onClose);
+    const entry = (): void => latestOnCloseRef.current();
+    openModalCloseHandlers.push(entry);
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && openModalCloseHandlers[openModalCloseHandlers.length - 1] === entry) {
+        entry();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      const index: number = openModalCloseHandlers.lastIndexOf(onClose);
+      window.removeEventListener("keydown", handleKeyDown);
+      const index: number = openModalCloseHandlers.lastIndexOf(entry);
       if (index !== -1) {
         openModalCloseHandlers.splice(index, 1);
       }
     };
-  }, [onClose]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && openModalCloseHandlers[openModalCloseHandlers.length - 1] === onClose) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, []);
 }
 
 interface ModalProps {
@@ -100,15 +119,18 @@ interface ModalProps {
   // mid-flight. The server-side work does not depend on the modal staying open; this is
   // purely so the trace stays visible.
   dismissable?: boolean;
+  // Action row pinned under the scrolling body, like V4's modal foot.
+  footer?: ReactNode;
 }
 
 export function Modal({
   title,
   onClose,
   children,
-  widthClassName = "w-[420px]",
+  widthClassName = "w-[540px]",
   headerActions,
   dismissable = true,
+  footer,
 }: ModalProps) {
   useModalEscapeStack(dismissable ? onClose : NOOP);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -129,13 +151,26 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`flex ${widthClassName} max-w-[calc(100vw-32px)] max-h-[85vh] flex-col gap-[14px] overflow-y-auto rounded-xl border border-border bg-surface p-[24px] shadow-modal outline-none`}
+        className={`flex ${widthClassName} max-w-[calc(100vw-28px)] max-h-[90dvh] flex-col overflow-hidden rounded-[16px] border border-border-strong bg-surface shadow-modal outline-none`}
       >
-        <div className="flex items-center gap-[8px]">
-          <h2 className="flex-1 text-[14px] font-semibold text-txt-bright">{title}</h2>
+        <div className="flex items-center gap-[12px] border-b border-border px-[20px] py-[17px]">
+          <h2 className="flex-1 text-[16px] font-[650] tracking-[-.02em] text-txt-bright">{title}</h2>
           {headerActions}
+          {dismissable && (
+            <IconButton
+              label="Close dialog"
+              data-modal-close=""
+              onClick={onClose}
+              className="!border-transparent !bg-transparent"
+            >
+              ✕
+            </IconButton>
+          )}
         </div>
-        {children}
+        <div className="flex min-h-0 flex-1 flex-col gap-[14px] overflow-y-auto p-[20px]">{children}</div>
+        {footer !== undefined && (
+          <div className="flex justify-end gap-[8px] border-t border-border px-[20px] py-[14px]">{footer}</div>
+        )}
       </div>
     </div>
   );

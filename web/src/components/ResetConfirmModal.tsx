@@ -25,7 +25,20 @@ export function ResetConfirmModal({ localOnlyCommits, onConfirm, onClose }: Rese
   };
 
   return (
-    <Modal title="Reset to origin/main" onClose={onClose}>
+    <Modal
+      title="Reset to origin/main"
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={() => void handleConfirm()} disabled={resetting}>
+            {resetting ? "Resetting..." : "Discard and reset"}
+          </Button>
+        </>
+      }
+    >
       <p className="text-[12.5px] leading-[1.5] text-txt-body">
         Local history diverges from <span className="font-mono">origin/main</span> with real content not on the
         remote. The following {localOnlyCommits.length === 1 ? "commit" : "commits"} will be discarded:
@@ -44,15 +57,6 @@ export function ResetConfirmModal({ localOnlyCommits, onConfirm, onClose }: Rese
         Before resetting, a local backup tag (<span className="font-mono">pre-reset-*</span>) is created at the
         current HEAD, so this can be undone with <span className="font-mono">git reset --hard &lt;tag&gt;</span>.
       </p>
-
-      <div className="flex justify-end gap-[10px]">
-        <Button variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="danger" onClick={() => void handleConfirm()} disabled={resetting}>
-          {resetting ? "Resetting..." : "Discard and reset"}
-        </Button>
-      </div>
     </Modal>
   );
 }

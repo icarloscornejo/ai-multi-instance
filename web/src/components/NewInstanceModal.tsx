@@ -207,7 +207,35 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
 
   return (
     <>
-      <Modal title="New instance" onClose={onClose} widthClassName="w-[560px]" dismissable={!submitting}>
+      <Modal
+        title="New instance"
+        onClose={onClose}
+        dismissable={!submitting}
+        footer={
+          <>
+            <button type="button" onClick={onClose} disabled={submitting} className={btnGhost}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={
+                locationPath.trim() === "" ||
+                trimmedLabel === "" ||
+                nameTaken ||
+                submitting ||
+                noLocations ||
+                (!shellOnly && command.trim() === "")
+              }
+              title={noLocations ? "No locations configured" : undefined}
+              className={`${btnPrimary} flex items-center gap-[7px]`}
+            >
+              {submitting && <span className="spinner spinner-on-accent h-[12px] w-[12px]" />}
+              {submitting ? "Launching..." : "Launch"}
+            </button>
+          </>
+        }
+      >
         <div>
           <label className={fieldLabelClassName}>Source</label>
           <button
@@ -341,7 +369,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
               </div>}
               <div>
                 <label className={fieldLabelClassName}>Launch preview</label>
-                <div className="break-all rounded-sm bg-raised px-[10px] py-[8px] font-mono text-[11px] text-txt-secondary">
+                <div className="break-all rounded-sm border border-border bg-raised p-[12px] font-mono text-[11px] text-txt-secondary">
                   {launchPreview}
                 </div>
               </div>
@@ -350,29 +378,6 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
         )}
 
         {errorMessage !== null && <div className={errorTextClassName}>{errorMessage}</div>}
-
-        <div className="flex justify-end gap-[10px]">
-          <button type="button" onClick={onClose} disabled={submitting} className={btnGhost}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSubmit()}
-            disabled={
-              locationPath.trim() === "" ||
-              trimmedLabel === "" ||
-              nameTaken ||
-              submitting ||
-              noLocations ||
-              (!shellOnly && command.trim() === "")
-            }
-            title={noLocations ? "No locations configured" : undefined}
-            className={`${btnPrimary} flex items-center gap-[7px]`}
-          >
-            {submitting && <span className="spinner spinner-on-accent h-[12px] w-[12px]" />}
-            {submitting ? "Launching..." : "Launch"}
-          </button>
-        </div>
 
         {launchSteps.length > 0 && (
           <ol className="flex flex-col gap-[6px] border-t border-border pt-[12px]">

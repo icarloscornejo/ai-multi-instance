@@ -94,6 +94,31 @@ export const UPDATE_STATUS: UpdateStatus = {
   frontendPublishError: null,
 };
 
+// A required update that cannot apply because local history diverged: shows the required-update
+// banner (desktop and mobile) and, in the update screen, the "Reset to origin/main" action.
+// Installed per test with page.route, never merged into UPDATE_STATUS (that would change every
+// other screen).
+export const BLOCKED_REQUIRED_UPDATE_STATUS: UpdateStatus = {
+  ...UPDATE_STATUS,
+  remoteCommit: "bbbbbbb",
+  remoteSubject: "Newer upstream commit",
+  updateAvailable: true,
+  requiredUpdate: true,
+  diverged: true,
+  resetLosesWork: true,
+  blockedReason: "Local history diverged from origin/main",
+  localOnlyCommits: [
+    { hash: "c".repeat(40), shortHash: "ccccccc", date: FIXED_ISO, subject: "Local experiment" },
+    { hash: "d".repeat(40), shortHash: "ddddddd", date: FIXED_ISO, subject: "Another local change" },
+  ],
+};
+
+export const STALE_BRANCHES = {
+  isGitRepo: true,
+  currentBranch: "main",
+  candidates: [{ branch: "feature/checkout" }, { branch: "fix/old-login", worktreePath: "/Users/dev/worktrees/old-login" }],
+};
+
 function liveStatusFor(instanceId: string): LiveStatus {
   const common = {
     available: true,
@@ -192,6 +217,10 @@ export async function mockApi(page: Page, scenario: Scenario, options: MockOptio
           branches: ["main", "feature/checkout"],
           currentBranch: "main",
         } satisfies LocationBranches);
+      } else if (key === "GET /api/locations/stale-branches") {
+        return json(route, STALE_BRANCHES);
+      } else if (key === "GET /api/instances/resumable") {
+        return json(route, { hasSession: false });
       } else if (key === "GET /api/locations/exists") {
         return json(route, { exists: true });
       }
