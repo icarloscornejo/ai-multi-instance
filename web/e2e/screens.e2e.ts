@@ -16,12 +16,37 @@ import {
   type Theme,
 } from "./fixtures";
 
-type Screen = "login" | "main-desktop" | "mobile-home" | "mobile-terminal" | "setup" | "settings" | "new-instance";
+type Screen =
+  | "login"
+  | "main-desktop"
+  | "main-desktop-inspector-toggled"
+  | "empty"
+  | "mobile-home"
+  | "mobile-terminal"
+  | "setup"
+  | "settings"
+  | "new-instance";
+
+// The inspector starts docked above this width and closed at or below it (the shell's breakpoint).
+const INSPECTOR_DOCKED_ABOVE = 1150;
+
+async function waitForDesktopShell(page: Page, stub: SocketStub, width: number): Promise<void> {
+  // The label also appears in the rail and the inspector, so the header is the scope.
+  await expect(page.getByRole("banner").getByText(INSTANCES[0].label)).toBeVisible();
+  await expect(page.getByRole("banner").getByText("Waiting")).toBeVisible();
+  if (width > INSPECTOR_DOCKED_ABOVE) {
+    await expect(page.getByText("feature/checkout").first()).toBeVisible();
+  }
+  await expect.poll(() => stub.readyIds.has(INSTANCES[0].id)).toBe(true);
+}
 
 interface ScreenSpec {
   scenario: Scenario;
   applies: (width: number) => boolean;
   open: (page: Page, stub: SocketStub, width: number) => Promise<void>;
+  // A mask paints over everything inside the terminal's box, including an overlay on top of it,
+  // so a screen that shows one hides the terminal by CSS instead.
+  hideTerminal?: boolean;
 }
 
 // Waits two frames so a layout change after the last awaited event has been painted.
@@ -43,9 +68,29 @@ const SCREENS: Record<Screen, ScreenSpec> = {
   "main-desktop": {
     scenario: "app",
     applies: (width) => !isMobileWidth(width),
-    open: async (page, stub) => {
-      await expect(page.getByText("feature/checkout").first()).toBeVisible();
-      await expect.poll(() => stub.readyIds.has(INSTANCES[0].id)).toBe(true);
+    open: (page, stub, width) => waitForDesktopShell(page, stub, width),
+  },
+  "main-desktop-inspector-toggled": {
+    hideTerminal: true,
+    scenario: "app",
+    applies: (width) => !isMobileWidth(width),
+    open: async (page, stub, width) => {
+      await waitForDesktopShell(page, stub, width);
+      // Wide: Hide closes the docked inspector. Narrow: Show opens the overlay.
+      await page.getByRole("banner").getByRole("button", { name: /inspector/i }).click();
+      const branch = page.getByText("feature/checkout").first();
+      if (width > INSPECTOR_DOCKED_ABOVE) {
+        await expect(branch).toBeHidden();
+      } else {
+        await expect(branch).toBeVisible();
+      }
+    },
+  },
+  empty: {
+    scenario: "empty",
+    applies: (width) => !isMobileWidth(width),
+    open: async (page) => {
+      await expect(page.getByText("No active instances")).toBeVisible();
     },
   },
   "mobile-home": {
@@ -175,6 +220,9 @@ for (const [screenName, screen] of Object.entries(SCREENS) as [Screen, ScreenSpe
         await page.evaluate(() => document.fonts.ready);
 
         await screen.open(page, stub, viewport.width);
+        if (screen.hideTerminal === true) {
+          await page.addStyleTag({ content: ".xterm { visibility: hidden; }" });
+        }
         await settle(page);
 
         expect(await findHorizontalOverflow(page), "horizontal overflow").toEqual([]);
@@ -182,7 +230,7 @@ for (const [screenName, screen] of Object.entries(SCREENS) as [Screen, ScreenSpe
         expect(unmocked, "API calls without a mock").toEqual([]);
 
         await expect(page).toHaveScreenshot(`${screenName}-${viewport.width}-${theme}.png`, {
-          mask: [page.locator(".xterm")],
+          mask: screen.hideTerminal === true ? [] : [page.locator(".xterm")],
         });
 
         const axeKey = `${screenName}:${theme}:${viewport.width}`;

@@ -2,15 +2,20 @@ import { useEffect, useState } from "react";
 
 const MOBILE_QUERY = "(max-width: 767px)";
 
-export function useIsMobile(): boolean {
-  const [isMobile, setIsMobile] = useState<boolean>(() => window.matchMedia(MOBILE_QUERY).matches);
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState<boolean>(() => window.matchMedia(query).matches);
 
   useEffect(() => {
-    const mediaQueryList: MediaQueryList = window.matchMedia(MOBILE_QUERY);
-    const handleChange = (): void => setIsMobile(mediaQueryList.matches);
+    const mediaQueryList: MediaQueryList = window.matchMedia(query);
+    const handleChange = (): void => setMatches(mediaQueryList.matches);
+    handleChange();
     mediaQueryList.addEventListener("change", handleChange);
     return () => mediaQueryList.removeEventListener("change", handleChange);
-  }, []);
+  }, [query]);
 
-  return isMobile;
+  return matches;
+}
+
+export function useIsMobile(): boolean {
+  return useMediaQuery(MOBILE_QUERY);
 }

@@ -23,7 +23,7 @@ import { getHostRailWidth, setHostRailWidth } from "../hostPrefs";
 import { formatCountdown } from "../ui";
 import { UpdatePopover } from "./UpdatePopover";
 
-const DEFAULT_RAIL_WIDTH = 228;
+const DEFAULT_RAIL_WIDTH = 248;
 const MIN_RAIL_WIDTH = 180;
 const MAX_RAIL_WIDTH = 440;
 
@@ -112,11 +112,12 @@ function RailRow({
       {...(isEditing ? {} : listeners)}
       onClick={() => onSelect(instance.id)}
       onDoubleClick={startEditing}
-      className={`group relative flex h-[38px] w-full shrink-0 items-center gap-[8px] rounded-md px-[10px] text-[13px] ${
-        isActive ? "bg-soft font-semibold text-txt-bright" : "text-txt-secondary hover:bg-soft hover:text-txt-body"
+      className={`group relative flex h-[37px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border px-[10px] text-[13px] ${
+        isActive
+          ? "border-line bg-soft font-semibold text-txt-bright"
+          : "border-transparent text-txt-secondary hover:bg-soft hover:text-txt-body"
       } ${agentState === "waiting" && !isActive ? "bg-status-warn/10" : ""} ${isDragging ? "z-10 opacity-80" : ""}`}
     >
-      <span className={`h-[6px] w-[6px] shrink-0 rounded-full ${isActive ? "bg-accent" : "bg-transparent"}`} />
       {isEditing ? (
         <input
           ref={editInputRef}
@@ -148,7 +149,7 @@ function RailRow({
         </span>
       )}
       {!isEditing && agentState !== undefined && (
-        <span className={`shrink-0 text-[10px] font-semibold uppercase tracking-[.04em] ${agentStateTone(agentState)}`}>
+        <span className={`shrink-0 text-[11px] font-semibold ${agentStateTone(agentState)}`}>
           {agentStateLabel(agentState)}
         </span>
       )}
@@ -324,11 +325,17 @@ export function InstanceRail({
         title="Drag to resize"
         className="absolute -right-[3px] top-0 z-10 h-full w-[6px] cursor-col-resize touch-none bg-transparent hover:bg-accent-border/40 active:bg-accent-border/40"
       />
-      <div className="flex h-[38px] items-center px-[8px] pb-[12px] text-[13px] font-bold text-txt-primary">
-        AI Multi-Instance
+      <div className="flex items-center gap-[10px] px-[9px] pb-[15px] text-[15px] font-bold tracking-[-.02em] text-txt-primary">
+        <span
+          aria-hidden="true"
+          className="grid h-[29px] w-[29px] place-items-center rounded-[8px] bg-ink text-[12px] tracking-[-.08em] text-ink-on"
+        >
+          MI
+        </span>
+        Multi-Instance
       </div>
 
-      <div className="px-[8px] pb-[7px] pt-[12px] text-[10px] font-bold uppercase tracking-[.08em] text-txt-dim">
+      <div className="px-[9px] pb-[7px] pt-[12px] text-[10px] font-bold uppercase tracking-[.08em] text-txt-secondary">
         Instances
       </div>
       <div className="rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -378,6 +385,25 @@ export function InstanceRail({
       </button>
 
       <div className="mt-[10px] flex flex-col gap-[2px] border-t border-border pt-[10px]">
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          className="flex h-[37px] w-full items-center gap-[8px] rounded-[9px] px-[9px] text-[13px] text-txt-secondary hover:bg-soft"
+        >
+          {theme === "dark" ? (
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+            </svg>
+          ) : (
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          )}
+          Appearance
+          <span className="ml-auto text-[11px] font-semibold text-txt-secondary">{theme === "dark" ? "Dark" : "Light"}</span>
+        </button>
         <div ref={updateContainerRef} className="relative">
           <button
             type="button"
@@ -395,8 +421,8 @@ export function InstanceRail({
             }
             className={
               updateRequired
-                ? "flex h-[36px] w-full items-center gap-[8px] rounded-md bg-diff-removed px-[9px] text-[12px] font-semibold tabular-nums text-on-accent hover:brightness-[1.08]"
-                : "relative flex h-[36px] w-full items-center gap-[8px] rounded-md px-[9px] text-[12px] text-txt-secondary hover:bg-soft"
+                ? "flex h-[37px] w-full items-center gap-[8px] rounded-[9px] bg-diff-removed px-[9px] text-[13px] font-semibold tabular-nums text-on-accent hover:brightness-[1.08]"
+                : "relative flex h-[37px] w-full items-center gap-[8px] rounded-[9px] px-[9px] text-[13px] text-txt-secondary hover:bg-soft"
             }
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -430,27 +456,9 @@ export function InstanceRail({
         </div>
         <button
           type="button"
-          onClick={onToggleTheme}
-          title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-          className="flex h-[36px] w-full items-center gap-[8px] rounded-md px-[9px] text-[12px] text-txt-secondary hover:bg-soft"
-        >
-          {theme === "dark" ? (
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-            </svg>
-          ) : (
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-            </svg>
-          )}
-          Appearance
-        </button>
-        <button
-          type="button"
           onClick={onSettingsClick}
           title="Configure locations"
-          className="flex h-[36px] w-full items-center gap-[8px] rounded-md px-[9px] text-[12px] text-txt-secondary hover:bg-soft"
+          className="flex h-[37px] w-full items-center gap-[8px] rounded-[9px] px-[9px] text-[13px] text-txt-secondary hover:bg-soft"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="3" />

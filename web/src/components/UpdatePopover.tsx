@@ -17,8 +17,10 @@ export function UpdatePopover({ status, applying, onSeeWhatsNew, onLater, onUpda
     // the bottom of the sidebar (see InstanceRail.tsx), so a popover anchored below it would
     // render partly or fully under the viewport's bottom edge - unreadable and unclickable,
     // exactly the bug this was.
-    <div className="absolute right-0 bottom-[calc(100%+8px)] z-50 w-[280px] rounded-lg border border-border-strong bg-surface p-[14px] shadow-modal">
-      <div className="absolute -bottom-[5px] right-[16px] h-[9px] w-[9px] rotate-45 border-b border-r border-border-strong bg-surface" />
+    // Anchored to the left edge of the button, not the right: the 280 px card is wider than the
+    // 248 px rail, so a right anchor pushed its left side off screen.
+    <div className="absolute left-0 bottom-[calc(100%+8px)] z-50 w-[280px] rounded-lg border border-border-strong bg-surface p-[14px] shadow-modal">
+      <div className="absolute -bottom-[5px] left-[16px] h-[9px] w-[9px] rotate-45 border-b border-r border-border-strong bg-surface" />
       <div className="flex items-center gap-[8px]">
         <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-accent" />
         <span className="text-[12.5px] font-bold text-txt-bright">Update available · {shortHash}</span>

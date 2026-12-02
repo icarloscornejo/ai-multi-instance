@@ -16,7 +16,9 @@ import { SetupScreen } from "./components/SetupScreen";
 import { Sidebar } from "./components/Sidebar";
 import { TerminalView, type TerminalViewHandle } from "./components/TerminalView";
 import { UpdateScreen } from "./components/UpdateScreen";
-import { useIsMobile } from "./hooks/useIsMobile";
+import { useIsMobile, useMediaQuery } from "./hooks/useIsMobile";
+import { getHostInspectorVisible, setHostInspectorVisible } from "./hostPrefs";
+import { WorkspaceHeader } from "./components/WorkspaceHeader";
 import { useLiveStatus } from "./hooks/useLiveStatus";
 import { useAgentStates } from "./hooks/useAgentStates";
 import { usePrEvents } from "./hooks/usePrEvents";
@@ -155,6 +157,25 @@ export function App() {
   // own visibility-focus so a rename on a just-selected row doesn't lose focus to xterm two
   // rAF later (see TerminalView's suppressAutoFocus prop).
   const [railEditingActive, setRailEditingActive] = useState<boolean>(false);
+
+  // Wide desktop docks the inspector and remembers the person's choice on this device. At 1150
+  // px and below it is an overlay that starts closed on every visit: opening it there is never
+  // saved, so it can neither stick open nor hide the docked inspector on a wide screen later.
+  const isNarrowDesktop: boolean = useMediaQuery("(max-width: 1150px)");
+  const [inspectorChoice, setInspectorChoice] = useState<boolean | null>(getHostInspectorVisible);
+  const [narrowInspectorOpen, setNarrowInspectorOpen] = useState<boolean>(false);
+  useEffect(() => {
+    setNarrowInspectorOpen(false);
+  }, [isNarrowDesktop]);
+  const inspectorOpen: boolean = isNarrowDesktop ? narrowInspectorOpen : (inspectorChoice ?? true);
+  const toggleInspector = (): void => {
+    if (isNarrowDesktop) {
+      setNarrowInspectorOpen(!inspectorOpen);
+      return;
+    }
+    setInspectorChoice(!inspectorOpen);
+    setHostInspectorVisible(!inspectorOpen);
+  };
   const terminalHandlesRef = useRef<Map<string, TerminalViewHandle>>(new Map());
   const { keyboardOpen, height: visualViewportHeight } = useVisualViewport();
   useWakeLock(isMobile && mobileScreen === "terminal");
@@ -760,7 +781,7 @@ export function App() {
         />
       )}
 
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {/* Desktop rail and inspector are fixed sibling slots ({!isMobile && ...}), never a
             wrapper the terminal pool itself moves in or out of: see the pool's own comment
             below for why that distinction matters. */}
@@ -793,8 +814,20 @@ export function App() {
             (MobileTerminalChrome) above the pool, so it doesn't need this. bg-terminal (not
             the app background) so that top margin reads as part of the terminal's own white
             surface instead of a gray strip borrowed from the app chrome behind it. */}
-        <div className={`flex min-w-0 flex-1 flex-col ${!isMobile ? "bg-terminal pt-[10px]" : ""}`}>
-          <div className="relative flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+          {!isMobile && activeInstance !== undefined && (
+            <WorkspaceHeader
+              label={activeInstance.label}
+              agentState={agentStates[activeInstance.id]}
+              inspectorOpen={inspectorOpen}
+              onToggleInspector={toggleInspector}
+            />
+          )}
+          {/* bg-terminal only while there are terminals: the empty state sits on the app
+              background. Only classes change here, the pool keeps its position in the tree. */}
+          <div
+            className={`relative flex min-h-0 flex-1 ${!isMobile && instances.length > 0 ? "bg-terminal pt-[10px]" : ""}`}
+          >
             {/* The terminal pool: always rendered at this exact tree position, only its
                 className toggles, so xterm never remounts when crossing the mobile/desktop
                 breakpoint or navigating between the mobile home and terminal screens. */}
@@ -843,18 +876,25 @@ export function App() {
           </div>
         </div>
 
-        {!isMobile && activeInstance !== undefined && (
-          <Sidebar
-            instance={activeInstance}
-            liveStatus={activeLiveStatus}
-            gitBranch={activeGitBranch}
-            onUpdate={updateInstance}
-            onDeleteRequest={setDeleteRequest}
-            agentState={agentStates[activeInstance.id]}
-            restartPending={restartingInstanceIds.has(activeInstance.id)}
-            onRestartRequest={setRestartRequest}
-            prEventsInfo={prEvents[activeInstance.id]}
-          />
+        {/* Always a flex box so the inspector's own aside stretches to a bounded height and keeps
+            its vertical scroll. The overlay starts under the 58 px header so the toggle stays
+            reachable. */}
+        {!isMobile && activeInstance !== undefined && inspectorOpen && (
+          <div
+            className={`flex min-h-0 ${isNarrowDesktop ? "absolute bottom-0 right-0 top-[58px] z-20 shadow-modal" : ""}`}
+          >
+            <Sidebar
+              instance={activeInstance}
+              liveStatus={activeLiveStatus}
+              gitBranch={activeGitBranch}
+              onUpdate={updateInstance}
+              onDeleteRequest={setDeleteRequest}
+              agentState={agentStates[activeInstance.id]}
+              restartPending={restartingInstanceIds.has(activeInstance.id)}
+              onRestartRequest={setRestartRequest}
+              prEventsInfo={prEvents[activeInstance.id]}
+            />
+          </div>
         )}
       </div>
 

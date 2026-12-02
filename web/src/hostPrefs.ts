@@ -34,3 +34,16 @@ export function getHostRailWidth(fallback: number): number {
 export function setHostRailWidth(width: number): void {
   localStorage.setItem(RAIL_WIDTH_STORAGE_KEY, String(width));
 }
+
+// Whether the desktop inspector is docked. null means the person never chose. Only the wide
+// layout reads and writes it: the narrow overlay is never persisted.
+const INSPECTOR_VISIBLE_STORAGE_KEY = "ccdash.inspectorVisible";
+
+export function getHostInspectorVisible(): boolean | null {
+  const stored: string | null = localStorage.getItem(INSPECTOR_VISIBLE_STORAGE_KEY);
+  return stored === "1" ? true : stored === "0" ? false : null;
+}
+
+export function setHostInspectorVisible(visible: boolean): void {
+  localStorage.setItem(INSPECTOR_VISIBLE_STORAGE_KEY, visible ? "1" : "0");
+}
