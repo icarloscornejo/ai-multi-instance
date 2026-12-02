@@ -16,7 +16,7 @@ Fuente visual: design/mi-v4.html; workspace aprobado en V3.2. Identidad monocrom
 | ink / ink-on | #111113 / #fff | #f5f5f7 / #0b0b0c |
 | soft | rgba(0,0,0,.055) | rgba(255,255,255,.075) |
 | green | #2f7d4a | #65b37a |
-| amber | #9a6818 | #d0a04b |
+| amber | #926317 | #d0a04b |
 | red | #b33f43 | #de686c |
 | terminal / terminal-text | #fff / #202124 | #101011 / #ededf0 |
 | terminal-muted | #626268 | #a2a2a8 |

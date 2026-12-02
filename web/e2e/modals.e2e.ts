@@ -158,7 +158,7 @@ test.describe("confirmations", () => {
     await loadApp(page, stub);
 
     let dialog = await openDelete(page);
-    await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toHaveClass(/bg-diff-removed/);
+    await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toHaveClass(/text-diff-removed/);
     await expect(dialog.getByRole("button", { name: "Close dialog" })).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
@@ -205,7 +205,7 @@ test.describe("confirmations", () => {
     await expect(dialog.getByRole("button", { name: "Close dialog" })).toBeVisible();
     await expect(dialog.getByText("feature/checkout")).toBeVisible();
     await dialog.getByLabel("feature/checkout").check();
-    await expect(deleteButton).toHaveClass(/bg-diff-removed/);
+    await expect(deleteButton).toHaveClass(/text-diff-removed/);
     expect(deleteBodies).toEqual([]);
     await deleteButton.click();
     await expect.poll(() => deleteBodies.length).toBe(1);

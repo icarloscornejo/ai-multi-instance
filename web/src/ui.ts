@@ -36,7 +36,8 @@ export const btnPrimary: string = `${btnBase} bg-accent text-on-accent hover:bri
 // relleno de tinta.
 export const btnSecondary: string = `${btnBase} border border-border-strong bg-raised text-txt-body hover:border-txt-dim hover:text-txt-bright`;
 
-export const btnDanger: string = `${btnBase} border border-diff-removed bg-diff-removed text-on-accent hover:brightness-[1.06]`;
+// V4 danger: the secondary button with red text, no red fill.
+export const btnDanger: string = `${btnBase} border border-border-strong bg-raised text-diff-removed hover:border-diff-removed`;
 
 export const iconBtnClassName: string =
   "flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm border border-border bg-surface text-txt-secondary transition-colors hover:bg-raised hover:text-txt-bright disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface disabled:hover:text-txt-secondary";
