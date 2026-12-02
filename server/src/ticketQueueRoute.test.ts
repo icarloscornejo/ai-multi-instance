@@ -33,6 +33,7 @@ describe("GET /api/ticket-queue", () => {
     const body: QueueResponse = {
       project: "MI",
       generatedAt: "2026-12-01T00:00:00.000Z",
+      baseUrl: "https://jira.example",
       ready: [{ key: "MI-2", summary: "s" }],
       blocked: [{ key: "MI-5", summary: "s", blockedBy: ["MI-2"] }],
       sequenced: [{ key: "MI-7", summary: "s", waitingFor: "MI-2", sharedFiles: ["a/b.ts"] }],

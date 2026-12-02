@@ -291,6 +291,7 @@ describe("loadQueue", () => {
       .mockResolvedValueOnce(jsonResponse({ isLast: true, issues: [{ key: "MI-1", fields: { status: { statusCategory: { key: "done" } } } }] }));
     const result = await loadQueue({ fetch: fetchStub as unknown as typeof fetch, config: CONFIG }, "MI");
     expect(result.project).toBe("MI");
+    expect(result.baseUrl).toBe(CONFIG.baseUrl);
     expect(Number.isNaN(Date.parse(result.generatedAt))).toBe(false);
     expect(result.ready.map((entry) => entry.key)).toEqual(["MI-2"]);
     expect(fetchStub).toHaveBeenCalledTimes(2);

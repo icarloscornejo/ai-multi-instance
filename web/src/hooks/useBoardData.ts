@@ -1,20 +1,25 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { HistoryRecord, LiveStatus, SessionData } from "../types";
+import { projectKeys, queueErrorText } from "../ticketQueueModel";
+import type { HistoryRecord, LiveStatus, SessionData, TicketQueue } from "../types";
 
 const FAST_POLL_MS = 10_000;
 const SLOW_POLL_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 // Runs one sweep at a time while the tab is visible; the signal stops it on unmount.
-function poll(intervalMs: number, sweep: (signal: () => AbortSignal, stopped: () => boolean) => Promise<void>): () => void {
+function poll(
+  intervalMs: number,
+  sweep: (signal: () => AbortSignal, stopped: () => boolean) => Promise<void>,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): () => void {
   const cleanup = new AbortController();
   let running: boolean = false;
   const run = (): void => {
     if (running || document.hidden) return;
     running = true;
     sweep(
-      () => AbortSignal.any([cleanup.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+      () => AbortSignal.any([cleanup.signal, AbortSignal.timeout(timeoutMs)]),
       () => cleanup.signal.aborted || document.hidden,
     ).finally(() => {
       running = false;
@@ -28,6 +33,41 @@ function poll(intervalMs: number, sweep: (signal: () => AbortSignal, stopped: ()
     window.clearInterval(intervalId);
     document.removeEventListener("visibilitychange", run);
   };
+}
+
+// Jira is slow and rate limited, and the server itself gives it up to 20 s.
+const QUEUE_POLL_MS = 60_000;
+const QUEUE_TIMEOUT_MS = 25_000;
+
+export function useTicketQueue(projects: string[]): { queues: Record<string, TicketQueue>; errors: Record<string, string> } {
+  const [queues, setQueues] = useState<Record<string, TicketQueue>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  // The array gets a new identity on every instances poll; only its keys restart the requests.
+  const projectKey: string = projectKeys(projects).join(",");
+
+  useEffect(() => {
+    if (projectKey === "") return;
+    return poll(
+      QUEUE_POLL_MS,
+      async (signal, stopped) => {
+        for (const project of projectKey.split(",")) {
+          if (stopped()) return;
+          try {
+            const queue: TicketQueue = await api.getTicketQueue(project, signal());
+            setQueues((all) => ({ ...all, [project]: queue }));
+            setErrors(({ [project]: _cleared, ...rest }) => rest);
+          } catch (error) {
+            // An abort from leaving the board or hiding the tab is not a Jira failure.
+            if (stopped()) return;
+            setErrors((all) => ({ ...all, [project]: queueErrorText(error, project) }));
+          }
+        }
+      },
+      QUEUE_TIMEOUT_MS,
+    );
+  }, [projectKey]);
+
+  return { queues, errors };
 }
 
 export interface BoardData {

@@ -106,6 +106,7 @@ describe("buildColumns", () => {
     expect(titles(columns[2].cards)).toEqual(["ABC-1", "idle-kid"]);
     const without = buildColumns(cards.filter((card) => card.status !== "none"), { ...ALL, hasJira: true });
     expect(without.map((column) => column.title)).toEqual(["Queued", "Working", "Waiting", "Idle", "Completed"]);
+    expect(without.map((column) => column.queue === true)).toEqual([true, false, false, false, false]);
   });
 
   it("searches title and repo and filters by status, keeping the columns", () => {

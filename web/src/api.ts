@@ -16,6 +16,7 @@ import type {
   UpdateStatus,
   HistoryRecord,
   SessionData,
+  TicketQueue,
 } from "./types";
 import { ApiError } from "./apiError";
 import { dayQuery, type DateFilter } from "./history";
@@ -76,6 +77,9 @@ export const api = {
     gitlabTokenEnv?: Record<string, string>;
   }): Promise<DashboardConfig> =>
     requestJson("/api/config", { method: "PUT", body: JSON.stringify(payload) }),
+
+  getTicketQueue: (project: string, signal?: AbortSignal): Promise<TicketQueue> =>
+    requestJson(`/api/ticket-queue?project=${encodeURIComponent(project)}`, { signal }),
 
   listInstances: (signal?: AbortSignal): Promise<Instance[]> => requestJson("/api/instances", { signal }),
 

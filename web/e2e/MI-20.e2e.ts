@@ -61,11 +61,13 @@ async function openApp(page: Page, { children = 5, jira = false, stopped = false
     };
   });
   await page.route(
-    (url) => url.pathname.startsWith("/api/instances") || url.pathname === "/api/history",
+    (url) => url.pathname.startsWith("/api/instances") || ["/api/history", "/api/ticket-queue"].includes(url.pathname),
     async (route) => {
       const { pathname } = new URL(route.request().url());
       const json = (body: unknown): Promise<void> => route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
       if (route.request().method() !== "GET") return route.fallback();
+      if (pathname === "/api/ticket-queue")
+        return json({ project: "ABC", generatedAt: FIXED_ISO, baseUrl: "https://jira.example", ready: [], blocked: [], sequenced: [] });
       if (pathname === "/api/history") return json(children === 0 ? [] : [CLOSED]);
       if (pathname === "/api/instances") return json(list);
       if (pathname === "/api/instances/agent-states") return json(states);
@@ -189,7 +191,7 @@ for (const count of [0, 15, 30]) {
 test("Jira configured shows Queued", async ({ page }) => {
   await openApp(page, { jira: true });
   await viewSwitch(page, "Board").click();
-  await expect(column(page, "Queued")).toContainText("not listed yet");
+  await expect(column(page, "Queued")).toContainText("No tickets");
 });
 
 test("stopped parent: red notice, children stay, Open terminal goes back", async ({ page }) => {

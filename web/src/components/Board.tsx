@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { buildCards, buildColumns, hasStages, STATUS_WORDS, type BoardCard, type BoardFilter } from "../boardModel";
-import { useBoardData } from "../hooks/useBoardData";
+import { useBoardData, useTicketQueue } from "../hooks/useBoardData";
 import { formatWaited, type Need } from "../needsYou";
+import { queueStatus, type QueueRow } from "../ticketQueueModel";
 import type { AgentStatesResponse, Instance, LiveStatus } from "../types";
 import { inputClassName, statusTone, type StatusKind } from "../ui";
 import { NeedList } from "./NeedsYou";
@@ -57,6 +58,23 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (instanceId: string) 
   );
 }
 
+// Read only: the row is a link to Jira and there is nothing else to do with it here.
+function JiraQueueRow({ row }: { row: QueueRow }) {
+  return (
+    <a
+      href={row.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex flex-col items-start gap-[6px] rounded-md border border-line bg-surface p-[11px] hover:bg-raised"
+    >
+      <strong className="break-all text-[13px] text-txt-bright">{row.key}</strong>
+      <span className="break-words text-[12px] text-txt-secondary">{row.summary}</span>
+      <span className="text-[11px] font-semibold text-txt-secondary">{row.state}</span>
+      {row.detail !== null && <span className="text-[11px] text-txt-secondary [overflow-wrap:anywhere]">{row.detail}</span>}
+    </a>
+  );
+}
+
 export function Board({ orchestrator, instances, entries, needs, liveStatus, onOpen, onOpenTerminal, onOpenHistory }: BoardProps) {
   const children: Instance[] = instances.filter((instance) => instance.parentId === orchestrator.id);
   const data = useBoardData(children.map((child) => child.id));
@@ -87,11 +105,15 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
     // The parent's name is the board's own title.
     .map((need) => ({ ...need, parent: undefined }));
   const staged: boolean = hasStages(cards);
+  const jiraProjects: string[] = orchestrator.orchestrator?.config.jiraProjects ?? [];
+  const jira = useTicketQueue(jiraProjects);
+  // The status filter is about sessions, so only the search narrows the queue.
+  const queue = queueStatus(jiraProjects, jira.queues, jira.errors, search);
   const columns = buildColumns(cards, {
     search,
     status,
     group: staged ? group : "status",
-    hasJira: (orchestrator.orchestrator?.config.jiraProjects?.length ?? 0) > 0,
+    hasJira: jiraProjects.length > 0,
   });
   const counts: string = [
     `${children.length} active`,
@@ -178,12 +200,29 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
               className={`flex flex-col gap-[6px] ${layout === "board" ? "md:min-w-[155px] md:flex-1 md:basis-0" : ""}`}
             >
               <SectionHeader>
-                {column.title} · {column.cards.length}
+                {column.title}
+                {column.queue ? queue.count !== null && ` · ${queue.count}` : ` · ${column.cards.length}`}
               </SectionHeader>
-              {column.cards.map((card) => (
-                <Card key={card.key} card={card} onOpen={onOpen} />
-              ))}
-              {column.cards.length === 0 && <p className="text-[12px] text-txt-secondary">{column.note ?? "No sessions"}</p>}
+              {column.queue ? (
+                <>
+                  {queue.errors.map((error) => (
+                    <p key={error} role="status" className="break-words text-[12px] text-status-warn">
+                      {error}
+                    </p>
+                  ))}
+                  {queue.rows.map((row) => (
+                    <JiraQueueRow key={row.url} row={row} />
+                  ))}
+                  {queue.note !== null && <p className="text-[12px] text-txt-secondary">{queue.note}</p>}
+                </>
+              ) : (
+                <>
+                  {column.cards.map((card) => (
+                    <Card key={card.key} card={card} onOpen={onOpen} />
+                  ))}
+                  {column.cards.length === 0 && <p className="text-[12px] text-txt-secondary">No sessions</p>}
+                </>
+              )}
             </section>
           ))}
         </div>

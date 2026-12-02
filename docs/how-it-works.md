@@ -65,7 +65,9 @@ The architecture behind the [README](../README.md).
   themselves are locked to local and LAN callers server-side.
 - **Ticket queue** (`server/src/ticketQueue.ts`): `GET /api/ticket-queue?project=KEY`,
   behind the same password as every other route, reads the open tickets of one
-  Jira project and answers JSON with three lists. `ready` is what an instance
+  Jira project and answers JSON with the Jira site's `baseUrl` and three lists,
+  which an orchestrator's board shows read-only under Queued, asking again every
+  minute while it is on screen. `ready` is what an instance
   may start now. `blocked` has an open `Blocks` link and names its blockers
   (a blocker whose status Jira does not report counts as open, and a ticket
   already in progress with an open blocker is listed here too). `sequenced`

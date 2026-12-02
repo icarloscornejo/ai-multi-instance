@@ -39,7 +39,8 @@ export interface BoardFilter {
 export interface BoardColumn {
   title: string;
   cards: BoardCard[];
-  note?: string;
+  // The Jira queue: its rows come from ticketQueueModel, not from cards.
+  queue?: boolean;
 }
 
 export const STATUS_WORDS: Record<CardStatus, string> = {
@@ -114,7 +115,7 @@ export function buildColumns(cards: BoardCard[], { search, status, group, hasJir
   );
   const withStatus = (...wanted: CardStatus[]): BoardCard[] =>
     wanted.flatMap((one) => shown.filter((card) => card.status === one));
-  const queued: BoardColumn[] = hasJira ? [{ title: "Queued", cards: [], note: "Jira tickets are not listed yet." }] : [];
+  const queued: BoardColumn[] = hasJira ? [{ title: "Queued", cards: [], queue: true }] : [];
   const completed: BoardColumn = { title: "Completed", cards: withStatus("completed") };
 
   if (group === "stages") {

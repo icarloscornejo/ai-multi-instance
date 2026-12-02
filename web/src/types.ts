@@ -44,6 +44,16 @@ export type PrEventsResponse = Record<
   { enabled: boolean; paused: boolean; pending: number; status: PrEventsStatus; provider?: "gitlab"; host?: string }
 >;
 
+// The answer of GET /api/ticket-queue (server/src/ticketQueue.ts).
+export interface TicketQueue {
+  project: string;
+  generatedAt: string;
+  baseUrl: string;
+  ready: { key: string; summary: string }[];
+  blocked: { key: string; summary: string; blockedBy: string[] }[];
+  sequenced: { key: string; summary: string; waitingFor: string; sharedFiles: string[] }[];
+}
+
 export interface DashboardConfig {
   locations: string[];
   enabledProviders: AgentProvider[];

@@ -37,6 +37,8 @@ export interface QueueLists {
 export interface QueueResponse extends QueueLists {
   project: string;
   generatedAt: string;
+  // The https origin of the Jira site, for links to its issues. Never carries credentials.
+  baseUrl: string;
 }
 
 export interface JiraClient {
@@ -244,7 +246,7 @@ export async function loadQueue(deps: { fetch: typeof fetch; config: JiraConfig 
   const known: Map<string, string> = new Map(tickets.map((entry) => [entry.key, entry.category]));
   const unresolved: string[] = tickets.flatMap((entry) => entry.blockers.filter((blocker) => blocker.category === null && !known.has(blocker.key)).map((blocker) => blocker.key));
   const resolved: Map<string, string> = new Map([...known, ...(await fetchBlockerStatuses(client, unresolved))]);
-  return { project, generatedAt: new Date().toISOString(), ...buildQueue(tickets, resolved) };
+  return { project, generatedAt: new Date().toISOString(), baseUrl: deps.config.baseUrl, ...buildQueue(tickets, resolved) };
 }
 
 // The name must mention JIRA so a writable config cannot point the Basic auth at any other secret
