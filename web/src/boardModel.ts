@@ -1,4 +1,5 @@
 import { formatCompactNumber } from "./liveStatusFormatting";
+import { repoName } from "./history";
 import type { AgentStatesResponse, HistoryRecord, Instance, LiveStatus, SessionData } from "./types";
 
 export type CardStatus = "working" | "waiting" | "idle" | "stalled" | "none" | "completed";
@@ -50,7 +51,6 @@ export const STATUS_WORDS: Record<CardStatus, string> = {
   completed: "completed",
 };
 
-const folderName = (path: string): string => path.split("/").filter(Boolean).pop() ?? path;
 const dollars = (amount: number): string => `$${amount.toFixed(2)}`;
 
 // Native cost, else the external producer's, else tokens. Two sources are never added up.
@@ -74,7 +74,7 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
         key: child.id,
         instanceId: child.id,
         title: child.tag?.label ?? child.label,
-        repo: folderName(child.worktree?.sourcePath ?? child.locationPath),
+        repo: repoName(child.worktree?.sourcePath ?? child.locationPath),
         status,
         word: STATUS_WORDS[status],
         at: entry?.needSince ?? entry?.updatedAt ?? null,
@@ -92,7 +92,7 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
         key: record.recordId,
         instanceId: null,
         title: record.tag?.label ?? record.label,
-        repo: folderName(record.repo),
+        repo: repoName(record.repo),
         status: "completed",
         word: result.charAt(0).toUpperCase() + result.slice(1),
         at: record.endedAt,

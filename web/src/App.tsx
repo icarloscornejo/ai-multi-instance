@@ -20,8 +20,14 @@ import { Sidebar } from "./components/Sidebar";
 import { TerminalView, type TerminalViewHandle } from "./components/TerminalView";
 import { UpdateScreen } from "./components/UpdateScreen";
 import { useIsMobile, useMediaQuery } from "./hooks/useIsMobile";
-import { getHostInspectorVisible, setHostInspectorVisible } from "./hostPrefs";
-import { WorkspaceHeader } from "./components/WorkspaceHeader";
+import {
+  getHostBoardOrchestrators,
+  getHostInspectorVisible,
+  setHostBoardOrchestrators,
+  setHostInspectorVisible,
+} from "./hostPrefs";
+import { ViewSwitch, WorkspaceHeader, type WorkspaceView } from "./components/WorkspaceHeader";
+import { Board } from "./components/Board";
 import { useLiveStatus } from "./hooks/useLiveStatus";
 import { useAgentStates } from "./hooks/useAgentStates";
 import { useNotifications } from "./hooks/useNotifications";
@@ -185,15 +191,6 @@ export function App() {
   const { keyboardOpen, height: visualViewportHeight } = useVisualViewport();
   useWakeLock(isMobile && mobileScreen === "terminal");
 
-  // Single live-status poll for the active instance, shared by the desktop session bar and
-  // the inspector (Sidebar) so both show the same branch/usage snapshot instead of each
-  // polling independently. Disabled on mobile: InstanceSettingsSheet runs its own scoped poll
-  // only while that sheet is actually open.
-  const { liveStatus: activeLiveStatus, gitBranch: activeGitBranch } = useLiveStatus(
-    activeInstanceId ?? "",
-    !isMobile && activeInstanceId !== null
-  );
-
   // A hidden tab keeps polling only to notify, and never behind the password gate.
   const pollWhileHidden = useCallback((): boolean => !gateOpenRef.current && notificationsActive(), []);
   const { agentStates, agentEntries, loaded: agentStatesLoaded } = useAgentStates(instancesLoaded, pollWhileHidden);
@@ -201,6 +198,30 @@ export function App() {
   // The view covering the terminals. On mobile it owns a browser history entry, so Back closes it.
   // Read here to survive a reload.
   const [view, setView] = useState<"needs" | "history" | null>(() => window.history.state?.view ?? null);
+
+  // Orchestrators this device shows as Board. The board only covers the terminal, never unmounts it.
+  const [boardIds, setBoardIds] = useState<string[]>(getHostBoardOrchestrators);
+  const setWorkspaceView = useCallback((instanceId: string, chosen: WorkspaceView): void => {
+    setBoardIds((ids) => {
+      const next: string[] = ids.filter((id) => id !== instanceId);
+      if (chosen === "board") next.push(instanceId);
+      setHostBoardOrchestrators(next);
+      return next;
+    });
+  }, []);
+  const activeOrchestrator: Instance | undefined = instances.find(
+    (candidate) => candidate.id === activeInstanceId && candidate.orchestrator !== undefined
+  );
+  const workspaceView: WorkspaceView | undefined =
+    activeOrchestrator === undefined ? undefined : boardIds.includes(activeOrchestrator.id) ? "board" : "terminal";
+  const boardShown: boolean = workspaceView === "board" && view === null && (!isMobile || mobileScreen === "terminal");
+
+  // Single live-status poll for the active instance, shared by the inspector (Sidebar) and the
+  // board. Off on mobile unless the board shows: InstanceSettingsSheet runs its own scoped poll.
+  const { liveStatus: activeLiveStatus, gitBranch: activeGitBranch } = useLiveStatus(
+    activeInstanceId ?? "",
+    activeInstanceId !== null && (!isMobile || boardShown)
+  );
   const prEvents = usePrEvents(instancesLoaded);
 
   const updateRequired: boolean =
@@ -628,6 +649,15 @@ export function App() {
     [enterMobileTerminal]
   );
 
+  // Answering a need means its terminal, even for an orchestrator left on its board.
+  const openNeed = useCallback(
+    (instanceId: string): void => {
+      setWorkspaceView(instanceId, "terminal");
+      openSession(instanceId);
+    },
+    [setWorkspaceView, openSession]
+  );
+
   // A click never closes Settings or Update (unsaved edits, an apply in progress): the session is
   // selected underneath. One that closed meanwhile is ignored.
   useNotifications(
@@ -635,7 +665,7 @@ export function App() {
     agentStatesLoaded,
     needs,
     (instanceId) => {
-      if (instancesRef.current.some((candidate) => candidate.id === instanceId)) openSession(instanceId);
+      if (instancesRef.current.some((candidate) => candidate.id === instanceId)) openNeed(instanceId);
     },
   );
 
@@ -660,11 +690,11 @@ export function App() {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (!isOpenOldestKey(event) || document.querySelector("[aria-modal]") !== null) return;
       event.preventDefault();
-      openSession(oldestNeedId);
+      openNeed(oldestNeedId);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [workspaceShown, oldestNeedId, openSession]);
+  }, [workspaceShown, oldestNeedId, openNeed]);
 
   // Instance ids created by THIS browser tab, read once by TerminalView (see its
   // awaitingAgentReady prop) to decide whether to show the boot overlay. Never removed: a
@@ -894,7 +924,7 @@ export function App() {
           {/* Covers the column; the terminals stay mounted underneath. Above MobileHome (z-10). */}
           {view !== null && (
             <div className="absolute inset-0 z-20 bg-app">
-              {view === "needs" ? <NeedsYou needs={needs} onOpen={openSession} onClose={closeView} /> : <HistoryView onClose={closeView} />}
+              {view === "needs" ? <NeedsYou needs={needs} onOpen={openNeed} onClose={closeView} /> : <HistoryView onClose={closeView} />}
             </div>
           )}
           {!isMobile && activeInstance !== undefined && (
@@ -903,7 +933,14 @@ export function App() {
               agentState={agentStates[activeInstance.id]}
               inspectorOpen={inspectorOpen}
               onToggleInspector={toggleInspector}
+              view={workspaceView}
+              onViewChange={(next) => setWorkspaceView(activeInstance.id, next)}
             />
+          )}
+          {isMobile && mobileScreen === "terminal" && workspaceView !== undefined && view === null && activeInstance !== undefined && (
+            <div className="flex shrink-0 justify-center border-b border-border py-[6px]">
+              <ViewSwitch view={workspaceView} onViewChange={(next) => setWorkspaceView(activeInstance.id, next)} />
+            </div>
           )}
           {/* bg-terminal only while there are terminals: the empty state sits on the app
               background. Only classes change here, the pool keeps its position in the tree. */}
@@ -932,7 +969,7 @@ export function App() {
                       }
                     }}
                     instance={instance}
-                    visible={instance.id === activeInstanceId && view === null}
+                    visible={instance.id === activeInstanceId && view === null && !boardShown}
                     theme={theme}
                     focusOnVisible={!isMobile}
                     suppressAutoFocus={!isMobile && railEditingActive}
@@ -941,6 +978,22 @@ export function App() {
                 ))
               )}
             </div>
+
+            {boardShown && activeOrchestrator !== undefined && (
+              <div className="absolute inset-0 z-10 bg-app">
+                <Board
+                  key={activeOrchestrator.id}
+                  orchestrator={activeOrchestrator}
+                  instances={instances}
+                  entries={agentEntries}
+                  needs={needs}
+                  liveStatus={activeLiveStatus}
+                  onOpen={openSession}
+                  onOpenTerminal={() => setWorkspaceView(activeOrchestrator.id, "terminal")}
+                  onOpenHistory={() => (isMobile ? openMobileView("history") : setView("history"))}
+                />
+              </div>
+            )}
 
             {isMobile && mobileScreen === "home" && (
               <div className="absolute inset-0 z-10 bg-app">
@@ -978,12 +1031,13 @@ export function App() {
               restartPending={restartingInstanceIds.has(activeInstance.id)}
               onRestartRequest={setRestartRequest}
               prEventsInfo={prEvents[activeInstance.id]}
+              activeChildren={instances.filter((candidate) => candidate.parentId === activeInstance.id).length}
             />
           </div>
         )}
       </div>
 
-      {isMobile && mobileScreen === "terminal" && activeInstance !== undefined && view === null && (
+      {isMobile && mobileScreen === "terminal" && activeInstance !== undefined && view === null && !boardShown && (
         <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToActiveTerminal} />
       )}
 

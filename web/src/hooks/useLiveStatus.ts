@@ -16,6 +16,8 @@ export interface LiveStatusResult {
 export function useLiveStatus(instanceId: string, enabled: boolean): LiveStatusResult {
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<LiveStatus | null>(null);
+  // Whose status is held: the first render after a switch still has the previous instance's.
+  const [statusOwner, setStatusOwner] = useState<string>(instanceId);
 
   // Fallback branch lookup: used only while the live statusLine snapshot isn't
   // available (not configured yet, or Claude hasn't redrawn its statusline here).
@@ -48,6 +50,7 @@ export function useLiveStatus(instanceId: string, enabled: boolean): LiveStatusR
     }
     let cancelled: boolean = false;
     setLiveStatus(null);
+    setStatusOwner(instanceId);
     const poll = (): void => {
       api
         .getInstanceLiveStatus(instanceId)
@@ -72,5 +75,5 @@ export function useLiveStatus(instanceId: string, enabled: boolean): LiveStatusR
     };
   }, [instanceId, enabled]);
 
-  return { liveStatus, gitBranch };
+  return { liveStatus: statusOwner === instanceId ? liveStatus : null, gitBranch };
 }

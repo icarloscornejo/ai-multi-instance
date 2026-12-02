@@ -16,6 +16,8 @@ import { MetricRow, SectionHeader } from "./primitives";
 import { worktreeLabel } from "../worktreeLabel";
 import { draftFromConfig } from "../orchestratorConfig";
 import { OrchestratorSettings } from "./OrchestratorFields";
+import { agentStateLabel } from "../agentState";
+import { isStopped } from "./Board";
 
 // A deep path must not push its lines past the narrow phone sheet.
 const MAX_TREE_INDENT_DEPTH = 6;
@@ -44,6 +46,8 @@ interface SidebarProps {
   restartPending: boolean;
   onRestartRequest: (instance: Instance) => void;
   prEventsInfo?: PrEventsResponse[string];
+  // Open child sessions, read only for an orchestrator.
+  activeChildren?: number;
 }
 
 function Section({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
@@ -142,8 +146,10 @@ export function InspectorContent({
   restartPending,
   onRestartRequest,
   prEventsInfo,
+  activeChildren = 0,
   showHeading = true,
 }: SidebarProps & { showHeading?: boolean }) {
+  const maxChildren: number | undefined = instance.orchestrator?.config.maxChildren;
   const restartBlocked: string | null = restartBlockReason(agentState, restartPending);
   const [commandDraft, setCommandDraft] = useState<string>(instance.command);
 
@@ -199,6 +205,19 @@ export function InspectorContent({
       {showHeading && <div className="break-words text-[13px] font-bold text-txt-bright">{instance.label}</div>}
 
       <Section title="Session">
+        {instance.orchestrator !== undefined && (
+          <>
+            <div className="text-[12px] text-txt-body">
+              {isStopped(liveStatus) ? "Stopped" : agentStateLabel(agentState) || "No status"}
+              <span className="text-txt-secondary"> · since {new Date(instance.createdAt).toLocaleDateString()}</span>
+            </div>
+            <MetricRow
+              label="Capacity"
+              value={maxChildren === undefined ? `${activeChildren} active` : `${activeChildren} of ${maxChildren}`}
+              meterFraction={maxChildren === undefined ? undefined : activeChildren / maxChildren}
+            />
+          </>
+        )}
         <MetricRow label="Provider" value={PROVIDER_LABELS[instance.provider]} />
         {view.kind === "data" && view.runningProvider !== null && (
           <div className="text-[11px] text-status-warn">Running: {PROVIDER_LABELS[view.runningProvider]}</div>

@@ -131,6 +131,7 @@ export function MobileTerminalChrome({
           onRestartRequest={onRestartRequest}
           onClose={() => setSettingsOpen(false)}
           prEventsInfo={prEventsInfo}
+          activeChildren={instances.filter((candidate) => candidate.parentId === instance.id).length}
         />
       )}
     </>

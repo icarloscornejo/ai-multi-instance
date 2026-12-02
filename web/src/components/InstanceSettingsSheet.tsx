@@ -13,6 +13,7 @@ interface InstanceSettingsSheetProps {
   onRestartRequest: (instance: Instance) => void;
   onClose: () => void;
   prEventsInfo?: PrEventsResponse[string];
+  activeChildren: number;
 }
 
 export function InstanceSettingsSheet({
@@ -24,6 +25,7 @@ export function InstanceSettingsSheet({
   onRestartRequest,
   onClose,
   prEventsInfo,
+  activeChildren,
 }: InstanceSettingsSheetProps) {
   const [labelDraft, setLabelDraft] = useState<string>(instance.label);
   // Only polls while this sheet is open, unlike the desktop workbench which polls whenever visible
@@ -65,6 +67,7 @@ export function InstanceSettingsSheet({
           restartPending={restartPending}
           prEventsInfo={prEventsInfo}
           showHeading={false}
+          activeChildren={activeChildren}
           onRestartRequest={(target) => {
             onClose();
             onRestartRequest(target);
