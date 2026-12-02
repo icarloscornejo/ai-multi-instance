@@ -100,7 +100,7 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
     scenario: "empty",
     applies: (width) => !isMobileWidth(width),
     open: async (page) => {
-      await expect(page.getByText("No active instances")).toBeVisible();
+      await expect(page.getByText("No standalone instances.")).toBeVisible();
     },
   },
   "mobile-home": {

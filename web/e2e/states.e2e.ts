@@ -262,8 +262,8 @@ for (const failure of FAILURES) {
   });
 }
 
-test("both retry screens are monochrome, the error color lives only on the server error mark", async ({ page }) => {
-  const redOutsideMark = (): Promise<{ red: number; marks: number }> =>
+test("both retry screens are monochrome, with no error color anywhere", async ({ page }) => {
+  const redElements = (): Promise<number> =>
     page.evaluate(() => {
       const probe = document.createElement("div");
       probe.style.color = "var(--color-diff-removed)";
@@ -272,28 +272,25 @@ test("both retry screens are monochrome, the error color lives only on the serve
       probe.remove();
       let offenders = 0;
       document.querySelectorAll<HTMLElement>("body *").forEach((element) => {
-        if (element.closest("[data-error-mark]") !== null) {
-          return;
-        }
         const style = getComputedStyle(element);
         if ([style.color, style.backgroundColor, style.borderTopColor].includes(red)) {
           offenders += 1;
         }
       });
-      return { red: offenders, marks: document.querySelectorAll("[data-error-mark]").length };
+      return offenders;
     });
 
   const first = await setupPage(page, { width: 1280, height: 800, theme: "light", base: "app" });
   first.table.set(CONFIG, { abort: true });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: CONNECTION_HEADING })).toBeVisible({ timeout: 10_000 });
-  expect(await redOutsideMark()).toEqual({ red: 0, marks: 0 });
+  expect(await redElements()).toBe(0);
 
   first.table.clear(CONFIG);
   first.table.set(INSTANCES_LIST, { status: 500, body: { error: "Unexpected failure" } });
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.getByRole("button", { name: "Retry now" }).click();
   await expect(page.getByRole("heading", { name: SERVER_HEADING })).toBeVisible({ timeout: 10_000 });
-  expect(await redOutsideMark()).toEqual({ red: 0, marks: 1 });
+  expect(await redElements()).toBe(0);
 });
 
 test("online brings the workspace back by itself, with no retry timer to credit", async ({ page }) => {

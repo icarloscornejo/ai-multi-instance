@@ -12,9 +12,9 @@ interface RetryRingProps {
   spinning?: boolean;
 }
 
-// Shared indeterminate spinner for the app's auto-retry screens (ConnectionLostScreen,
-// ServerErrorScreen, TerminalView's DisconnectedOverlay). All three retry silently in the
-// background on a fixed interval, so the ring communicates "in progress" without a countdown.
+// Indeterminate spinner for TerminalView's overlays, which retry in the background on a fixed
+// interval, so the ring communicates "in progress" without a countdown. The full-screen retry
+// screens do not use it: the V4 draws a still circle there (see RetryScreen).
 export function RetryRing({ size, tone, children, spinning = true }: RetryRingProps) {
   const radius: number = size / 2 - RING_STROKE_WIDTH;
   const circumference: number = 2 * Math.PI * radius;

@@ -159,10 +159,10 @@ test("the update popover opens on screen and Later closes it", async ({ page }) 
 
 test("the empty state offers New instance and opens the dialog", async ({ page }) => {
   const { unmocked } = await openShell(page, 1440, { scenario: "empty" });
-  await expect(page.getByText("No active instances")).toBeVisible();
+  await expect(page.getByText("No standalone instances.")).toBeVisible();
   await Promise.all([
     page.waitForResponse((response) => response.url().includes("/api/locations/branches")),
-    page.locator(".border-dashed").getByRole("button", { name: "New instance" }).click(),
+    page.getByRole("button", { name: "＋ New instance" }).click(),
   ]);
   await expect(page.getByRole("dialog", { name: "New instance" })).toBeVisible();
   expect(unmocked).toEqual([]);

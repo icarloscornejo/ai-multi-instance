@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentState, Instance } from "../types";
-import { EmptyState } from "./EmptyState";
 import { InstanceRail } from "./InstanceRail";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -166,15 +165,5 @@ describe("WorkspaceHeader", () => {
     );
     expect(markup).not.toContain("Board");
     expect(markup).not.toContain("Terminal");
-  });
-});
-
-describe("EmptyState", () => {
-  it("is a dashed panel with a heading, a hint and the primary action", () => {
-    const markup: string = renderToStaticMarkup(<EmptyState onNewInstance={() => {}} />);
-    expect(markup).toContain("border-dashed");
-    expect(markup).toContain("No active instances");
-    expect(markup).toContain("New instance");
-    expect(markup).toContain("bg-accent");
   });
 });
