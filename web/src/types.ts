@@ -222,11 +222,28 @@ export interface SessionQuestion {
   options?: { label: string; text: string }[];
 }
 
+export interface SessionEvent {
+  time: number;
+  text: string;
+  severity?: "neutral" | "success" | "warning" | "error";
+  link?: string;
+}
+
+type SessionValue = string | number | boolean | null;
+
+export type SessionTab = { name: string } & (
+  | { type: "markdown"; content: string }
+  | { type: "table"; columns: string[]; rows: SessionValue[][] }
+  | { type: "key-value"; values: Record<string, SessionValue> }
+);
+
 export interface SessionSnapshot {
   stages?: { names: string[]; current: number };
   question?: SessionQuestion;
   cost?: number;
   budget?: number;
+  events?: SessionEvent[];
+  tabs?: SessionTab[];
 }
 
 export interface SessionData {

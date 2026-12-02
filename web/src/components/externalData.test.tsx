@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { beginAnswer, markTyped, questionKey } from "../externalData";
 import type { AgentState, SessionData, SessionSnapshot } from "../types";
 import { ExternalData } from "./ExternalData";
+import { Markdown } from "./Markdown";
 
+const markdown = (source: string): string => renderToStaticMarkup(<Markdown source={source} />);
 const QUESTION = { text: "Keep it?", options: [{ label: "Yes", text: "yes" }] };
 
 function render(snapshot: SessionSnapshot | null, extra: Partial<SessionData> = {}, state: AgentState = "waiting", id = "i-1"): string {
@@ -11,6 +13,40 @@ function render(snapshot: SessionSnapshot | null, extra: Partial<SessionData> = 
     <ExternalData instanceId={id} data={{ snapshot, stale: false, updatedAt: null, ...extra }} unreachable={false} state={state} live={undefined} />,
   );
 }
+
+describe("Markdown subset", () => {
+  it("renders headings, lists, emphasis and code", () => {
+    const html: string = markdown("## Title\n- **bold** and *italic* and `code`\n1. one\n```\n<b>raw</b>\n```\nsnake_case_name");
+    for (const part of ["Title</h", "<ul", "<strong>bold</strong>", "<em>italic</em>", "<ol", "<pre", "&lt;b&gt;raw&lt;/b&gt;", "snake_case_name"]) {
+      expect(html).toContain(part);
+    }
+  });
+
+  it("escapes raw HTML and never builds images or unsafe links", () => {
+    const html: string = markdown("<script>alert(1)</script> ![pic](https://example.com/p.png) [bad](javascript:alert(1))");
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toMatch(/<script|<img|<a[ >]/);
+  });
+
+  it("opens http links safely", () => {
+    const html: string = markdown("see [docs](https://example.com/docs)");
+    expect(html).toContain('href="https://example.com/docs"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('target="_blank"');
+  });
+
+  it("stays fast on a marker followed by many spaces and a line separator", () => {
+    const started: number = Date.now();
+    for (const marker of ["-", "#"]) markdown(`${marker} ${" ".repeat(65000)}x y`);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("stays fast on a long line of brackets", () => {
+    const started: number = Date.now();
+    markdown("[".repeat(65536));
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
 
 describe("ExternalData", () => {
   const optionDisabled = (html: string): boolean => /<button[^>]*disabled=""[^>]*>Yes<\/button>/.test(html);
@@ -42,9 +78,18 @@ describe("ExternalData", () => {
     expect(render({ budget: 0 })).toContain("$0.00");
   });
 
-  it("wraps long text and escapes markup", () => {
-    const html: string = render({ question: { text: `<b>${"x".repeat(300)}` } });
+  it("renders table and key-value cells of any primitive, wrapping long text", () => {
+    expect(render({ stages: { names: ["Inspect"], current: 0 } })).not.toContain('role="tablist"');
+    const table: string = render({ tabs: [{ name: "T", type: "table", columns: ["a", "b", "c"], rows: [[null, false, 7]] }] });
+    for (const cell of ["false", "7", "overflow-x-auto"]) expect(table).toContain(cell);
+    const values: string = render({ tabs: [{ name: "K", type: "key-value", values: { long: "x".repeat(300), ready: true } }] });
+    expect(values).toContain("true");
+    expect(values).toContain("[overflow-wrap:anywhere]");
+  });
+
+  it("wraps long text and links only http event links", () => {
+    const html: string = render({ events: [{ time: 1, text: "x".repeat(300), link: "javascript:alert(1)" }] });
     expect(html).toContain("[overflow-wrap:anywhere]");
-    expect(html).toContain("&lt;b&gt;");
+    expect(html).not.toContain("<a ");
   });
 });

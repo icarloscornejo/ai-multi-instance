@@ -1,5 +1,5 @@
 // Pure rules for the external session snapshot (docs/mi-2.0/contracts), plus the answer lock.
-import type { AgentState, LiveStatus, SessionData, SessionQuestion, SessionSnapshot } from "./types";
+import type { AgentState, LiveStatus, SessionData, SessionEvent, SessionQuestion, SessionSnapshot } from "./types";
 
 export const dollars = (amount: number): string => `$${amount.toFixed(2)}`;
 
@@ -23,6 +23,18 @@ export function externalCost(live: LiveStatus | undefined, snapshot: SessionSnap
   const native: number = live?.sessionCostUsd ?? 0;
   return native > 0 && dollars(native) === dollars(snapshot.cost) ? null : dollars(snapshot.cost);
 }
+
+export function safeLink(url: string | undefined): string | null {
+  if (url === undefined || !/^https?:\/\//i.test(url)) return null;
+  try {
+    new URL(url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+export const newestEvents = (events: SessionEvent[]): SessionEvent[] => [...events].sort((a, b) => b.time - a.time).slice(0, 8);
 
 export const updatedAgo = (iso: string, nowMs: number): string =>
   `Updated ${Math.max(0, Math.floor((nowMs - Date.parse(iso)) / 60_000))} min ago`;

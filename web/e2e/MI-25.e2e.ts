@@ -15,6 +15,15 @@ const SNAPSHOT: SessionSnapshot = {
   question: { text: "Preserve the existing interface?", options: [{ label: "Preserve", text: "Preserve it.\r\n" }] },
   cost: 2.5,
   budget: 5,
+  events: [
+    { time: Date.parse(FIXED_ISO) - 60_000, text: "Preparation started", severity: "warning", link: "https://example.com/run" },
+    { time: Date.parse(FIXED_ISO) - 120_000, text: "x".repeat(400) },
+    ...Array.from({ length: 6 }, (_, index) => ({ time: index, text: `Older step ${index}` })),
+  ],
+  tabs: [
+    { name: "Notes", type: "markdown", content: `## Notes\n- **keep** compatibility\n\n${"line\n\n".repeat(80)}` },
+    { name: "Checks", type: "table", columns: ["Check", "Result"], rows: [["Compatibility", "Pending"]] },
+  ],
 };
 
 interface Server {
@@ -91,9 +100,16 @@ const option = (scope: Locator): Locator => scope.getByRole("button", { name: "P
 test("panel shows the supplied data and an option types its literal text once, without Enter", async ({ page }) => {
   const server = await openApp(page);
   const panel = await openPanel(page, server);
-  for (const text of ["Inspect", "Prepare", "Current", "Verify", "Preserve the existing interface?", "External cost", "$2.50", "$5.00"]) {
+  for (const text of ["Inspect", "Prepare", "Current", "Verify", "Preserve the existing interface?", "External cost", "$2.50", "$5.00", "Preparation started", "warning"]) {
     await expect(panel).toContainText(text);
   }
+  await expect(panel.getByRole("link", { name: "Link" })).toHaveAttribute("href", "https://example.com/run");
+  await expect(panel.getByRole("tabpanel")).toContainText("keep");
+  await panel.getByRole("tab", { name: "Checks" }).click();
+  await expect(panel.getByRole("cell", { name: "Pending" })).toBeVisible();
+  await panel.getByRole("tab", { name: "Checks" }).press("ArrowRight");
+  await expect(panel.getByRole("tab", { name: "Notes" })).toBeFocused();
+  await expect(panel.getByRole("tabpanel")).toContainText("keep");
 
   await option(panel).click();
   await expect(panel).toContainText("Press Enter");
@@ -172,7 +188,6 @@ test("the desktop inspector shows the data and answers the active session", asyn
 for (const width of [1440, 390]) {
   test(`long content wraps and leaves room for the terminal, ${width}`, async ({ page }) => {
     const server = await openApp(page, width);
-    server.data = { ...server.data, snapshot: { ...SNAPSHOT, question: { text: `${"x".repeat(400)} ${"long question ".repeat(80)}` } } };
     const panel = await openPanel(page, server, width);
     await expect(panel).toContainText("x".repeat(40));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

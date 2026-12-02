@@ -6,8 +6,10 @@ import {
   literalText,
   lockEntry,
   markTyped,
+  newestEvents,
   questionKey,
   releaseAnswer,
+  safeLink,
   typedStillValid,
   updatedAgo,
 } from "./externalData";
@@ -81,8 +83,17 @@ describe("external cost", () => {
   });
 });
 
-describe("age", () => {
-  it("words the age in minutes", () => {
+describe("links, events and age", () => {
+  it("allows only http and https links", () => {
+    expect(safeLink("https://example.com/a")).toBe("https://example.com/a");
+    for (const url of ["javascript:alert(1)", "data:text/html,x", "file:///etc", "/relative", "http://", undefined]) {
+      expect(safeLink(url)).toBeNull();
+    }
+  });
+
+  it("keeps the eight newest events and words the age in minutes", () => {
+    const events = Array.from({ length: 10 }, (_, time) => ({ time, text: String(time) }));
+    expect(newestEvents(events).map((event) => event.time)).toEqual([9, 8, 7, 6, 5, 4, 3, 2]);
     const now: number = Date.parse("2026-03-02T12:00:00Z");
     expect(updatedAgo("2026-03-02T11:55:00Z", now)).toBe("Updated 5 min ago");
     expect(updatedAgo("2026-03-02T11:59:40Z", now)).toBe("Updated 0 min ago");
