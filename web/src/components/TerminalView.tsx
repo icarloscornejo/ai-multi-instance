@@ -6,7 +6,7 @@ import { api } from "../api";
 import { precedes, visibleFocusables } from "../focus";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useWakeRetry } from "../hooks/useWakeRetry";
-import { FONT_SIZE_CHANGE_EVENT, getHostFontSize, setHostFontSize } from "../hostPrefs";
+import { FONT_SIZE_CHANGE_EVENT, getHostFontSize, setHostFontSize, type FontSizeChange, type ZoomScope } from "../hostPrefs";
 import { PROVIDER_OPTIONS } from "../providerOptions";
 import { INITIAL_RECONNECT_STATE, reduceConnection, type ReconnectState } from "../reconnectPolicy";
 import {
@@ -126,6 +126,8 @@ const terminalThemesByMode: Record<Theme, ITheme> = {
 interface TerminalViewProps {
   instance: Instance;
   visible: boolean;
+  // Which saved zoom this terminal follows: "panel" while it sits in the side panel.
+  zoomScope?: ZoomScope;
   theme: Theme;
   // Mobile navigates into the terminal screen without the user having tapped inside
   // the terminal itself; auto-focusing there would pop the native keyboard unprompted
@@ -317,7 +319,7 @@ function ReconnectIndicator({ reason }: { reason: string }) {
 }
 
 export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(function TerminalView(
-  { instance, visible, theme, focusOnVisible = true, suppressAutoFocus = false, awaitingAgentReady = false },
+  { instance, visible, zoomScope = "main", theme, focusOnVisible = true, suppressAutoFocus = false, awaitingAgentReady = false },
   forwardedRef
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -366,8 +368,12 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   // cramped-in-a-good-way but wastes space here; default to the smallest zoom on mobile
   // until the user picks their own (persisted per-device via hostPrefs, shared by every
   // instance open on that device).
+  // Mobile keeps one zoom for everything; on desktop the panel has its own (zoomScope).
+  const activeScope: ZoomScope = isMobile ? "main" : zoomScope;
+  const activeScopeRef = useRef<ZoomScope>(activeScope);
+  activeScopeRef.current = activeScope;
   const [fontSize, setFontSize] = useState<number>(() =>
-    getHostFontSize(isMobile ? MIN_FONT_SIZE : instance.fontSize)
+    getHostFontSize(isMobile ? MIN_FONT_SIZE : instance.fontSize, activeScope)
   );
   // Seeded once from the prop at mount, never re-derived from it afterward - see
   // TerminalViewProps.awaitingAgentReady's own comment for why. Flipped to false either by the
@@ -533,7 +539,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     );
     const nextSize: number = FONT_SIZES[nextIndex];
     if (nextSize !== previousSize) {
-      setHostFontSize(nextSize);
+      setHostFontSize(nextSize, activeScopeRef.current);
     }
   }, []);
 
@@ -1350,18 +1356,33 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   // here. safeFit already no-ops on a hidden container (clientWidth === 0), and the
   // visibility effect below re-fits when an instance becomes visible again, so applying
   // this while hidden is safe.
-  useEffect(() => {
-    const handleFontSizeChange = (event: Event): void => {
-      const nextSize = (event as CustomEvent<number>).detail;
+  const applySize = useCallback(
+    (nextSize: number): void => {
       setFontSize(nextSize);
       if (terminalRef.current !== null) {
         terminalRef.current.options.fontSize = nextSize;
         requestAnimationFrame(() => safeFit());
       }
+    },
+    [safeFit]
+  );
+
+  useEffect(() => {
+    const handleFontSizeChange = (event: Event): void => {
+      const { fontSize: nextSize, scope } = (event as CustomEvent<FontSizeChange>).detail;
+      if (scope === activeScopeRef.current) applySize(nextSize);
     };
     window.addEventListener(FONT_SIZE_CHANGE_EVENT, handleFontSizeChange);
     return () => window.removeEventListener(FONT_SIZE_CHANGE_EVENT, handleFontSizeChange);
-  }, [safeFit]);
+  }, [applySize]);
+
+  // Moving between the panel and the full view swaps to the zoom of the new scope.
+  const previousScopeRef = useRef<ZoomScope>(activeScope);
+  useEffect(() => {
+    if (previousScopeRef.current === activeScope) return;
+    previousScopeRef.current = activeScope;
+    applySize(getHostFontSize(instance.fontSize, activeScope));
+  }, [activeScope, instance.fontSize, applySize]);
 
   useEffect(() => {
     if (visible && !hasBeenVisible) {

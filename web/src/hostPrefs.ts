@@ -4,21 +4,30 @@
 // this way via theme.ts's own localStorage key; this mirrors that pattern for font size.
 // FONT_SIZE_CHANGE_EVENT is what keeps every already-mounted TerminalView on the same
 // page in sync when one of them changes the zoom.
-const FONT_SIZE_STORAGE_KEY = "ccdash.fontSize";
+// The terminal shown in the side panel keeps its own zoom ("panel"), apart from the main views.
+export type ZoomScope = "main" | "panel";
+const FONT_SIZE_STORAGE_KEYS: Record<ZoomScope, string> = {
+  main: "ccdash.fontSize",
+  panel: "ccdash.panelFontSize",
+};
 export const FONT_SIZE_CHANGE_EVENT = "ccdash:fontsize";
+export interface FontSizeChange {
+  fontSize: number;
+  scope: ZoomScope;
+}
 
-export function getHostFontSize(fallback: number): number {
-  const stored: string | null = localStorage.getItem(FONT_SIZE_STORAGE_KEY);
+export function getHostFontSize(fallback: number, scope: ZoomScope = "main"): number {
+  const stored: string | null = localStorage.getItem(FONT_SIZE_STORAGE_KEYS[scope]);
   const parsed: number = stored !== null ? Number(stored) : NaN;
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-export function setHostFontSize(fontSize: number): void {
+export function setHostFontSize(fontSize: number, scope: ZoomScope = "main"): void {
   // Dispatch before persisting: every TerminalView applies the zoom only in reaction to
   // this event (see TerminalView.tsx), so a localStorage write failure (quota, private
   // mode) must not also block the zoom from applying.
-  window.dispatchEvent(new CustomEvent<number>(FONT_SIZE_CHANGE_EVENT, { detail: fontSize }));
-  localStorage.setItem(FONT_SIZE_STORAGE_KEY, String(fontSize));
+  window.dispatchEvent(new CustomEvent<FontSizeChange>(FONT_SIZE_CHANGE_EVENT, { detail: { fontSize, scope } }));
+  localStorage.setItem(FONT_SIZE_STORAGE_KEYS[scope], String(fontSize));
 }
 
 // Desktop rail width (InstanceRail), same per-host-only pattern as font size above: instance

@@ -250,6 +250,23 @@ test("the Detach confirm keeps the cycle, also while the request is pending", as
   world.releaseDetach();
 });
 
+// The WebGL renderer leaves no text to measure, so the saved size per scope is what is checked.
+const savedSize = (page: Page, key: string): Promise<string | null> => page.evaluate((name) => localStorage.getItem(name), key);
+
+test("the panel terminal zooms on its own, the main view keeps its size", async ({ page }) => {
+  await openApp(page);
+  await openPanel(page);
+  await button(panel(page), "Increase terminal font size").click();
+  await expect.poll(() => savedSize(page, "ccdash.panelFontSize")).toBe("14");
+  expect(await savedSize(page, "ccdash.fontSize")).toBeNull();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await row(page, "plain-one").click();
+  await button(page, "Decrease terminal font size").click();
+  await expect.poll(() => savedSize(page, "ccdash.fontSize")).toBe("12");
+  expect(await savedSize(page, "ccdash.panelFontSize")).toBe("14");
+});
+
 test("a Cancel session warning keeps focus in its dialog after the panel is gone", async ({ page }) => {
   await openApp(page, { deleteWarning: "The worktree could not be removed." });
   await openPanel(page);
