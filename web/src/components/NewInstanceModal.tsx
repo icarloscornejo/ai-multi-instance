@@ -5,18 +5,21 @@ import type { AgentProvider, BranchAction, CreateInstancePayload, Instance, Loca
 import { Modal } from "./Modal";
 import { BranchSearchModal, type SourceSelection } from "./BranchSearchModal";
 import { ResumeSessionModal } from "./ResumeSessionModal";
-import { btnGhost, btnPrimary, errorTextClassName, fieldLabelClassName, hintTextClassName, inputClassName, inputErrorClassName } from "../ui";
+import { btnPrimary, btnSecondary, errorTextClassName, fieldLabelClassName, hintTextClassName, inputClassName } from "../ui";
 import { previewCommand, PROVIDER_OPTIONS } from "../providerOptions";
 import { draftFromConfig, parseOrchestratorDraft } from "../orchestratorConfig";
 
 const EFFORT_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Default" },
-  { value: "low", label: "low" },
-  { value: "medium", label: "medium" },
-  { value: "high", label: "high" },
-  { value: "xhigh", label: "xhigh" },
-  { value: "max", label: "max" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "Extra high" },
+  { value: "max", label: "Max" },
 ];
+
+const checkLabelClassName: string = "flex items-center gap-[9px] text-[13px] leading-[24px] text-txt-primary";
+const selectClassName: string = `${inputClassName} h-[36px]`;
 
 interface NewInstanceModalProps {
   instances: Instance[];
@@ -43,13 +46,11 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
   const [locations, setLocations] = useState<LocationInfo[] | null>(null);
   const [locationPath, setLocationPath] = useState<string>("");
   const [label, setLabel] = useState<string>("");
-  const [labelEditedManually, setLabelEditedManually] = useState<boolean>(false);
   const [provider, setProvider] = useState<AgentProvider>(initialProvider);
-  const [command, setCommand] = useState<string>(
-    PROVIDER_OPTIONS.find((option) => option.value === initialProvider)?.command ?? ""
-  );
-  const [model, setModel] = useState<string>(initialProvider === "claude" ? "opusplan" : "");
-  const [effort, setEffort] = useState<string>(initialProvider === "claude" ? "high" : "");
+  // Empty means the default: the server picks the provider's executable and the CLI its own model
+  const [command, setCommand] = useState<string>("");
+  const [model, setModel] = useState<string>("");
+  const [effort, setEffort] = useState<string>("");
   const [shellOnly, setShellOnly] = useState<boolean>(false);
   const [isOrchestrator, setIsOrchestrator] = useState<boolean>(false);
   // A shell has no agent to orchestrate with, so the option is ignored there. The orchestrator
@@ -71,11 +72,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
       .listLocations()
       .then((loadedLocations) => {
         setLocations(loadedLocations);
-        const firstLocation: LocationInfo | undefined = loadedLocations[0];
-        setLocationPath(firstLocation?.path ?? "");
-        if (!labelEditedManually) {
-          setLabel(firstLocation?.folderName ?? "");
-        }
+        setLocationPath(loadedLocations[0]?.path ?? "");
       })
       .catch(() => setLocations([]));
   }, []);
@@ -109,20 +106,10 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
       });
   }, [locationPath]);
 
-  const handleLocationChange = (newLocationPath: string): void => {
-    setLocationPath(newLocationPath);
-    if (!labelEditedManually) {
-      const matchingLocation: LocationInfo | undefined = (locations ?? []).find(
-        (location) => location.path === newLocationPath
-      );
-      setLabel(matchingLocation?.folderName ?? "");
-    }
-  };
-
   const handleSourceSelect = (selection: SourceSelection): void => {
     if (selection.branch === null) {
       setPendingAction(null);
-      handleLocationChange(selection.location.path);
+      setLocationPath(selection.location.path);
       return;
     }
     const action: BranchAction =
@@ -134,13 +121,16 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
       return;
     }
     setPendingAction(action);
-    handleLocationChange(selection.location.path);
+    setLocationPath(selection.location.path);
   };
 
   const trimmedLabel: string = label.trim();
   const nameTaken: boolean = instances.some(
     (existing) => existing.locationPath === locationPath && existing.label === trimmedLabel
   );
+
+  // Only a custom agent has no default executable to fall back to
+  const commandMissing: boolean = !shellOnly && provider === "custom" && command.trim() === "";
 
   const launchInstance = async (resumeSession?: boolean): Promise<void> => {
     setSubmitting(true);
@@ -180,7 +170,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
       nameTaken ||
       submitting ||
       orchestratorInvalid ||
-      (!shellOnly && command.trim() === "")
+      commandMissing
     ) {
       return;
     }
@@ -203,8 +193,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
   };
 
   const noLocations: boolean = locations !== null && locations.length === 0;
-  const providerLabel: string = PROVIDER_OPTIONS.find((option) => option.value === provider)?.label ?? provider;
-  const launchPreview: string = shellOnly ? "(shell only)" : previewCommand(provider, command, model, effort);
+  const launchPreview: string = shellOnly ? "$SHELL" : previewCommand(provider, command, model, effort);
   const currentLocation: LocationInfo | undefined = (locations ?? []).find(
     (location) => location.path === locationPath
   );
@@ -219,32 +208,14 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
         title="New instance"
         onClose={onClose}
         dismissable={!submitting}
-        footer={
-          <>
-            <button type="button" onClick={onClose} disabled={submitting} className={btnGhost}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSubmit()}
-              disabled={
-                locationPath.trim() === "" ||
-                trimmedLabel === "" ||
-                nameTaken ||
-                submitting ||
-                noLocations ||
-                orchestratorInvalid ||
-                (!shellOnly && command.trim() === "")
-              }
-              title={noLocations ? "No locations configured" : undefined}
-              className={`${btnPrimary} flex items-center gap-[7px]`}
-            >
-              {submitting && <span className="spinner spinner-on-accent h-[12px] w-[12px]" />}
-              {submitting ? "Launching..." : "Launch"}
-            </button>
-          </>
-        }
       >
+        <form
+          className="flex flex-col gap-[10px]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSubmit();
+          }}
+        >
         <div>
           <label className={fieldLabelClassName}>Source</label>
           <button
@@ -279,101 +250,85 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
           <label className={fieldLabelClassName} htmlFor="new-instance-name">Name</label>
           <input
             id="new-instance-name"
-            className={nameTaken ? inputErrorClassName : inputClassName}
+            className={inputClassName}
             value={label}
-            placeholder="instance-name"
+            placeholder="Session name"
             autoFocus
-            onChange={(event) => {
-              setLabel(event.target.value);
-              setLabelEditedManually(true);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                void handleSubmit();
-              }
-            }}
+            aria-invalid={nameTaken}
+            onChange={(event) => setLabel(event.target.value)}
           />
-          {nameTaken && <div className={errorTextClassName}>An instance named '{trimmedLabel}' is already running here</div>}
         </div>
 
         {visibleProviders.length > 1 && (
           <div>
-            <label className={fieldLabelClassName}>Agent</label>
-            <div className="grid grid-cols-2 gap-[8px]">
+            <label className={fieldLabelClassName} htmlFor="new-instance-agent">Agent</label>
+            <select
+              id="new-instance-agent"
+              className={selectClassName}
+              value={provider}
+              disabled={shellOnly}
+              onChange={(event) => {
+                setProvider(event.target.value as AgentProvider);
+                setCommand("");
+                setModel("");
+                setEffort("");
+              }}
+            >
               {visibleProviders.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  disabled={shellOnly}
-                  onClick={() => {
-                    setProvider(option.value);
-                    setCommand(option.command);
-                    setModel(option.value === "claude" ? "opusplan" : "");
-                    setEffort(option.value === "claude" ? "high" : "");
-                  }}
-                  className={`rounded-sm border px-[10px] py-[9px] text-left text-[12px] ${
-                    provider === option.value
-                      ? "border-accent bg-soft font-semibold text-txt-bright"
-                      : "border-border-strong bg-app text-txt-secondary hover:bg-raised"
-                  } disabled:opacity-40`}
-                >
+                <option key={option.value} value={option.value}>
                   {option.label}
-                </button>
+                </option>
               ))}
-            </div>
+            </select>
           </div>
         )}
 
-        <label className="flex items-center gap-[8px] text-[12px] text-txt-body">
+        <label className={checkLabelClassName}>
           <input type="checkbox" checked={shellOnly} onChange={(event) => setShellOnly(event.target.checked)} />
           Open shell only
         </label>
 
-        <label className="flex items-center gap-[8px] text-[12px] text-txt-body">
+        <label className={checkLabelClassName}>
           <input type="checkbox" checked={isOrchestrator && !shellOnly} disabled={shellOnly} onChange={(event) => setIsOrchestrator(event.target.checked)} />
           Orchestrator
         </label>
 
         {!shellOnly && (
-          <div className="border-t border-border pt-[14px]">
-            <div className="text-[11.5px] font-semibold text-txt-secondary">Advanced launch options</div>
-            <div className="mt-[12px] flex flex-col gap-[12px]">
+          // A custom agent needs its command to launch, so its options cannot start folded
+          <details open={provider === "custom" ? true : undefined}>
+            <summary className="cursor-pointer text-[13px] leading-[normal] text-txt-primary">Advanced launch options</summary>
+            <div className="mt-[12px] flex flex-col gap-[10px]">
               <div>
-                <label className={fieldLabelClassName} htmlFor="new-instance-command">{provider === "custom" ? "Command" : `${providerLabel} executable`}</label>
+                <label className={fieldLabelClassName} htmlFor="new-instance-command">{provider === "custom" ? "Command" : "Executable"}</label>
                 <input
                   id="new-instance-command"
                   className={inputClassName}
                   value={command}
-                  placeholder={provider === "custom" ? "your-cli --interactive" : PROVIDER_OPTIONS.find((option) => option.value === provider)?.command}
+                  placeholder={provider === "custom" ? "your-cli --interactive" : "Default"}
                   onChange={(event) => setCommand(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      void handleSubmit();
-                    }
-                  }}
                 />
-                <div className={hintTextClassName}>
-                  {provider === "custom"
-                    ? "Executed exactly as entered; AI Multi-Instance will not add flags."
-                    : "Use an executable name from PATH or an absolute path."}
-                </div>
+                {provider === "custom" && (
+                  <div className={hintTextClassName}>Executed exactly as entered; AI Multi-Instance will not add flags.</div>
+                )}
               </div>
-              {provider !== "custom" && <div className="flex gap-[10px]">
-                <div className="flex-1">
-                  <label className={fieldLabelClassName} htmlFor="new-instance-model">Model</label>
+              {provider !== "custom" && (
+                <div>
+                  <label className={fieldLabelClassName} htmlFor="new-instance-model">Model (optional)</label>
                   <input
                     id="new-instance-model"
                     className={inputClassName}
                     value={model}
-                    placeholder="Inherit from CLI config"
+                    placeholder="Provider default"
                     onChange={(event) => setModel(event.target.value)}
                   />
                 </div>
-                {provider === "claude" && <div className="flex-1">
+              )}
+              {provider === "claude" && (
+                <div>
                   <label className={fieldLabelClassName} htmlFor="new-instance-effort">Effort</label>
                   <select
                     id="new-instance-effort"
-                    className={inputClassName}
+                    className={selectClassName}
                     value={effort}
                     onChange={(event) => setEffort(event.target.value)}
                   >
@@ -383,19 +338,25 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
                       </option>
                     ))}
                   </select>
-                </div>}
-              </div>}
-              <div>
-                <label className={fieldLabelClassName}>Launch preview</label>
-                <div className="break-all rounded-sm border border-border bg-raised p-[12px] font-mono text-[11px] text-txt-secondary">
-                  {launchPreview}
                 </div>
-              </div>
+              )}
             </div>
-          </div>
+          </details>
         )}
 
-        {errorMessage !== null && <div className={errorTextClassName}>{errorMessage}</div>}
+        <div>
+          <div className={fieldLabelClassName}>Launch preview</div>
+          <pre
+            data-testid="launch-preview"
+            className="m-0 whitespace-pre-wrap break-all rounded-sm border border-border bg-raised p-[12px] font-mono text-[12px] leading-[1.65] text-txt-primary"
+          >
+            {launchPreview}
+          </pre>
+        </div>
+
+        {nameTaken && !submitting && (
+          <div role="alert" className={`${errorTextClassName} leading-[normal]`}>An instance with that name already exists.</div>
+        )}
 
         {launchSteps.length > 0 && (
           <ol className="flex flex-col gap-[6px] border-t border-border pt-[12px]">
@@ -424,6 +385,31 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
             ))}
           </ol>
         )}
+
+        {errorMessage !== null && <div className={errorTextClassName}>{errorMessage}</div>}
+
+        <div className="flex items-center justify-between gap-[10px]">
+          <button type="button" onClick={onClose} disabled={submitting} className={btnSecondary}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={
+              locationPath.trim() === "" ||
+              trimmedLabel === "" ||
+              nameTaken ||
+              submitting ||
+              noLocations ||
+              orchestratorInvalid ||
+              commandMissing
+            }
+            title={noLocations ? "No locations configured" : undefined}
+            className={btnPrimary}
+          >
+            {submitting ? "Preparing session…" : "Launch"}
+          </button>
+        </div>
+        </form>
       </Modal>
 
       {sourcePickerOpen && locations !== null && (

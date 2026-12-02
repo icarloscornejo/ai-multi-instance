@@ -330,24 +330,15 @@ for (const theme of THEMES) {
     const picker: Locator = create.getByRole("button", { name: /Change/ });
     await expectBorders(picker);
 
-    // The taken name keeps its red border, focused or not.
-    const name: Locator = create.locator("input:visible").first();
+    // A taken name is reported below the preview; the field keeps its border, as in the V4.
+    const name: Locator = create.getByPlaceholder("Session name");
     await name.fill("plain-one");
-    const red: string = await page.evaluate(() => {
-      const probe: HTMLElement = document.body.appendChild(document.createElement("div"));
-      probe.style.color = "var(--color-diff-removed)";
-      const color: string = getComputedStyle(probe).color;
-      probe.remove();
-      return color;
-    });
-    await expect.poll(async () => (await borderContrast(name)).color).toBe(red);
-    await name.blur();
-    await expect.poll(async () => (await borderContrast(name)).color).toBe(red);
-    expect((await borderContrast(name)).ratio).toBeGreaterThanOrEqual(3);
+    await expect(create.getByRole("alert")).toHaveText("An instance with that name already exists.");
+    await expect(name).toHaveAttribute("aria-invalid", "true");
 
     await picker.click();
     const source: Locator = page.getByRole("dialog", { name: "Choose source" });
-    await source.getByPlaceholder("Search or browse...").fill("feature/brand-new");
+    await source.getByPlaceholder("Search or browse…").fill("feature/brand-new");
     await source.getByRole("button", { name: /feature\/brand-new/ }).click();
     await expectBorders(source.locator(FIELDS));
     await scan(page, '[role="dialog"]', ["color-contrast", "region"]);

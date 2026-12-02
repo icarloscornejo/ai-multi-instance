@@ -1,5 +1,5 @@
 import { Modal } from "./Modal";
-import { btnGhost, btnPrimary } from "../ui";
+import { btnPrimary, btnSecondary } from "../ui";
 
 interface ResumeSessionModalProps {
   label: string;
@@ -9,24 +9,27 @@ interface ResumeSessionModalProps {
 
 export function ResumeSessionModal({ label, onChoose, onClose }: ResumeSessionModalProps) {
   return (
-    <Modal
-      title="Resume session?"
-      onClose={onClose}
-      footer={
-        <>
-          <button type="button" onClick={() => onChoose(false)} className={btnGhost}>
-            Start new
-          </button>
-          <button type="button" onClick={() => onChoose(true)} className={btnPrimary}>
-            Resume session
-          </button>
-        </>
-      }
-    >
-      <p className="text-[12.5px] leading-[1.5] text-txt-body">
-        There is a recent session for <strong className="text-txt-bright">{label}</strong> in this location. Resume
-        it, or start a fresh conversation?
-      </p>
-    </Modal>
+    // Opens over New instance, whose backdrop already dims the app: this one stays clear
+    <div className="contents [&>div]:bg-transparent">
+      <Modal
+        title="Resume session?"
+        onClose={onClose}
+        footer={
+          <>
+            <button type="button" onClick={() => onChoose(false)} className={btnSecondary}>
+              Start new
+            </button>
+            <button type="button" onClick={() => onChoose(true)} className={btnPrimary}>
+              Resume session
+            </button>
+          </>
+        }
+      >
+        <p className="text-[13px] leading-[1.5] text-txt-primary">
+          There is a recent session for <strong className="text-txt-bright">{label}</strong> in this location. Resume
+          it, or start a fresh conversation?
+        </p>
+      </Modal>
+    </div>
   );
 }

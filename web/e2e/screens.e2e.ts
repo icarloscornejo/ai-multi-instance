@@ -182,7 +182,7 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
       ]);
       await expect(page.getByRole("dialog", { name: "New instance" })).toBeVisible();
       // The capture includes the focus ring, so wait for it.
-      await expect(page.getByPlaceholder("instance-name")).toBeFocused();
+      await expect(page.getByPlaceholder("Session name")).toBeFocused();
     },
   },
 };

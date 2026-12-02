@@ -96,7 +96,7 @@ test.describe("modal shell", () => {
     await loadApp(page, stub);
     const dialog = await openNewInstance(page);
 
-    await expect(dialog.getByPlaceholder("instance-name")).toBeFocused();
+    await expect(dialog.getByPlaceholder("Session name")).toBeFocused();
   });
 
   test("given a launch is in flight when Escape, a backdrop click or the close button is tried then the dialog stays", async ({ page }) => {
@@ -119,6 +119,7 @@ test.describe("modal shell", () => {
     );
     await loadApp(page, stub);
     const dialog = await openNewInstance(page);
+    await dialog.getByPlaceholder("Session name").fill("fresh");
     await dialog.getByLabel("Open shell only").check();
     await dialog.getByRole("button", { name: "Launch" }).click();
     await expect.poll(() => launchRequests).toBe(1);

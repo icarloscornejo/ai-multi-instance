@@ -74,7 +74,7 @@ test.describe("orchestrator", () => {
   test("creates with the defaults, shows no settings fields and has no way to launch children", async ({ page }) => {
     const { posts } = await boot(page);
     const dialog = await openNewInstance(page);
-    await dialog.getByPlaceholder("instance-name").fill("lead");
+    await dialog.getByPlaceholder("Session name").fill("lead");
     await dialog.getByLabel("Orchestrator", { exact: true }).check();
     for (const label of ["Idle threshold (minutes)", "History retention (days)", "Max children", "Jira projects"]) {
       await expect(dialog.getByLabel(label)).toHaveCount(0);
@@ -90,7 +90,7 @@ test.describe("orchestrator", () => {
   test("shell only drops the option from the launch", async ({ page }) => {
     const { posts } = await boot(page);
     const dialog = await openNewInstance(page);
-    await dialog.getByPlaceholder("instance-name").fill("lead");
+    await dialog.getByPlaceholder("Session name").fill("lead");
     await dialog.getByLabel("Orchestrator", { exact: true }).check();
     await dialog.getByLabel("Open shell only").check();
     await dialog.getByRole("button", { name: "Launch" }).click();

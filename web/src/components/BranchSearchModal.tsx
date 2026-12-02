@@ -3,7 +3,30 @@ import { api } from "../api";
 import type { LocationInfo } from "../types";
 import { CleanupBranchesModal } from "./CleanupBranchesModal";
 import { Modal } from "./Modal";
-import { btnGhost, btnPrimary, inputClassName } from "../ui";
+import { btnPrimary, btnSecondary, inputClassName } from "../ui";
+
+const rowClassName: string =
+  "flex min-h-[37px] w-full items-center justify-between gap-[8px] px-[12px] py-[8px] pl-[24px] text-left text-[13px] text-txt-primary hover:bg-accent-dim";
+const pillClassName: string =
+  "shrink-0 whitespace-nowrap rounded-full bg-raised-2 px-[6px] py-[2px] font-ui text-[10px] font-bold uppercase tracking-[.03em] text-txt-secondary";
+const repoHeadingClassName: string = "flex items-center gap-[6px] text-[12px] font-[650] text-txt-primary";
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="h-[17px] w-[17px] shrink-0"
+    >
+      <path d={open ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6"} />
+    </svg>
+  );
+}
 
 interface SourceSelection {
   location: LocationInfo;
@@ -147,11 +170,13 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
 
   return (
     <>
+    {/* Opens over New instance, whose backdrop already dims the app: this one stays clear */}
+    <div className="contents [&>div]:bg-transparent">
     <Modal
       title="Choose source"
       onClose={onClose}
       footer={
-        <button type="button" onClick={onClose} className={btnGhost}>
+        <button type="button" onClick={onClose} className={btnSecondary}>
           Cancel
         </button>
       }
@@ -161,18 +186,18 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="2.2"
+          strokeWidth="1.65"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="pointer-events-none absolute left-[10px] top-1/2 h-[13px] w-[13px] -translate-y-1/2 text-txt-dim"
+          className="pointer-events-none absolute left-[10px] top-1/2 h-[17px] w-[17px] -translate-y-1/2 text-txt-secondary"
         >
           <circle cx="11" cy="11" r="7" />
           <path d="m21 21-4.3-4.3" />
         </svg>
         <input
-          className={`${inputClassName} pl-[30px]`}
+          className={`${inputClassName} pl-[34px]`}
           value={search}
-          placeholder="Search or browse..."
+          placeholder="Search or browse…"
           autoFocus
           onChange={(event) => {
             setSearch(event.target.value);
@@ -182,11 +207,11 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
       </div>
 
       {entries === null && (
-        <div className="text-[11.5px] text-txt-secondary">Searching branches in {locations.length} locations...</div>
+        <div className="text-[12px] text-txt-secondary">Searching branches in {locations.length} locations…</div>
       )}
 
       {entries !== null && (
-        <div className="max-h-[480px] overflow-y-auto rounded-sm border border-border bg-app p-[4px]">
+        <div className="max-h-[480px] shrink-0 overflow-y-auto rounded-[13px] border border-border bg-surface">
           {filteredEntries.map((entry) => (
             <Fragment key={entry.location.path}>
               {entry.isGitRepo ? (
@@ -196,14 +221,15 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                       type="button"
                       onClick={() => selectBranch(entry.location, entry.currentBranch ?? entry.branches[0], entry.currentBranch)}
                       disabled={entry.currentBranch === null && entry.branches.length === 0}
-                      className="flex flex-1 items-center gap-[5px] rounded-[5px] px-[8px] pb-[2px] pt-[6px] text-left text-[11px] font-bold text-txt-secondary hover:bg-accent-dim hover:text-txt-bright disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-txt-secondary"
+                      className={`${repoHeadingClassName} min-h-[37px] flex-1 px-[12px] text-left hover:bg-accent-dim disabled:cursor-default disabled:hover:bg-transparent`}
                     >
-                      ▾ {entry.location.folderName}
+                      <Chevron open />
+                      {entry.location.folderName}
                     </button>
                     <button
                       type="button"
                       onClick={() => setCleanupLocation(entry.location)}
-                      className="shrink-0 whitespace-nowrap rounded-full px-[8px] py-[2px] text-[9.5px] font-bold uppercase tracking-[.03em] text-txt-secondary hover:bg-raised-2 hover:text-txt-bright"
+                      className="mr-[8px] shrink-0 whitespace-nowrap rounded-full px-[8px] py-[2px] font-ui text-[10px] font-bold uppercase tracking-[.03em] text-txt-secondary hover:bg-raised-2 hover:text-txt-bright"
                     >
                       Clean up
                     </button>
@@ -215,11 +241,11 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                         key={branch}
                         type="button"
                         onClick={() => selectBranch(entry.location, branch, entry.currentBranch)}
-                        className="flex w-full items-center justify-between gap-[8px] rounded-[5px] px-[8px] py-[5px] pl-[22px] text-left font-mono text-[12px] text-txt-body hover:bg-accent-dim hover:text-txt-bright"
+                        className={rowClassName}
                       >
                         <span>{highlightMatch(branch, trimmedSearch)}</span>
                         {isCurrent && (
-                          <span className="shrink-0 whitespace-nowrap rounded-full bg-raised-2 px-[6px] py-[2px] font-sans text-[9.5px] font-bold uppercase tracking-[.03em] text-txt-secondary">
+                          <span className={pillClassName}>
                             Checked out
                           </span>
                         )}
@@ -228,13 +254,13 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                   })}
                   {canCreateIn(entry) &&
                     (creatingIn === entry.location.path ? (
-                      <div className="flex flex-col gap-[6px] rounded-[5px] bg-raised px-[8px] py-[7px] pl-[22px]">
-                        <div className="flex items-center gap-[6px] font-mono text-[12px] text-txt-body">
+                      <div className="flex flex-col gap-[8px] bg-raised px-[12px] py-[8px] pl-[24px]">
+                        <div className="flex items-center gap-[6px] text-[13px] text-txt-primary">
                           <span className="font-semibold text-txt-bright">{trimmedSearch}</span>
                           <span className="text-txt-secondary">from</span>
                           <select
                             aria-label="Base branch"
-                            className="rounded-sm border border-txt-dim bg-app px-[6px] py-[3px] font-mono text-[11.5px] text-txt-body outline-none focus:border-accent"
+                            className={`${inputClassName} h-[36px] !w-auto min-w-0`}
                             value={createBaseBranch}
                             onChange={(event) => setCreateBaseBranch(event.target.value)}
                           >
@@ -246,7 +272,7 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                           </select>
                         </div>
                         <div className="flex justify-end gap-[8px]">
-                          <button type="button" onClick={() => setCreatingIn(null)} className={btnGhost}>
+                          <button type="button" onClick={() => setCreatingIn(null)} className={btnSecondary}>
                             Cancel
                           </button>
                           <button
@@ -263,12 +289,12 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                       <button
                         type="button"
                         onClick={() => openCreateRow(entry)}
-                        className="flex w-full items-center justify-between gap-[8px] rounded-[5px] px-[8px] py-[5px] pl-[22px] text-left font-mono text-[12px] text-txt-body hover:bg-accent-dim hover:text-txt-bright"
+                        className={rowClassName}
                       >
                         <span>
                           Create &apos;{trimmedSearch}&apos;
                         </span>
-                        <span className="shrink-0 whitespace-nowrap rounded-full bg-raised-2 px-[6px] py-[2px] font-sans text-[9.5px] font-bold uppercase tracking-[.03em] text-txt-secondary">
+                        <span className={pillClassName}>
                           New
                         </span>
                       </button>
@@ -278,12 +304,13 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
                 <button
                   type="button"
                   onClick={() => selectNonGit(entry.location)}
-                  className="group flex w-full flex-col items-start gap-0 rounded-[5px] px-0 py-0 text-left hover:bg-accent-dim"
+                  className="flex w-full flex-col items-start py-[8px] text-left hover:bg-accent-dim"
                 >
-                  <span className="px-[8px] pb-[2px] pt-[6px] text-[11px] font-bold text-txt-secondary group-hover:text-txt-bright">
-                    ▸ {highlightMatch(entry.location.folderName, trimmedSearch)}
+                  <span className={`${repoHeadingClassName} px-[12px]`}>
+                    <Chevron open={false} />
+                    <span>{highlightMatch(entry.location.folderName, trimmedSearch)}</span>
                   </span>
-                  <span className="px-[8px] pb-[5px] pl-[22px] text-[12px] font-normal italic text-txt-secondary group-hover:text-txt-secondary">
+                  <span className="pl-[35px] pr-[12px] text-[12px] italic text-txt-secondary">
                     not a git repo, click to use as-is
                   </span>
                 </button>
@@ -318,6 +345,7 @@ export function BranchSearchModal({ locations, onSelect, onClose }: ChooseSource
         </div>
       )}
     </Modal>
+    </div>
 
     {cleanupLocation !== null && (
       <CleanupBranchesModal

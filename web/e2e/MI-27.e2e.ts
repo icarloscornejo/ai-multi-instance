@@ -192,7 +192,7 @@ for (const theme of THEMES) {
     await page.getByTitle("New instance").first().click();
     await page.getByRole("dialog", { name: "New instance" }).getByRole("button", { name: /Change/ }).click();
     const source: Locator = page.getByRole("dialog", { name: "Choose source" });
-    await source.getByPlaceholder("Search or browse...").fill("feature/brand-new");
+    await source.getByPlaceholder("Search or browse…").fill("feature/brand-new");
     await source.getByRole("button", { name: /feature\/brand-new/ }).click();
     await expect(source.getByRole("combobox", { name: "Base branch" })).toBeVisible();
     // Contrast has its own follow up, see the scan of Board, Needs you and History.
