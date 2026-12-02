@@ -38,6 +38,7 @@ import {
   type CloseResult,
 } from "./orchestrator";
 import { deliverInitialMessage } from "./childMessage";
+import { DEFAULT_RETENTION_DAYS, historyStore, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter } from "./history";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
 import { PASTED_IMAGE_EXTENSIONS, savePastedImage } from "./pastedImages";
@@ -1473,8 +1474,7 @@ apiRouter.post(
       "launch-agent": shellOnly ? "Opening shell" : `Launching ${instance.command}`,
     };
 
-    let persisted = false;
-    let createdWorktreeDir: string | null = null;
+    let persisted = false;    let createdWorktreeDir: string | null = null;
     let releaseWorktreeOps: (() => void) | null = null;
     // Best-effort and never forced: a failed launch must not leave a worktree behind, but must
     // never discard work either (removeWorktreeSafely keeps it when anything would be lost).
@@ -1934,6 +1934,61 @@ apiRouter.get(
   })
 );
 
+// ---- History of closed sessions and the activity log (history.ts) ----
+
+// What the registry draft that removes an instance knows about it and its parent at that moment.
+interface ClosedFacts {
+  label: string;
+  tag: InstanceTag | null;
+  repo: string;
+  startedAt: string;
+  parentId: string | null;
+  parentCreatedAt: string | null;
+  parentName: string | null;
+  retentionDays: number;
+}
+
+// The orchestrator's own retention applies to its children, else the instance's own, else the default.
+function retentionDaysFor(instance: InstanceRecord, parent: InstanceRecord | undefined): number {
+  return parent?.orchestrator?.config.historyRetentionDays ?? instance.orchestrator?.config.historyRetentionDays ?? DEFAULT_RETENTION_DAYS;
+}
+
+// The statusline writes 0 when Claude gave no cost, so 0 is stored as unknown.
+async function finalCostUsd(instance: InstanceRecord): Promise<number | null> {
+  if (instance.provider !== "claude") return null;
+  const cost: unknown = (await readInstanceSnapshot(instance))?.sessionCostUsd;
+  return typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : null;
+}
+
+// History is best effort: a failed write is logged and never fails or undoes a close.
+async function recordClosedSafely(
+  instanceId: string,
+  facts: ClosedFacts,
+  result: CloseResult | null,
+  branch: string | null,
+  costUsd: number | null
+): Promise<void> {
+  try {
+    await historyStore.recordClosed({
+      id: instanceId,
+      label: facts.label,
+      tag: facts.tag,
+      repo: facts.repo,
+      branch,
+      parentId: facts.parentId,
+      parentCreatedAt: facts.parentCreatedAt,
+      parentName: facts.parentName,
+      result,
+      costUsd,
+      startedAt: facts.startedAt,
+      endedAt: new Date().toISOString(),
+      retentionDays: facts.retentionDays,
+    });
+  } catch (error) {
+    console.error(`[server] could not record the closed session ${instanceId} in the history:`, (error as Error).message);
+  }
+}
+
 type CloseOutcome =
   | { kind: "not-found" }
   | { kind: "kill-failed"; error: string }
@@ -1942,7 +1997,9 @@ type CloseOutcome =
 // The whole DELETE flow, shared with the orchestrator's close route. With `requireParentId` the
 // instance must still be that orchestrator's child, checked again once the session lock is held
 // so a detach or a delete of the parent that won the race leaves it untouched.
-async function closeInstance(instanceId: string, requireParentId?: string): Promise<CloseOutcome> {
+// `result` undefined means the person closed it: a child is then recorded as cancelled by the user.
+// The orchestrator's close passes its own result, or null when it sent none.
+async function closeInstance(instanceId: string, requireParentId?: string, result?: CloseResult | null): Promise<CloseOutcome> {
   const isOwned = (candidate: InstanceRecord | undefined): candidate is InstanceRecord =>
     candidate !== undefined && (requireParentId === undefined || candidate.parentId === requireParentId);
   const preInstance = (await loadState()).instances.find((candidate) => candidate.id === instanceId);
@@ -1961,6 +2018,10 @@ async function closeInstance(instanceId: string, requireParentId?: string): Prom
     // OWN transaction, before any kill attempt: it is non-destructive, and losing it would
     // cost a future resume even on the ordinary happy path, so there's no reason to gate it
     // on how the kill goes.
+    // The history needs these two from the live pane and snapshot, so they are read before the kill.
+    // Everything else it records comes from the registry draft that removes the instance, below.
+    const branchAtClose: string | null = preInstance.worktree?.branch ?? (await currentBranch(preInstance.locationPath));
+    const costUsd: number | null = await finalCostUsd(preInstance);
     const liveSession: PersistableSession | null = await readLiveSession(preInstance);
     if (liveSession !== null) {
       const resumeKey: string = sessionKeyFor(preInstance.provider, preInstance.locationPath, preInstance.label);
@@ -2021,13 +2082,15 @@ async function closeInstance(instanceId: string, requireParentId?: string): Prom
       };
     }
 
-    const removal = await updateState<{ removedByThisRequest: boolean; shared: boolean }>(async (draft) => {
+    const removal = await updateState<{ removedByThisRequest: boolean; shared: boolean; closed?: ClosedFacts }>(async (draft) => {
       const current = draft.instances.find((candidate) => candidate.id === instanceId);
       if (current === undefined) {
         // Already removed by a concurrent DELETE that won the race for this same instance
         // (both held the session lock in turn, sequentially) - idempotent, nothing to save.
         return { result: { removedByThisRequest: false, shared: false } };
       }
+      // Read from this draft, not from before the lock: a rename or the parent's deletion may have won the race.
+      const parent: InstanceRecord | undefined = draft.instances.find((candidate) => candidate.id === current.parentId);
       draft.instances = draft.instances.filter((candidate) => candidate.id !== instanceId);
       // The children of a deleted orchestrator become normal instances in the same save: a
       // parentId pointing at nothing would make the registry invalid.
@@ -2038,29 +2101,55 @@ async function closeInstance(instanceId: string, requireParentId?: string): Prom
       }
       // Another instance at, or inside, the worktree folder still needs it.
       const shared: boolean = draft.instances.some((other) => isSameOrInside(current.locationPath, other.locationPath));
-      return { result: { removedByThisRequest: true, shared }, nextState: draft };
+      const closed: ClosedFacts = {
+        label: current.label,
+        tag: current.tag ?? null,
+        repo: current.worktree?.sourcePath ?? current.locationPath,
+        startedAt: current.createdAt,
+        parentId: parent?.id ?? null,
+        parentCreatedAt: parent?.createdAt ?? null,
+        parentName: parent?.label ?? null,
+        retentionDays: retentionDaysFor(current, parent),
+      };
+      return { result: { removedByThisRequest: true, shared, closed }, nextState: draft };
     });
 
-    const worktree = preInstance.worktree;
-    if (!removal.removedByThisRequest || worktree === undefined) return { kind: "closed", warning: null };
-    // Under the worktree-ops lock, with a fresh look at the instances: a creation that reused
-    // this worktree may have been saved while this request waited for its turn, and `shared`
-    // above predates it. Paths are compared resolved, so a symlinked registration counts.
-    const releaseWorktreeOps: () => void = await acquireWorktreeOpsLock();
+    const facts: ClosedFacts | undefined = removal.closed;
+
+    // One exit for every confirmed removal: the worktree cleanup may be skipped or throw, the history entry is not.
+    let warning: string | null = null;
     try {
-      const resolvedWorktree: string = await resolvedPath(preInstance.locationPath);
-      let sharedNow: boolean = removal.shared;
-      for (const other of (await loadState()).instances) {
-        if (isSameOrInside(resolvedWorktree, await resolvedPath(other.locationPath))) {
-          sharedNow = true;
-          break;
-        }
+      if (removal.removedByThisRequest && preInstance.worktree !== undefined) {
+        warning = await removeClosedWorktree(preInstance.locationPath, preInstance.worktree, removal.shared);
       }
-      return { kind: "closed", warning: await removeWorktreeIfClean(preInstance.locationPath, worktree, sharedNow) };
     } finally {
-      releaseWorktreeOps();
+      if (facts !== undefined) {
+        const closeResult: CloseResult | null = result !== undefined ? result : facts.parentId !== null ? { status: "cancelled", text: "Cancelled by user" } : null;
+        await recordClosedSafely(instanceId, facts, closeResult, branchAtClose, costUsd);
+      }
     }
+    return { kind: "closed", warning };
   });
+}
+
+// Under the worktree-ops lock, with a fresh look at the instances: a creation that reused
+// this worktree may have been saved while this request waited for its turn, and `shared`
+// predates it. Paths are compared resolved, so a symlinked registration counts.
+async function removeClosedWorktree(locationPath: string, worktree: NonNullable<InstanceRecord["worktree"]>, shared: boolean): Promise<string | null> {
+  const releaseWorktreeOps: () => void = await acquireWorktreeOpsLock();
+  try {
+    const resolvedWorktree: string = await resolvedPath(locationPath);
+    let sharedNow: boolean = shared;
+    for (const other of (await loadState()).instances) {
+      if (isSameOrInside(resolvedWorktree, await resolvedPath(other.locationPath))) {
+        sharedNow = true;
+        break;
+      }
+    }
+    return await removeWorktreeIfClean(locationPath, worktree, sharedNow);
+  } finally {
+    releaseWorktreeOps();
+  }
 }
 
 apiRouter.delete(
@@ -2128,7 +2217,7 @@ apiRouter.post(
     const answer: CloseAnswer = await singleFlightClose(`${parent.id}:${childId}`, async () => {
       // Parent session lock first, then the child's (closeInstance takes it), the order every
       // path uses. A parent that shares its session name with the child is only locked once.
-      const closeChild = (): Promise<CloseOutcome> => closeInstance(childId, parent.id);
+      const closeChild = (): Promise<CloseOutcome> => closeInstance(childId, parent.id, result);
       const child = (await loadState()).instances.find((candidate) => candidate.id === childId);
       const outcome: CloseOutcome =
         child === undefined || child.tmuxSession === parent.tmuxSession ? await closeChild() : await withSessionLock(parent.tmuxSession, closeChild);
@@ -2172,6 +2261,41 @@ apiRouter.post(
     } else {
       response.status(404).json({ error: "Child not found." });
     }
+  })
+);
+
+// ---- History routes ----------------------------------------------------------------------------
+
+// Query values must be single strings, real local days and a known result, else the caller gets the reason.
+function parseHistoryFilter(query: Request["query"]): HistoryFilter | { error: string } {
+  const filter: HistoryFilter = {};
+  for (const key of ["from", "to", "repo", "result"] as const) {
+    const value: unknown = query[key];
+    if (value === undefined) continue;
+    if (typeof value !== "string") return { error: `Send ${key} once, as text.` };
+    if ((key === "from" || key === "to") && parseLocalDay(value) === null) return { error: `${key} must be a real day as YYYY-MM-DD.` };
+    if (key === "result" && !RESULT_FILTERS.includes(value)) return { error: "result must be completed, failed, cancelled or closed." };
+    if (key === "result") filter.result = value as HistoryResultFilter;
+    else filter[key] = value;
+  }
+  if (filter.from !== undefined && filter.to !== undefined && (parseLocalDay(filter.from) ?? 0) > (parseLocalDay(filter.to) ?? 0)) {
+    return { error: "from cannot be after to." };
+  }
+  return filter;
+}
+
+// Behind the token middleware (the /orchestrator/children prefix). A parent id can be reused after the
+// parent is deleted, so the parent's creation time must match too.
+apiRouter.get(
+  "/orchestrator/children/history",
+  wrapAsync(async (request, response) => {
+    const parent = response.locals.orchestrator as InstanceRecord;
+    const filter = parseHistoryFilter(request.query);
+    if ("error" in filter) {
+      response.status(400).json({ error: filter.error });
+      return;
+    }
+    response.json(await historyStore.list({ ...filter, parentId: parent.id, parentCreatedAt: parent.createdAt }));
   })
 );
 

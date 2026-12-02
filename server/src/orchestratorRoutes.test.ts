@@ -79,6 +79,19 @@ vi.mock("./git", async (importOriginal) => {
 vi.mock("./reviewRequests", () => ({ reviewRequestFor: vi.fn() }));
 vi.mock("./prEventsPoller", () => ({ getPrEventsStatus: vi.fn(() => ({})) }));
 vi.mock("./githubToken", () => ({ resolveGithubToken: vi.fn(), invalidateToken: vi.fn() }));
+// The close and create paths log history; this suite must never write the real data/history.json.
+vi.mock("./history", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./history")>()),
+  historyStore: {
+    recordClosed: vi.fn(async () => true),
+    logActivity: vi.fn(async () => undefined),
+    list: vi.fn(async () => []),
+    listActivity: vi.fn(async () => []),
+    remove: vi.fn(async () => false),
+    removeAll: vi.fn(async () => 0),
+    purge: vi.fn(async () => ({ records: 0, activity: 0 })),
+  },
+}));
 
 import * as storeModule from "./store";
 import { pathExists } from "./paths";

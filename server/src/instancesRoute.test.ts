@@ -109,6 +109,19 @@ vi.mock("./paneAgent", async (importOriginal) => {
 // The status endpoint must read this in-memory map and nothing else (no token, no network).
 vi.mock("./prEventsPoller", () => ({ getPrEventsStatus: vi.fn(() => ({})) }));
 vi.mock("./githubToken", () => ({ resolveGithubToken: vi.fn(), invalidateToken: vi.fn() }));
+// The close and create paths log history; this suite must never write the real data/history.json.
+vi.mock("./history", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./history")>()),
+  historyStore: {
+    recordClosed: vi.fn(async () => true),
+    logActivity: vi.fn(async () => undefined),
+    list: vi.fn(async () => []),
+    listActivity: vi.fn(async () => []),
+    remove: vi.fn(async () => false),
+    removeAll: vi.fn(async () => 0),
+    purge: vi.fn(async () => ({ records: 0, activity: 0 })),
+  },
+}));
 
 import { findPaneAgent } from "./paneAgent";
 import { getPrEventsStatus } from "./prEventsPoller";
