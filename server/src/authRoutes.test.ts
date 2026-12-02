@@ -614,7 +614,8 @@ describe("POST /pasted-images", () => {
   });
 });
 
-describe("global failure ceiling and the trusted device", () => {
+// scrypt per login attempt: well under 1 s alone, past the 5 s default when parallel Autos load the CPU
+describe("global failure ceiling and the trusted device", { timeout: 20_000 }, () => {
   const ownerPhone = { cloudflare: true, clientIp: "203.0.113.99" };
   const ownerOnNewNetwork = { cloudflare: true, clientIp: "203.0.113.150" };
   const stranger = { cloudflare: true, clientIp: "192.0.2.77" };

@@ -63,7 +63,8 @@ function show(file: string, ref: string): string {
   return git(world.repo, "show", `${ref}:dream/${file}`);
 }
 
-describe("branch creation", () => {
+// Real git repos per test: fast alone, past the 5 s default when parallel Autos load the CPU
+describe("branch creation", { timeout: 20_000 }, () => {
   it("commits one commit on main's tip with a fixed identity while another branch is checked out, touching nothing else", async () => {
     git(world.repo, "checkout", "-q", "-b", "feature");
     await fs.writeFile(path.join(world.repo, "wip.txt"), "uncommitted\n");
