@@ -2439,6 +2439,8 @@ apiRouter.get(
       response.status(400).json({ error: filter.error });
       return;
     }
+    // "Today" belongs to this Mac, whatever timezone the device asking is in (sv-SE prints YYYY-MM-DD).
+    response.set("X-Server-Today", new Date().toLocaleDateString("sv-SE"));
     response.json(await historyStore.list(filter));
   })
 );

@@ -418,6 +418,16 @@ describe("the history API", () => {
     expect((await getJson("/activity", COOKIE)).status).toBe(200);
   });
 
+  it("says which local day it is on this machine", async () => {
+    const localDay = (): string => {
+      const now = new Date();
+      return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+    };
+    const before: string = localDay();
+    const response = await fetch(`${baseUrl}/history`, { headers: COOKIE });
+    expect([before, localDay()]).toContain(response.headers.get("x-server-today"));
+  });
+
   it("answers 400 for a bad date, a rolled over date, an inverted range, a repeated parameter or an unknown result", async () => {
     for (const query of ["from=nope", "from=2026-02-31", "from=2026-06-02&to=2026-06-01", "repo=/a&repo=/b", "result=exploded"]) {
       expect((await getJson(`/history?${query}`, COOKIE)).status, query).toBe(400);

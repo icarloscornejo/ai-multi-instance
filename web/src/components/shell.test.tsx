@@ -48,6 +48,8 @@ function renderRail(instances: Instance[] = [INSTANCE], agentStates: Record<stri
       needCount={3}
       needsOpen={false}
       onToggleNeeds={noop}
+      historyOpen={false}
+      onToggleHistory={noop}
     />,
   );
 }
@@ -79,9 +81,13 @@ describe("InstanceRail shell", () => {
 
   it("shows no orchestration entries without an orchestrator", () => {
     const markup: string = renderRail();
-    for (const unwanted of ["Orchestrators", "History"]) {
-      expect(markup).not.toContain(unwanted);
-    }
+    expect(markup).not.toContain("Orchestrators");
+  });
+
+  it("offers History in the footer, between Appearance and Update", () => {
+    const markup: string = renderRail();
+    expect(markup.indexOf(">History<")).toBeGreaterThan(markup.indexOf("Appearance"));
+    expect(markup.indexOf(">History<")).toBeLessThan(markup.indexOf("Update"));
   });
 
   it("always offers Needs you with its count, above the instances", () => {

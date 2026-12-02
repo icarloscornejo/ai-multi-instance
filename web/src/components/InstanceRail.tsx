@@ -72,6 +72,8 @@ interface InstanceRailProps {
   needCount: number;
   needsOpen: boolean;
   onToggleNeeds: () => void;
+  historyOpen: boolean;
+  onToggleHistory: () => void;
 }
 
 interface RailRowProps {
@@ -324,6 +326,8 @@ export function InstanceRail({
   needCount,
   needsOpen,
   onToggleNeeds,
+  historyOpen,
+  onToggleHistory,
 }: InstanceRailProps) {
   const [editingInstanceId, setEditingInstanceId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState<string>("");
@@ -645,6 +649,17 @@ export function InstanceRail({
           )}
           Appearance
           <span className="ml-auto text-[11px] font-semibold text-txt-secondary">{theme === "dark" ? "Dark" : "Light"}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onToggleHistory}
+          aria-pressed={historyOpen}
+          className={`flex h-[37px] w-full items-center gap-[8px] rounded-[9px] px-[9px] text-[13px] hover:bg-soft ${historyOpen ? "bg-soft font-semibold text-txt-bright" : "text-txt-secondary"}`}
+        >
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 3" />
+          </svg>
+          History
         </button>
         <div ref={updateContainerRef} className="relative">
           <button

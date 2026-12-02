@@ -15,6 +15,7 @@ interface MobileHomeProps {
   onDeleteRequest: (instance: Instance) => void;
   needCount: number;
   onNeedsClick: () => void;
+  onHistoryClick: () => void;
 }
 
 export function MobileHome({
@@ -27,6 +28,7 @@ export function MobileHome({
   onDeleteRequest,
   needCount,
   onNeedsClick,
+  onHistoryClick,
 }: MobileHomeProps) {
   const [longPressedInstance, setLongPressedInstance] = useState<Instance | null>(null);
 
@@ -77,6 +79,10 @@ export function MobileHome({
             />
           ))
         )}
+        {/* At the end of the list: the header has no room for it at 375 px. */}
+        <button type="button" onClick={onHistoryClick} className="shrink-0 py-[10px] text-[13px] font-semibold text-txt-secondary">
+          History
+        </button>
       </div>
 
       {instances.length > 0 && (

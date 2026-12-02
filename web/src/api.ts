@@ -18,6 +18,7 @@ import type {
   SessionData,
 } from "./types";
 import { ApiError } from "./apiError";
+import { dayQuery, type DateFilter, type HistoryRecord } from "./history";
 import { consumeLaunchStream, type LaunchEvent } from "./launchSteps";
 
 export { ApiError } from "./apiError";
@@ -31,11 +32,12 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
 }
 
-async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T> {
+async function requestJson<T>(url: string, options: RequestInit = {}, onResponse?: (response: Response) => void): Promise<T> {
   const response: Response = await fetch(url, {
     headers: { "Content-Type": "application/json" },
     ...options,
   });
+  onResponse?.(response);
   if (response.status === 401 && !url.endsWith("/auth/login")) {
     onUnauthorized?.();
   }
@@ -102,7 +104,30 @@ export const api = {
   getSessionData: (instanceId: string, signal?: AbortSignal): Promise<SessionData> =>
     requestJson(`/api/instances/${instanceId}/session-data`, { signal }),
 
-  listLocations: (): Promise<LocationInfo[]> => requestJson("/api/locations"),
+  // Always reads the whole history first: its header says which day it is on the server's Mac.
+  listHistory: async (date: DateFilter, signal?: AbortSignal): Promise<HistoryRecord[]> => {
+    let serverToday: string | null = null;
+    // requestJson turns a body that was cut off into {}, which would blank the app if rendered as a list.
+    const read = async (query: string): Promise<HistoryRecord[]> => {
+      const body = await requestJson<unknown>(`/api/history${query}`, { signal }, (response) => {
+        serverToday = response.headers.get("X-Server-Today");
+      });
+      signal?.throwIfAborted();
+      if (!Array.isArray(body)) throw new Error("The history could not be read. Try again.");
+      return body as HistoryRecord[];
+    };
+    const all: HistoryRecord[] = await read("");
+    if (date === "all") return all;
+    if (serverToday === null) throw new Error("The server did not say what day it is. Update it and try again.");
+    return read(dayQuery(date, serverToday));
+  },
+
+  deleteHistoryRecord: (recordId: string): Promise<void> =>
+    requestJson(`/api/history/${encodeURIComponent(recordId)}?confirm=yes`, { method: "DELETE" }),
+
+  clearHistory: (): Promise<void> => requestJson("/api/history?confirm=all", { method: "DELETE" }),
+
+  listLocations: ():Promise<LocationInfo[]> => requestJson("/api/locations"),
 
   getLocationBranches: (locationPath: string): Promise<LocationBranches> =>
     requestJson(`/api/locations/branches?path=${encodeURIComponent(locationPath)}`),
