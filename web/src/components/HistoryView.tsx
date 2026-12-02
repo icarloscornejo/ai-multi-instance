@@ -116,15 +116,15 @@ function Row({ record, onOpen }: { record: HistoryRecord; onOpen: () => void }) 
       <button
         type="button"
         onClick={onOpen}
-        className="grid min-h-[52px] w-full grid-cols-[minmax(0,1.7fr)_minmax(70px,.75fr)_minmax(75px,.75fr)_minmax(65px,.55fr)_18px] items-center gap-[12px] border-t border-line bg-surface group-first:border-t-0 max-[768px]:border max-[768px]:group-first:border-t px-[13px] py-[9px] text-left leading-[normal] hover:bg-raised max-[768px]:flex max-[768px]:min-h-[74px] max-[768px]:flex-wrap max-[768px]:gap-[8px] max-[768px]:rounded-[13px] max-[768px]:p-[13px]"
+        className="grid min-h-[52px] w-full grid-cols-[minmax(0,1.7fr)_minmax(70px,.75fr)_minmax(75px,.75fr)_minmax(65px,.55fr)_18px] items-center gap-[12px] border-t border-line bg-surface group-first:border-t-0 max-[768px]:border max-[768px]:group-first:border-t px-[13px] py-[9px] text-left leading-[normal] hover:bg-raised max-[768px]:min-h-[74px] max-[768px]:grid-cols-[minmax(0,1fr)_auto] max-[768px]:gap-[8px] max-[768px]:rounded-[13px] max-[768px]:p-[13px]"
       >
-        <span className="min-w-0 [overflow-wrap:anywhere] max-[768px]:flex-[1_1_65%]">
+        <span className="min-w-0 [overflow-wrap:anywhere]">
           <strong className="block text-[13px] text-txt-bright">{recordKey(record)}</strong>
           <span className="mt-[4px] block text-[11px] text-txt-secondary" title={record.repo}>
             {record.tag === null ? repo : `${record.label} · ${repo}`}
           </span>
         </span>
-        <span className="flex">
+        <span className="flex max-[768px]:justify-self-end">
           <ResultStatus kind={resultKind(record)} />
         </span>
         <span className="text-[11px] text-txt-secondary [overflow-wrap:anywhere] max-[768px]:hidden">{record.result?.text || "Closed"}</span>
@@ -132,7 +132,7 @@ function Row({ record, onOpen }: { record: HistoryRecord; onOpen: () => void }) 
           {formatUsage(record) ?? "-"}
           <span className="mt-[4px] block">{formatClock(record.endedAt)}</span>
         </span>
-        <span className="max-[768px]:ml-auto">
+        <span className="max-[768px]:justify-self-end">
           <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[17px] w-[17px] fill-none stroke-current stroke-[1.65] [stroke-linecap:round] [stroke-linejoin:round]">
             <path d="m9 6 6 6-6 6" />
           </svg>
