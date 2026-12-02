@@ -305,6 +305,16 @@ describe("deleting an orchestrator", () => {
   });
 });
 
+describe("deleting the same instance twice at once", () => {
+  it("answers 204 to both, as it did before the close flow was shared", async () => {
+    stateHolder.current = baseState([makeInstance({ id: "plain001", label: "plain", tmuxSession: "ccdash-plain001" })]);
+    // Slow kill: the second request finds the instance before the first one removes it.
+    vi.mocked(killSession).mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    const requests = [1, 2].map(() => fetch(`${baseUrl}/instances/plain001`, { method: "DELETE", headers: COOKIE }));
+    expect((await Promise.all(requests)).map((response) => response.status)).toEqual([204, 204]);
+  });
+});
+
 describe("token authentication scope", () => {
   beforeEach(() => {
     stateHolder.current = baseState([makeOrchestrator("secret", "orch0001", "boss")]);
@@ -338,11 +348,19 @@ describe("child sessions", () => {
   const bearerHeaders = { "Content-Type": "application/json", authorization: "Bearer secret" };
   const childRequest = (body: Record<string, unknown>, headers: Record<string, string> = bearerHeaders): Promise<Response> =>
     fetch(`${baseUrl}/orchestrator/children`, { method: "POST", headers, body: JSON.stringify(body) });
+  const post = (path: string, body?: unknown): Promise<Response> =>
+    fetch(`${baseUrl}/orchestrator/children${path}`, {
+      method: "POST",
+      headers: bearerHeaders,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
   const boss = (maxChildren?: number): InstanceRecord => {
     const record = makeOrchestrator("secret", "orch0001", "boss");
     if (maxChildren !== undefined) record.orchestrator = { config: { ...record.orchestrator!.config, maxChildren } };
     return record;
   };
+  const kid = (id: string, parentId: string | undefined, overrides: Partial<InstanceRecord> = {}): InstanceRecord =>
+    makeInstance({ id, label: `kid-${id}`, tmuxSession: `ccdash-${id}`, ...(parentId === undefined ? {} : { parentId }), ...overrides });
 
   beforeEach(() => {
     resetChildTracking();
@@ -428,4 +446,121 @@ describe("child sessions", () => {
     });
   });
 
+  describe("list", () => {
+    it("returns only the caller's children, with branch, tag and state", async () => {
+      stateHolder.current = baseState([
+        boss(),
+        makeOrchestrator("other-secret", "orch0002", "other boss"),
+        kid("kid00001", "orch0001", { tag: { label: "MI-1" }, worktree: { sourcePath: "/work/repo", branch: "feat/x", created: true } }),
+        kid("kid00002", "orch0002"),
+        kid("plain001", undefined),
+      ]);
+      vi.mocked(getSessionPresence).mockResolvedValue("present");
+      vi.mocked(resolveAgentStates).mockResolvedValue({ kid00001: { state: "working", updatedAt: "2026-01-01T00:00:00.000Z" } } as never);
+      const response = await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } });
+      expect(response.status).toBe(200);
+      const children = (await response.json()) as Record<string, unknown>[];
+      expect(children).toHaveLength(1);
+      expect(children[0]).toMatchObject({ id: "kid00001", branch: "feat/x", tag: { label: "MI-1" }, session: "present", state: "working" });
+      expect(JSON.stringify(children)).not.toContain("tokenHash");
+    });
+
+    it("reports state unknown when the agent publishes none, and still lists a child whose session is gone", async () => {
+      stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
+      vi.mocked(currentBranch).mockResolvedValue("main");
+      const children = (await (await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } })).json()) as Record<string, unknown>[];
+      expect(children[0]).toMatchObject({ state: "unknown", session: "absent", branch: "main" });
+    });
+  });
+
+  describe("close", () => {
+    beforeEach(() => {
+      stateHolder.current = baseState([boss(), makeOrchestrator("other-secret", "orch0002", "other boss"), kid("kid00001", "orch0001"), kid("kid00002", "orch0002")]);
+    });
+
+    it("kills the session, removes the child and returns the result it was given", async () => {
+      const result = { status: "completed", text: "merged", link: "https://example.com/pr/1" };
+      const response = await post("/kid00001/close", { result });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ id: "kid00001", closed: true, result });
+      expect(killSession).toHaveBeenCalledWith("ccdash-kid00001");
+      expect(savedState().instances.map((instance) => instance.id)).toEqual(["orch0001", "orch0002", "kid00002"]);
+    });
+
+    it("accepts a close with no body", async () => {
+      const response = await post("/kid00001/close");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ id: "kid00001", closed: true });
+    });
+
+    it("answers 400 for an invalid result and touches nothing", async () => {
+      for (const body of [{ result: { status: "nope", text: "x" } }, { result: { status: "completed", text: "x", extra: 1 } }, []]) {
+        expect((await post("/kid00001/close", body)).status).toBe(400);
+      }
+      expect(killSession).not.toHaveBeenCalled();
+      expect(savedState().instances).toHaveLength(4);
+    });
+
+    it("answers 404 for another orchestrator's child, an unknown id or a plain instance, without a side effect", async () => {
+      stateHolder.current = baseState([...savedState().instances, kid("plain001", undefined)]);
+      for (const id of ["kid00002", "missing1", "plain001", "orch0002"]) {
+        expect((await post(`/${id}/close`)).status, id).toBe(404);
+      }
+      expect(killSession).not.toHaveBeenCalled();
+      expect(savedState().instances).toHaveLength(5);
+    });
+
+    it("answers a second and a concurrent close with the same body and kills once", async () => {
+      const result = { status: "failed", text: "tests red" };
+      const [first, second] = await Promise.all([post("/kid00001/close", { result }), post("/kid00001/close", { result })]);
+      const third = await post("/kid00001/close", { result });
+      const bodies = await Promise.all([first, second, third].map((response) => response.json()));
+      expect([first.status, second.status, third.status]).toEqual([200, 200, 200]);
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(bodies[2]).toEqual(bodies[0]);
+      expect(killSession).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers 409 and keeps the child when the kill cannot be confirmed, and lets a retry run", async () => {
+      vi.mocked(killSession).mockRejectedValue(new Error("tmux timeout"));
+      vi.mocked(getSessionPresence).mockResolvedValue("present");
+      const failed = await post("/kid00001/close");
+      expect(failed.status).toBe(409);
+      expect(savedState().instances.some((instance) => instance.id === "kid00001")).toBe(true);
+      vi.mocked(killSession).mockReset().mockResolvedValue(undefined);
+      expect((await post("/kid00001/close")).status).toBe(200);
+    });
+  });
+
+  describe("detach", () => {
+    it("clears the parent link, keeps the instance and its session, and removes it from the list", async () => {
+      stateHolder.current = baseState([boss(), kid("kid00001", "orch0001", { tag: { label: "MI-1" } })]);
+      const response = await post("/kid00001/detach");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ id: "kid00001", detached: true });
+      expect(killSession).not.toHaveBeenCalled();
+      const stored = savedState().instances.find((instance) => instance.id === "kid00001") as InstanceRecord;
+      expect(stored.parentId).toBeUndefined();
+      expect(stored.tag).toEqual({ label: "MI-1" });
+      const children = await (await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } })).json();
+      expect(children).toEqual([]);
+    });
+
+    it("answers 404 for a child that is not the caller's", async () => {
+      stateHolder.current = baseState([boss(), makeOrchestrator("other-secret", "orch0002", "other boss"), kid("kid00002", "orch0002")]);
+      expect((await post("/kid00002/detach")).status).toBe(404);
+      expect(savedState().instances.find((instance) => instance.id === "kid00002")?.parentId).toBe("orch0002");
+    });
+
+    it("never kills a child that is detached while its close is waiting", async () => {
+      stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
+      const [detached, closed] = await Promise.all([post("/kid00001/detach"), post("/kid00001/close")]);
+      if (detached.status === 200) {
+        expect(closed.status).toBe(404);
+        expect(killSession).not.toHaveBeenCalled();
+      } else {
+        expect(closed.status).toBe(200);
+      }
+    });
+  });
 });

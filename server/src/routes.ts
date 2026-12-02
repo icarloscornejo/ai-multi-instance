@@ -28,10 +28,14 @@ import {
   createOrchestratorToken,
   isChildIdTaken,
   orchestratorBaseUrl,
+  parseCloseResult,
   parseOrchestratorConfig,
   publicInstance,
   requireOrchestratorToken,
   reserveChildSlot,
+  singleFlightClose,
+  type CloseAnswer,
+  type CloseResult,
 } from "./orchestrator";
 import { deliverInitialMessage } from "./childMessage";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
@@ -1930,137 +1934,244 @@ apiRouter.get(
   })
 );
 
+type CloseOutcome =
+  | { kind: "not-found" }
+  | { kind: "kill-failed"; error: string }
+  | { kind: "closed"; warning: string | null };
+
+// The whole DELETE flow, shared with the orchestrator's close route. With `requireParentId` the
+// instance must still be that orchestrator's child, checked again once the session lock is held
+// so a detach or a delete of the parent that won the race leaves it untouched.
+async function closeInstance(instanceId: string, requireParentId?: string): Promise<CloseOutcome> {
+  const isOwned = (candidate: InstanceRecord | undefined): candidate is InstanceRecord =>
+    candidate !== undefined && (requireParentId === undefined || candidate.parentId === requireParentId);
+  const preInstance = (await loadState()).instances.find((candidate) => candidate.id === instanceId);
+  if (!isOwned(preInstance)) return { kind: "not-found" };
+
+  // Everything below runs under this instance's tmux session lock (sessionLock.ts) - the
+  // whole point being to close the race where an attach's ensureSessionReady (terminal.ts)
+  // recreates the session in the gap between this killing it and this removing the
+  // registry entry, which would produce a fresh orphan through a different path than the
+  // one this endpoint itself used to leak through.
+  return withSessionLock(preInstance.tmuxSession, async (): Promise<CloseOutcome> => {
+    // Token close only, before any effect: a foreign or stale one must not touch the session. A plain DELETE that lost a race still answers 204 below.
+    if (requireParentId !== undefined && !isOwned((await loadState()).instances.find((candidate) => candidate.id === instanceId))) return { kind: "not-found" };
+    // Read the pane's live session id before killing it, so a future instance reusing this
+    // exact location+label can pick up the conversation where it left off. Persisted in its
+    // OWN transaction, before any kill attempt: it is non-destructive, and losing it would
+    // cost a future resume even on the ordinary happy path, so there's no reason to gate it
+    // on how the kill goes.
+    const liveSession: PersistableSession | null = await readLiveSession(preInstance);
+    if (liveSession !== null) {
+      const resumeKey: string = sessionKeyFor(preInstance.provider, preInstance.locationPath, preInstance.label);
+      await updateState(async (draft) => {
+        draft.sessionsByKey[resumeKey] = liveSession.sessionId;
+        return { result: undefined, nextState: draft };
+      });
+    }
+
+    // A pending "tmux wait-for" from watchForAgentReady (terminal.ts) would otherwise sit
+    // blocked for its full 20s timeout even though this session - and whatever it was
+    // waiting to hear from - is about to be killed. Best-effort: a DELETE must never fail
+    // because of this, it is purely a courtesy to let that wait return early.
+    const pendingReadyChannel: string | null = getReadyChannel(preInstance.id);
+    if (pendingReadyChannel !== null) {
+      try {
+        await signalChannel(pendingReadyChannel);
+      } catch {
+        // Nothing left to do about it; the watcher's own timeout still resolves eventually.
+      }
+    }
+    clearAgentReadiness(preInstance.id);
+
+    // killSession (tmux.ts) only returns cleanly on a DEFINITIVE "no such session"; it
+    // rethrows for anything unconfirmed (a timeout, a wedged tmux server). Retried a couple
+    // of times with short backoff before falling back to a direct presence check - a
+    // momentary hiccup should not cost the user a stuck DELETE, but a kill that never
+    // confirms must never be treated as if it had.
+    let killConfirmed = false;
+    let lastKillError: Error | null = null;
+    for (let attempt = 0; attempt <= DELETE_KILL_RETRY_DELAYS_MS.length; attempt += 1) {
+      try {
+        await killSession(preInstance.tmuxSession);
+        killConfirmed = true;
+        break;
+      } catch (error) {
+        lastKillError = error as Error;
+        if (attempt < DELETE_KILL_RETRY_DELAYS_MS.length) {
+          await sleep(DELETE_KILL_RETRY_DELAYS_MS[attempt]);
+        }
+      }
+    }
+
+    if (!killConfirmed) {
+      // The retries above never got a definitive answer - ask once more, directly, since a
+      // session that quietly died on its own between retries still counts as gone.
+      const presence = await getSessionPresence(preInstance.tmuxSession);
+      killConfirmed = presence === "absent";
+    }
+
+    if (!killConfirmed) {
+      // Deliberately does NOT touch the registry: the session may still be alive with a
+      // live agent inside it. Losing the record here is exactly the bug this whole change
+      // exists to close - see the DELETE catch{} this replaced.
+      return {
+        kind: "kill-failed",
+        error: `Could not confirm '${preInstance.label}' stopped: ${lastKillError?.message ?? "unknown tmux error"}. Nothing was deleted; try again.`,
+      };
+    }
+
+    const removal = await updateState<{ removedByThisRequest: boolean; shared: boolean }>(async (draft) => {
+      const current = draft.instances.find((candidate) => candidate.id === instanceId);
+      if (current === undefined) {
+        // Already removed by a concurrent DELETE that won the race for this same instance
+        // (both held the session lock in turn, sequentially) - idempotent, nothing to save.
+        return { result: { removedByThisRequest: false, shared: false } };
+      }
+      draft.instances = draft.instances.filter((candidate) => candidate.id !== instanceId);
+      // The children of a deleted orchestrator become normal instances in the same save: a
+      // parentId pointing at nothing would make the registry invalid.
+      if (current.orchestrator !== undefined) {
+        for (const child of draft.instances) {
+          if (child.parentId === instanceId) delete child.parentId;
+        }
+      }
+      // Another instance at, or inside, the worktree folder still needs it.
+      const shared: boolean = draft.instances.some((other) => isSameOrInside(current.locationPath, other.locationPath));
+      return { result: { removedByThisRequest: true, shared }, nextState: draft };
+    });
+
+    const worktree = preInstance.worktree;
+    if (!removal.removedByThisRequest || worktree === undefined) return { kind: "closed", warning: null };
+    // Under the worktree-ops lock, with a fresh look at the instances: a creation that reused
+    // this worktree may have been saved while this request waited for its turn, and `shared`
+    // above predates it. Paths are compared resolved, so a symlinked registration counts.
+    const releaseWorktreeOps: () => void = await acquireWorktreeOpsLock();
+    try {
+      const resolvedWorktree: string = await resolvedPath(preInstance.locationPath);
+      let sharedNow: boolean = removal.shared;
+      for (const other of (await loadState()).instances) {
+        if (isSameOrInside(resolvedWorktree, await resolvedPath(other.locationPath))) {
+          sharedNow = true;
+          break;
+        }
+      }
+      return { kind: "closed", warning: await removeWorktreeIfClean(preInstance.locationPath, worktree, sharedNow) };
+    } finally {
+      releaseWorktreeOps();
+    }
+  });
+}
+
 apiRouter.delete(
   "/instances/:id",
   wrapAsync(async (request, response) => {
-    const instanceId: string = request.params.id;
-    const preState: DashboardState = await loadState();
-    const preInstance = preState.instances.find((candidate) => candidate.id === instanceId);
-    if (preInstance === undefined) {
+    const outcome: CloseOutcome = await closeInstance(request.params.id);
+    if (outcome.kind === "not-found") {
       response.status(404).json({ error: "Instance not found." });
+    } else if (outcome.kind === "kill-failed") {
+      response.status(409).json({ error: outcome.error });
+    } else if (outcome.warning === null) {
+      response.status(204).end();
+    } else {
+      response.status(200).json({ warning: outcome.warning });
+    }
+  })
+);
+
+// ---- Orchestrator child routes (token authenticated, see requireOrchestratorToken) ----------
+
+// Express hands back a plain object body, undefined, an array or null: only a plain object counts.
+function bodyObject(request: Request): Record<string, unknown> | null | undefined {
+  if (request.body === undefined) return undefined;
+  return typeof request.body === "object" && request.body !== null && !Array.isArray(request.body)
+    ? (request.body as Record<string, unknown>)
+    : null;
+}
+
+apiRouter.get(
+  "/orchestrator/children",
+  wrapAsync(async (_request, response) => {
+    const parent = response.locals.orchestrator as InstanceRecord;
+    const children: InstanceRecord[] = (await loadState()).instances.filter((instance) => instance.parentId === parent.id);
+    const states = await resolveAgentStates(children, { readState: readAgentStateFile, findAgent: probePaneAgent });
+    response.json(
+      await Promise.all(
+        children.map(async (child) => ({
+          id: child.id,
+          label: child.label,
+          locationPath: child.locationPath,
+          // No git call for a worktree (its branch is on the record); an in-place checkout is asked.
+          branch: child.worktree?.branch ?? (await currentBranch(child.locationPath)),
+          tag: child.tag ?? null,
+          createdAt: child.createdAt,
+          session: await getSessionPresence(child.tmuxSession),
+          state: states[child.id]?.state ?? "unknown",
+        }))
+      )
+    );
+  })
+);
+
+apiRouter.post(
+  "/orchestrator/children/:id/close",
+  wrapAsync(async (request, response) => {
+    const parent = response.locals.orchestrator as InstanceRecord;
+    const body = bodyObject(request);
+    const rawResult: unknown = body?.result;
+    const result: CloseResult | null = rawResult === undefined ? null : parseCloseResult(rawResult);
+    if (body === null || (rawResult !== undefined && result === null)) {
+      response.status(400).json({ error: "Send {result?: {status, text, link?}} with a status of completed, failed or cancelled and text of 1 to 500 characters." });
       return;
     }
-
-    // Everything below runs under this instance's tmux session lock (sessionLock.ts) - the
-    // whole point being to close the race where an attach's ensureSessionReady (terminal.ts)
-    // recreates the session in the gap between this killing it and this removing the
-    // registry entry, which would produce a fresh orphan through a different path than the
-    // one this endpoint itself used to leak through.
-    await withSessionLock(preInstance.tmuxSession, async () => {
-      // Read the pane's live session id before killing it, so a future instance reusing this
-      // exact location+label can pick up the conversation where it left off. Persisted in its
-      // OWN transaction, before any kill attempt: it is non-destructive, and losing it would
-      // cost a future resume even on the ordinary happy path, so there's no reason to gate it
-      // on how the kill goes.
-      const liveSession: PersistableSession | null = await readLiveSession(preInstance);
-      if (liveSession !== null) {
-        const resumeKey: string = sessionKeyFor(preInstance.provider, preInstance.locationPath, preInstance.label);
-        await updateState(async (draft) => {
-          draft.sessionsByKey[resumeKey] = liveSession.sessionId;
-          return { result: undefined, nextState: draft };
-        });
-      }
-
-      // A pending "tmux wait-for" from watchForAgentReady (terminal.ts) would otherwise sit
-      // blocked for its full 20s timeout even though this session - and whatever it was
-      // waiting to hear from - is about to be killed. Best-effort: a DELETE must never fail
-      // because of this, it is purely a courtesy to let that wait return early.
-      const pendingReadyChannel: string | null = getReadyChannel(preInstance.id);
-      if (pendingReadyChannel !== null) {
-        try {
-          await signalChannel(pendingReadyChannel);
-        } catch {
-          // Nothing left to do about it; the watcher's own timeout still resolves eventually.
-        }
-      }
-      clearAgentReadiness(preInstance.id);
-
-      // killSession (tmux.ts) only returns cleanly on a DEFINITIVE "no such session"; it
-      // rethrows for anything unconfirmed (a timeout, a wedged tmux server). Retried a couple
-      // of times with short backoff before falling back to a direct presence check - a
-      // momentary hiccup should not cost the user a stuck DELETE, but a kill that never
-      // confirms must never be treated as if it had.
-      let killConfirmed = false;
-      let lastKillError: Error | null = null;
-      for (let attempt = 0; attempt <= DELETE_KILL_RETRY_DELAYS_MS.length; attempt += 1) {
-        try {
-          await killSession(preInstance.tmuxSession);
-          killConfirmed = true;
-          break;
-        } catch (error) {
-          lastKillError = error as Error;
-          if (attempt < DELETE_KILL_RETRY_DELAYS_MS.length) {
-            await sleep(DELETE_KILL_RETRY_DELAYS_MS[attempt]);
-          }
-        }
-      }
-
-      if (!killConfirmed) {
-        // The retries above never got a definitive answer - ask once more, directly, since a
-        // session that quietly died on its own between retries still counts as gone.
-        const presence = await getSessionPresence(preInstance.tmuxSession);
-        killConfirmed = presence === "absent";
-      }
-
-      if (!killConfirmed) {
-        // Deliberately does NOT touch the registry: the session may still be alive with a
-        // live agent inside it. Losing the record here is exactly the bug this whole change
-        // exists to close - see the DELETE catch{} this replaced.
-        response.status(409).json({
-          error: `Could not confirm '${preInstance.label}' stopped: ${lastKillError?.message ?? "unknown tmux error"}. Nothing was deleted; try again.`,
-        });
-        return;
-      }
-
-      const removal = await updateState<{ removedByThisRequest: boolean; shared: boolean }>(async (draft) => {
-        const current = draft.instances.find((candidate) => candidate.id === instanceId);
-        if (current === undefined) {
-          // Already removed by a concurrent DELETE that won the race for this same instance
-          // (both held the session lock in turn, sequentially) - idempotent, nothing to save.
-          return { result: { removedByThisRequest: false, shared: false } };
-        }
-        draft.instances = draft.instances.filter((candidate) => candidate.id !== instanceId);
-        // The children of a deleted orchestrator become normal instances in the same save: a
-        // parentId pointing at nothing would make the registry invalid.
-        if (current.orchestrator !== undefined) {
-          for (const child of draft.instances) {
-            if (child.parentId === instanceId) delete child.parentId;
-          }
-        }
-        // Another instance at, or inside, the worktree folder still needs it.
-        const shared: boolean = draft.instances.some((other) => isSameOrInside(current.locationPath, other.locationPath));
-        return { result: { removedByThisRequest: true, shared }, nextState: draft };
-      });
-
-      const worktree = preInstance.worktree;
-      if (!removal.removedByThisRequest || worktree === undefined) {
-        response.status(204).end();
-        return;
-      }
-      // Under the worktree-ops lock, with a fresh look at the instances: a creation that reused
-      // this worktree may have been saved while this request waited for its turn, and `shared`
-      // above predates it. Paths are compared resolved, so a symlinked registration counts.
-      const releaseWorktreeOps: () => void = await acquireWorktreeOpsLock();
-      let warning: string | null;
-      try {
-        const resolvedWorktree: string = await resolvedPath(preInstance.locationPath);
-        let sharedNow: boolean = removal.shared;
-        for (const other of (await loadState()).instances) {
-          if (isSameOrInside(resolvedWorktree, await resolvedPath(other.locationPath))) {
-            sharedNow = true;
-            break;
-          }
-        }
-        warning = await removeWorktreeIfClean(preInstance.locationPath, worktree, sharedNow);
-      } finally {
-        releaseWorktreeOps();
-      }
-      if (warning === null) {
-        response.status(204).end();
-      } else {
-        response.status(200).json({ warning });
-      }
+    const childId: string = request.params.id;
+    const answer: CloseAnswer = await singleFlightClose(`${parent.id}:${childId}`, async () => {
+      // Parent session lock first, then the child's (closeInstance takes it), the order every
+      // path uses. A parent that shares its session name with the child is only locked once.
+      const closeChild = (): Promise<CloseOutcome> => closeInstance(childId, parent.id);
+      const child = (await loadState()).instances.find((candidate) => candidate.id === childId);
+      const outcome: CloseOutcome =
+        child === undefined || child.tmuxSession === parent.tmuxSession ? await closeChild() : await withSessionLock(parent.tmuxSession, closeChild);
+      if (outcome.kind === "not-found") return { status: 404, body: { error: "Child not found." } };
+      if (outcome.kind === "kill-failed") return { status: 409, body: { error: outcome.error } };
+      return {
+        status: 200,
+        body: {
+          id: childId,
+          closed: true,
+          ...(result === null ? {} : { result }),
+          ...(outcome.warning === null ? {} : { warning: outcome.warning }),
+        },
+      };
     });
+    response.status(answer.status).json(answer.body);
+  })
+);
+
+apiRouter.post(
+  "/orchestrator/children/:id/detach",
+  wrapAsync(async (request, response) => {
+    const parent = response.locals.orchestrator as InstanceRecord;
+    const childId: string = request.params.id;
+    const child = (await loadState()).instances.find((candidate) => candidate.id === childId && candidate.parentId === parent.id);
+    if (child === undefined) {
+      response.status(404).json({ error: "Child not found." });
+      return;
+    }
+    // Under the child's lock, so a close in flight finishes first and a detached child is never killed.
+    const detached: boolean = await withSessionLock(child.tmuxSession, () =>
+      updateState(async (draft) => {
+        const current = draft.instances.find((candidate) => candidate.id === childId && candidate.parentId === parent.id);
+        if (current === undefined) return { result: false };
+        delete current.parentId;
+        return { result: true, nextState: draft };
+      })
+    );
+    if (detached) {
+      response.json({ id: childId, detached: true });
+    } else {
+      response.status(404).json({ error: "Child not found." });
+    }
   })
 );
 

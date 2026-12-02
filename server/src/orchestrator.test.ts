@@ -15,11 +15,13 @@ import {
   hashToken,
   isChildIdTaken,
   orchestratorBaseUrl,
+  parseCloseResult,
   parseOrchestratorConfig,
   publicInstance,
   requireOrchestratorToken,
   reserveChildSlot,
   resetChildTracking,
+  singleFlightClose,
 } from "./orchestrator";
 
 function makeInstance(overrides: Partial<InstanceRecord> = {}): InstanceRecord {
@@ -271,6 +273,26 @@ describe("reserveChildSlot", () => {
   });
 });
 
+describe("parseCloseResult", () => {
+  it("accepts the three statuses with or without a link", () => {
+    for (const status of ["completed", "failed", "cancelled"]) {
+      expect(parseCloseResult({ status, text: "done" })).toEqual({ status, text: "done" });
+    }
+    expect(parseCloseResult({ status: "completed", text: "x".repeat(500), link: "https://example.com/pr/1" })).not.toBeNull();
+  });
+
+  it("rejects a bad status, empty or 501 char text, a non http link and extra keys", () => {
+    expect(parseCloseResult({ status: "done", text: "x" })).toBeNull();
+    expect(parseCloseResult({ status: "completed", text: "" })).toBeNull();
+    expect(parseCloseResult({ status: "completed", text: "x".repeat(501) })).toBeNull();
+    expect(parseCloseResult({ status: "completed", text: "x", link: "ftp://example.com" })).toBeNull();
+    expect(parseCloseResult({ status: "completed", text: "x", link: `https://e.com/${"a".repeat(2048)}` })).toBeNull();
+    expect(parseCloseResult({ status: "completed", text: "x", extra: 1 })).toBeNull();
+    expect(parseCloseResult(null)).toBeNull();
+    expect(parseCloseResult([])).toBeNull();
+  });
+});
+
 describe("buildChildCreatePayload", () => {
   it("keeps only the whitelisted keys", () => {
     const built = buildChildCreatePayload({
@@ -290,5 +312,28 @@ describe("buildChildCreatePayload", () => {
 
   it("treats an empty message as absent", () => {
     expect(buildChildCreatePayload({ locationPath: "/w", message: "   " })).toEqual({ payload: { locationPath: "/w", resumeSession: false } });
+  });
+});
+
+describe("singleFlightClose", () => {
+  it("runs once for concurrent callers and returns the same answer to later ones", async () => {
+    const run = vi.fn(async () => ({ status: 200, body: { closed: true } }));
+    const [first, second] = await Promise.all([singleFlightClose("p:c1", run), singleFlightClose("p:c1", run)]);
+    expect(first).toBe(second);
+    expect(await singleFlightClose("p:c1", run)).toBe(first);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("forgets a failed or non 200 flight so a retry can run", async () => {
+    const run = vi.fn(async () => ({ status: 404, body: {} }));
+    await singleFlightClose("p:c2", run);
+    await singleFlightClose("p:c2", run);
+    const rejecting = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    await expect(singleFlightClose("p:c3", rejecting)).rejects.toThrow("boom");
+    await expect(singleFlightClose("p:c3", rejecting)).rejects.toThrow("boom");
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(rejecting).toHaveBeenCalledTimes(2);
   });
 });

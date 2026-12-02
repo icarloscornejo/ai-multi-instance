@@ -155,12 +155,59 @@ export function reserveChildSlot(parent: InstanceRecord, instances: InstanceReco
   };
 }
 
-// For tests: the reservations live in module state.
-export function resetChildTracking(): void {
-  reservedChildren.clear();
+// ---- Closing --------------------------------------------------------------------------------
+
+export interface CloseResult {
+  status: "completed" | "failed" | "cancelled";
+  text: string;
+  link?: string;
 }
 
-// A fresh child id must not reuse one that is still being created.
+const CLOSE_STATUSES: readonly string[] = ["completed", "failed", "cancelled"];
+const MAX_RESULT_TEXT = 500;
+const MAX_RESULT_LINK = 2048;
+
+// The handoff's result.schema.json: status enum, text 1..500, optional http(s) link <= 2048, no other keys.
+export function parseCloseResult(raw: unknown): CloseResult | null {
+  if (!isPlainObject(raw) || Object.keys(raw).some((key) => key !== "status" && key !== "text" && key !== "link")) return null;
+  const { status, text, link } = raw;
+  if (typeof status !== "string" || !CLOSE_STATUSES.includes(status)) return null;
+  if (typeof text !== "string" || text.length < 1 || text.length > MAX_RESULT_TEXT) return null;
+  if (link === undefined) return { status: status as CloseResult["status"], text };
+  if (typeof link !== "string" || link.length > MAX_RESULT_LINK || !/^https?:\/\//.test(link)) return null;
+  return { status: status as CloseResult["status"], text, link };
+}
+
+export interface CloseAnswer {
+  status: number;
+  body: unknown;
+}
+
+// One close per "<parentId>:<childId>": a repeat (also a concurrent one) gets the first answer.
+// Successful answers stay for the life of the process (bounded by the children ever created); a
+// failed or non 200 flight is forgotten so a retry can run.
+const closeAnswers = new Map<string, Promise<CloseAnswer>>();
+
+export function singleFlightClose(key: string, run: () => Promise<CloseAnswer>): Promise<CloseAnswer> {
+  const existing: Promise<CloseAnswer> | undefined = closeAnswers.get(key);
+  if (existing !== undefined) return existing;
+  // Set before anything can await, so two requests never both start a close.
+  const flight: Promise<CloseAnswer> = run();
+  closeAnswers.set(key, flight);
+  const forget = (): void => {
+    if (closeAnswers.get(key) === flight) closeAnswers.delete(key);
+  };
+  flight.then((answer) => (answer.status === 200 ? undefined : forget()), forget);
+  return flight;
+}
+
+// For tests: the reservations and kept answers live in module state.
+export function resetChildTracking(): void {
+  reservedChildren.clear();
+  closeAnswers.clear();
+}
+
+// A fresh child id must not reuse one that is being created or whose close answer is still kept.
 export function isChildIdTaken(childId: string): boolean {
-  return [...reservedChildren.values()].some((reserved) => reserved.has(childId));
+  return [...reservedChildren.values()].some((reserved) => reserved.has(childId)) || [...closeAnswers.keys()].some((key) => key.endsWith(`:${childId}`));
 }
