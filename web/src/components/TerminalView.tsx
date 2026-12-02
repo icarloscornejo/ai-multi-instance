@@ -33,6 +33,56 @@ export interface TerminalViewHandle {
 // Mostly 1px steps; 14.9 is inserted between 14 and 15 because that jump felt too big.
 const FONT_SIZES = [10, 11, 12, 13, 14, 14.9, 15, 16, 17, 18] as const;
 const MIN_FONT_SIZE = FONT_SIZES[0];
+const MOBILE_DEFAULT_FONT_SIZE = 12;
+
+// Steps through FONT_SIZES by index rather than adding a fixed delta, since the steps aren't
+// uniform. It only broadcasts and saves: every mounted terminal applies the new size from
+// FONT_SIZE_CHANGE_EVENT, so there is a single code path.
+function stepZoom(previousSize: number, direction: 1 | -1, scope: ZoomScope): void {
+  const currentIndex: number = FONT_SIZES.indexOf(previousSize as (typeof FONT_SIZES)[number]);
+  const nextIndex: number = Math.min(
+    FONT_SIZES.length - 1,
+    Math.max(0, (currentIndex === -1 ? 0 : currentIndex) + direction)
+  );
+  const nextSize: number = FONT_SIZES[nextIndex];
+  if (nextSize !== previousSize) {
+    setHostFontSize(nextSize, scope);
+  }
+}
+
+interface TerminalZoomButtonsProps {
+  // Replaces the default look of each button.
+  className?: string;
+  scope?: ZoomScope;
+  // The size in use while nothing is saved for the scope.
+  fallbackFontSize?: number;
+}
+
+// The defaults are the mobile ones, so a mobile bar can render it without props.
+export function TerminalZoomButtons({
+  className = "h-[36px] w-[36px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft",
+  scope = "main",
+  fallbackFontSize = MOBILE_DEFAULT_FONT_SIZE,
+}: TerminalZoomButtonsProps) {
+  return (
+    <>
+      {([-1, 1] as const).map((direction) => (
+        <button
+          key={direction}
+          type="button"
+          // Keeps focus in the terminal, so the mobile keyboard does not close.
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => stepZoom(getHostFontSize(fallbackFontSize, scope), direction, scope)}
+          title={direction === 1 ? "Increase text size (Cmd +)" : "Decrease text size (Cmd -)"}
+          aria-label={`${direction === 1 ? "Increase" : "Decrease"} terminal font size`}
+          className={className}
+        >
+          {direction === 1 ? "A+" : "A−"}
+        </button>
+      ))}
+    </>
+  );
+}
 
 // Mobile OSes and flaky networks can kill a socket's underlying TCP connection without
 // either side ever seeing a "close" event: readyState stays OPEN and no error fires, it
@@ -364,8 +414,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   // and read entirely within the synchronous onclose handler's own turn, never rendered.
   const pendingLocalCloseReasonRef = useRef<string | null>(null);
   const isMobile = useIsMobile();
-  // Mobile screens are small enough that the server's default (tuned for desktop) reads
-  // cramped-in-a-good-way but wastes space here; default to the smallest zoom on mobile
+  // The server's default is tuned for desktop; mobile starts at the V4's smaller size
   // until the user picks their own (persisted per-device via hostPrefs, shared by every
   // instance open on that device).
   // Mobile keeps one zoom for everything; on desktop the panel has its own (zoomScope).
@@ -373,7 +422,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   const activeScopeRef = useRef<ZoomScope>(activeScope);
   activeScopeRef.current = activeScope;
   const [fontSize, setFontSize] = useState<number>(() =>
-    getHostFontSize(isMobile ? MIN_FONT_SIZE : instance.fontSize, activeScope)
+    getHostFontSize(isMobile ? MOBILE_DEFAULT_FONT_SIZE : instance.fontSize, activeScope)
   );
   // Seeded once from the prop at mount, never re-derived from it afterward - see
   // TerminalViewProps.awaitingAgentReady's own comment for why. Flipped to false either by the
@@ -519,27 +568,11 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     fitAddon.fit();
   }, []);
 
-  // Reads the live value straight off the terminal instead of the previousSize captured by
-  // a setFontSize updater: applying the zoom now happens only in reaction to
-  // FONT_SIZE_CHANGE_EVENT (see the listener below), so this must not apply anything
-  // itself, just compute the next value and broadcast it. That keeps every mounted
-  // instance, including this one, on the exact same single code path.
-  // Steps through FONT_SIZES by index rather than adding a fixed delta, since the steps
-  // aren't uniform (see FONT_SIZES's declaration).
+  // The keyboard zoom reads the live value off the terminal, see stepZoom.
   const applyZoom = useCallback((direction: 1 | -1): void => {
     const terminal = terminalRef.current;
-    if (terminal === null) {
-      return;
-    }
-    const previousSize: number = terminal.options.fontSize ?? MIN_FONT_SIZE;
-    const currentIndex: number = FONT_SIZES.indexOf(previousSize as (typeof FONT_SIZES)[number]);
-    const nextIndex: number = Math.min(
-      FONT_SIZES.length - 1,
-      Math.max(0, (currentIndex === -1 ? 0 : currentIndex) + direction)
-    );
-    const nextSize: number = FONT_SIZES[nextIndex];
-    if (nextSize !== previousSize) {
-      setHostFontSize(nextSize, activeScopeRef.current);
+    if (terminal !== null) {
+      stepZoom(terminal.options.fontSize ?? MIN_FONT_SIZE, direction, activeScopeRef.current);
     }
   }, []);
 
@@ -1452,31 +1485,21 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     terminalRef.current?.scrollToBottom();
   }, []);
 
-  // Desktop gets the V4 floating pair (38x32 targets on a solid surface for contrast).
-  const zoomButtonClassName: string = isMobile
-    ? "h-[36px] w-[36px] rounded-[5px] border border-border text-[12px] font-bold text-txt-secondary hover:text-txt-secondary"
-    : "min-h-[32px] min-w-[38px] rounded-[8px] text-[11px] font-bold text-txt-secondary hover:bg-raised hover:text-txt-bright";
+  // The V4 terminal surface padding. In the main desktop view App already adds 10px on top.
+  const surfacePaddingClassName: string = isMobile
+    ? "px-[13px] py-[19px]"
+    : `px-[26px] pb-[76px] ${zoomScope === "panel" ? "pt-[26px]" : "pt-[16px]"}`;
+  // Mobile keeps the component's own look; desktop is the V4 floating pair (38x32).
   const zoomButtons = (
-    <>
-      <button
-        type="button"
-        onClick={() => applyZoom(-1)}
-        title="Decrease text size (Cmd -)"
-        aria-label="Decrease terminal font size"
-        className={zoomButtonClassName}
-      >
-        A-
-      </button>
-      <button
-        type="button"
-        onClick={() => applyZoom(1)}
-        title="Increase text size (Cmd +)"
-        aria-label="Increase terminal font size"
-        className={zoomButtonClassName}
-      >
-        A+
-      </button>
-    </>
+    <TerminalZoomButtons
+      scope={activeScope}
+      fallbackFontSize={isMobile ? MOBILE_DEFAULT_FONT_SIZE : instance.fontSize}
+      className={
+        isMobile
+          ? undefined
+          : "min-h-[32px] min-w-[38px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft"
+      }
+    />
   );
 
   return (
@@ -1485,11 +1508,10 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         className="relative flex-1 min-h-0 overflow-hidden"
         style={{ background: terminalThemesByMode[theme].background }}
       >
-        <div
-          ref={containerRef}
-          className="flex h-full w-full justify-center"
-          style={{ touchAction: "none" }}
-        />
+        {/* The padding lives on a wrapper: FitAddon sizes the grid from containerRef's own box. */}
+        <div className={`h-full w-full ${surfacePaddingClassName}`}>
+          <div ref={containerRef} className="h-full w-full" style={{ touchAction: "none" }} />
+        </div>
         {/* agentBooting wins over disconnected on purpose: a disconnect that happens while
             the agent is still booting must not reveal the half-set-up terminal underneath the
             (semi-transparent) DisconnectedOverlay - see AgentBootingOverlay's own comment. */}
@@ -1535,7 +1557,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
             // explicit z-index (up to 8, see @xterm/xterm/css/xterm.css) inside containerRef;
             // without a higher z-index of our own this sibling button sits behind them and
             // never receives (or shows through) a click.
-            className={`absolute right-[14px] z-10 flex h-[30px] w-[30px] items-center justify-center rounded-full border border-border-strong bg-surface text-txt-secondary shadow-lg ${
+            className={`absolute right-[18px] z-10 flex h-[30px] w-[30px] items-center justify-center rounded-full border border-border-strong bg-surface text-txt-secondary shadow-lg ${
               isMobile ? "bottom-[42px]" : "bottom-[64px]"
             }`}
           >
@@ -1543,7 +1565,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
           </button>
         )}
         {!isMobile && (
-          <div className="absolute bottom-[16px] right-[14px] z-10 flex gap-[3px] rounded-[10px] border border-border bg-surface p-[3px] shadow-lg">
+          <div className="absolute bottom-[16px] right-[18px] z-10 flex gap-[3px] rounded-[10px] border border-border-strong bg-surface p-[3px] shadow-[var(--shadow-1)]">
             {zoomButtons}
           </div>
         )}
