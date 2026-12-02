@@ -1,20 +1,4 @@
 import { useEffect, useState } from "react";
-import {
-  DndContext,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  arrayMove,
-  verticalListSortingStrategy,
-  useSortable,
-} from "@dnd-kit/sortable";
-import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import { CSS } from "@dnd-kit/utilities";
 import QRCode from "qrcode";
 import { api, ApiError } from "../api";
 import { useModalEscapeStack } from "./Modal";
@@ -40,9 +24,19 @@ import {
   inputErrorClassName,
 } from "../ui";
 
+const PANEL_SHELL: string =
+  "flex flex-col overflow-hidden rounded-[13px] border border-border bg-surface [&>*+*]:border-t [&>*+*]:border-border";
 // Bordered list of rows shared by every section: padding on the rows, a divider between them.
-const PANEL_CLASS_NAME: string =
-  "flex flex-col overflow-hidden rounded-lg border border-border bg-surface [&>*]:px-[12px] [&>*]:py-[9px] [&>*+*]:border-t [&>*+*]:border-border";
+const PANEL_CLASS_NAME: string = `${PANEL_SHELL} [&>*]:min-h-[50px] [&>*]:px-[12px] [&>*]:py-[9px] max-md:[&>*]:p-[8px]`;
+const ACCESS_PANEL_CLASS_NAME: string = `${PANEL_SHELL} [&>*]:p-[16px]`;
+
+const SECTION_TITLE_CLASS_NAME: string = "text-[16px] font-[650] tracking-[-.02em] text-txt-bright";
+const SECTION_TEXT_CLASS_NAME: string = "text-[12px] leading-[1.5] text-txt-secondary";
+const BLOCK_TITLE_CLASS_NAME: string = "text-[13px] font-[650] text-txt-bright";
+const ROW_TEXT_CLASS_NAME: string = "text-[13px] text-txt-primary";
+// V4 ghost icon button, for the row actions.
+const ROW_BUTTON_CLASS_NAME: string =
+  "flex min-h-[34px] min-w-[32px] shrink-0 items-center justify-center rounded-sm border border-transparent p-[5px] text-[13px] text-txt-primary hover:bg-soft disabled:cursor-not-allowed disabled:opacity-55 max-md:min-h-[40px]";
 
 interface SetupScreenProps {
   initialLocations?: string[];
@@ -75,88 +69,23 @@ function rowsFromInitial(initialLocations?: string[]): LocationRow[] {
   }));
 }
 
-interface SortableRowProps {
-  row: LocationRow;
-  errorText: string | null;
-  onChange: (id: string, value: string) => void;
-  onRemove: (id: string) => void;
-  onEnter: () => void;
-  autoFocus: boolean;
+interface MoveButtonsProps {
+  name: string;
+  // Absent at that end of the list, which disables the button.
+  onUp?: () => void;
+  onDown?: () => void;
 }
 
-function SortableRow({ row, errorText, onChange, onRemove, onEnter, autoFocus }: SortableRowProps) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: row.id });
-
+function MoveButtons({ name, onUp, onDown }: MoveButtonsProps) {
   return (
-    <div
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`flex flex-col gap-[5px] ${isDragging ? "z-10 opacity-80" : ""}`}
-    >
-      <div className="flex items-center gap-[8px]">
-        <span
-          {...attributes}
-          {...listeners}
-          style={{ touchAction: "none" }}
-          className="w-[14px] shrink-0 cursor-grab text-center text-[13px] text-txt-secondary"
-        >
-          ⋮⋮
-        </span>
-        <input
-          className={errorText !== null ? inputErrorClassName : inputClassName}
-          value={row.value}
-          placeholder="/Users/your-user/projects/my-repo"
-          autoFocus={autoFocus}
-          onChange={(event) => onChange(row.id, event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              onEnter();
-            }
-          }}
-        />
-        <button
-          type="button"
-          onClick={() => onRemove(row.id)}
-          title="Remove location"
-          className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-sm text-[13px] text-txt-secondary hover:bg-diff-removed-dim hover:text-diff-removed"
-        >
-          ✕
-        </button>
-      </div>
-      {errorText !== null && <div className={`${errorTextClassName} ml-[22px]`}>⚠ {errorText}</div>}
-    </div>
-  );
-}
-
-interface SortableKeyRowProps {
-  pref: KeyBarPref;
-  label: string;
-  disabled: boolean;
-  onToggle: () => void;
-}
-
-function SortableKeyRow({ pref, label, disabled, onToggle }: SortableKeyRowProps) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pref.id });
-
-  return (
-    <label
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`flex items-center gap-[8px] text-[12px] text-txt-body ${isDragging ? "z-10 opacity-80" : ""} ${
-        disabled ? "opacity-50" : ""
-      }`}
-    >
-      <span
-        {...attributes}
-        {...listeners}
-        style={{ touchAction: "none" }}
-        className="w-[14px] shrink-0 cursor-grab text-center text-[13px] text-txt-secondary"
-      >
-        ⋮⋮
-      </span>
-      <input type="checkbox" checked={pref.enabled} disabled={disabled} onChange={onToggle} />
-      {label}
-    </label>
+    <>
+      <button type="button" disabled={onUp === undefined} aria-label={`Move ${name} up`} onClick={onUp} className={ROW_BUTTON_CLASS_NAME}>
+        ↑
+      </button>
+      <button type="button" disabled={onDown === undefined} aria-label={`Move ${name} down`} onClick={onDown} className={ROW_BUTTON_CLASS_NAME}>
+        ↓
+      </button>
+    </>
   );
 }
 
@@ -219,17 +148,10 @@ function LanAccessSection() {
   }
 
   return (
-    <div className="flex flex-col gap-[8px]">
-      <h3 className="text-[12.5px] font-semibold text-txt-bright">Same Wi-Fi network</h3>
-      <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
-        On the same Wi-Fi as this machine, skip the tunnel and scan this instead.
-      </p>
-      <div className="flex flex-col items-start gap-[10px]">
-        <TunnelQr url={url} />
-        <a href={url} target="_blank" rel="noreferrer" className="break-all text-[12px] font-medium text-accent">
-          {url}
-        </a>
-      </div>
+    <div className="flex flex-col gap-[9px]">
+      <h3 className={BLOCK_TITLE_CLASS_NAME}>Same Wi-Fi network</h3>
+      <p className={SECTION_TEXT_CLASS_NAME}>Open MI from another device on your local network.</p>
+      <code className="break-all font-mono text-[13px] text-txt-primary">{url}</code>
     </div>
   );
 }
@@ -357,16 +279,14 @@ function TunnelSection() {
   }
 
   return (
-    <div className="flex flex-col gap-[8px]">
-      <div className="flex items-center gap-[8px]">
-        <h3 className="text-[12.5px] font-semibold text-txt-bright">Remote access</h3>
+    <div className="flex flex-col gap-[9px]">
+      <div className="flex items-center gap-[10px]">
+        <h3 className={BLOCK_TITLE_CLASS_NAME}>Remote access</h3>
         {status !== null && (
-          <span className="rounded-full border border-border-strong px-[8px] py-[1px] text-[10px] font-medium text-txt-secondary">
-            {knownMode === "named" ? "Named Tunnel" : "Quick Tunnel"}
-          </span>
+          <b className="ml-auto text-[13px] font-bold capitalize text-txt-primary">{status.state}</b>
         )}
       </div>
-      <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
+      <p className={SECTION_TEXT_CLASS_NAME}>
         Expose this dashboard over a public HTTPS URL via Cloudflare, so you can open it from your phone off the LAN.
         {knownMode === "named"
           ? " It uses a fixed hostname on your own domain and stays reachable across restarts."
@@ -483,7 +403,7 @@ function TunnelSection() {
           <button
             type="button"
             onClick={() => (logs === null ? void loadLogs() : setLogs(null))}
-            className={btnGhost}
+            className={btnSecondary}
           >
             {logs === null ? "View logs" : "Hide logs"}
           </button>
@@ -569,9 +489,9 @@ function SessionsSection() {
   };
 
   return (
-    <div className="flex flex-col gap-[8px]">
-      <h3 className="text-[12.5px] font-semibold text-txt-bright">Sign out other devices</h3>
-      <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
+    <div className="flex flex-col gap-[9px]">
+      <h3 className={BLOCK_TITLE_CLASS_NAME}>Sign out other devices</h3>
+      <p className={SECTION_TEXT_CLASS_NAME}>
         Ends every session except this one, including open terminals. If a device was lost, also set a new
         password and revoke its Cloudflare Access session, or a saved password logs it back in.
       </p>
@@ -625,19 +545,15 @@ export function SetupScreen({
   const [gitlabRows, setGitlabRows] = useState<GitlabTokenEnvRow[]>(() => gitlabTokenEnvRowsFromMap(initialGitlabTokenEnv));
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   // No-op when onClose is absent (first-run setup, before any locations are configured):
   // Escape still needs a handler on the stack so it does not fall through to whatever is behind it.
   useModalEscapeStack(onClose ?? (() => undefined));
 
   const toggleProvider = (value: AgentProvider): void => {
-    setEnabledProviders((previous) => {
-      if (previous.includes(value)) {
-        return previous.length === 1 ? previous : previous.filter((provider) => provider !== value);
-      }
-      return [...previous, value];
-    });
+    setEnabledProviders((previous) =>
+      previous.includes(value) ? previous.filter((provider) => provider !== value) : [...previous, value],
+    );
   };
 
   // Debounced folder-existence check: only asks about paths we haven't already resolved,
@@ -669,23 +585,12 @@ export function SetupScreen({
     setLocations((previousLocations) => [...previousLocations, { id: makeRowId(), value: "" }]);
   };
 
-  const handleDragEnd = (event: DragEndEvent): void => {
-    const { active, over } = event;
-    if (over === null || active.id === over.id) {
-      return;
-    }
-    const ids: string[] = locations.map((row) => row.id);
-    const fromIndex: number = ids.indexOf(String(active.id));
-    const toIndex: number = ids.indexOf(String(over.id));
-    setLocations((previousLocations) => arrayMove(previousLocations, fromIndex, toIndex));
-  };
-
-  const handleKeyBarDragEnd = (event: DragEndEvent): void => {
-    const { active, over } = event;
-    if (over === null || active.id === over.id || keyBarPrefs === undefined || onKeyBarPrefsChange === undefined) {
-      return;
-    }
-    onKeyBarPrefsChange(reorderById(keyBarPrefs, String(active.id) as KeyBarPref["id"], String(over.id) as KeyBarPref["id"]));
+  const moveLocation = (index: number, offset: -1 | 1): void => {
+    setLocations((previousLocations) => {
+      const next: LocationRow[] = previousLocations.slice();
+      [next[index], next[index + offset]] = [next[index + offset], next[index]];
+      return next;
+    });
   };
 
   const toggleKeyBarPref = (id: KeyBarPref["id"]): void => {
@@ -722,9 +627,24 @@ export function SetupScreen({
     }
     return null;
   };
-  const errorCount: number = locations.filter((row) => rowError(row) !== null).length;
+  const validationErrors: string[] = locations.flatMap((row) => {
+    const errorText: string | null = rowError(row);
+    return errorText === null ? [] : [`${row.value.trim()}: ${errorText}`];
+  });
+  if (enabledProviders.length === 0) {
+    validationErrors.push("At least one agent must remain enabled.");
+  }
   const gitlabValidation = validateGitlabTokenEnvRows(gitlabRows);
-  const canSave: boolean = locations.some((row) => row.value.trim() !== "") && errorCount === 0 && gitlabValidation.valid;
+  const canSave: boolean =
+    locations.some((row) => row.value.trim() !== "") && validationErrors.length === 0 && gitlabValidation.valid;
+  // Keys switched off are not in the bar, so the arrows skip over them.
+  const enabledKeyIds: KeyBarPref["id"][] = (keyBarPrefs ?? []).filter((pref) => pref.enabled).map((pref) => pref.id);
+  const moveKeyTo = (id: KeyBarPref["id"], neighborId: KeyBarPref["id"] | undefined): (() => void) | undefined => {
+    if (neighborId === undefined || keyBarPrefs === undefined || onKeyBarPrefsChange === undefined) {
+      return undefined;
+    }
+    return () => onKeyBarPrefsChange(reorderById(keyBarPrefs, id, neighborId));
+  };
 
   const updateGitlabRow = (index: number, change: Partial<GitlabTokenEnvRow>): void => {
     setGitlabRows((previous) => previous.map((row, rowIndex) => (rowIndex === index ? { ...row, ...change } : row)));
@@ -783,40 +703,35 @@ export function SetupScreen({
     // could grow taller than the viewport on a long form, and then the WHOLE page scrolls
     // (header included) instead of just the content below it. Capping the outer height and
     // keeping only the content div scrollable is what pins the pagebar in place.
-    <div className="flex h-dvh-full flex-col bg-app">
+    <div className="flex h-dvh-full flex-col bg-app leading-[normal]">
       {/* Full-page pagebar, replacing the old centered floating card: matches the approved
           05-settings.html composition. Cancel/Save live here instead of at the bottom of the
           form so they stay reachable without scrolling on a long Setup/Settings page. */}
-      <header className="flex h-[58px] shrink-0 items-center gap-[10px] border-b border-border bg-surface px-[14px] sm:px-[24px]">
-        <strong className="text-[15px] font-semibold text-txt-bright">{onClose !== undefined ? "Settings" : "Initial setup"}</strong>
+      <header className="flex h-[58px] shrink-0 items-center gap-[8px] border-b border-border bg-surface px-[14px] sm:px-[24px]">
+        <strong className="text-[15px] font-bold text-txt-bright">{onClose !== undefined ? "Settings" : "Initial setup"}</strong>
         <div className="flex-1" />
-        {errorCount > 0 && (
-          <span className="hidden text-[11px] text-diff-removed sm:inline">
-            Fix the {errorCount} error{errorCount === 1 ? "" : "s"} above to save
-          </span>
-        )}
         {onClose !== undefined && (
-          <button type="button" onClick={onClose} className={btnGhost}>
+          <button type="button" onClick={onClose} className={`${btnGhost} max-md:min-h-[40px]`}>
             Cancel
           </button>
         )}
-        <button type="button" onClick={() => void handleSave()} disabled={!canSave || saving} className={btnPrimary}>
-          {saving ? "Saving..." : "Save"}
+        <button
+          type="button"
+          onClick={() => void handleSave()}
+          disabled={!canSave || saving}
+          className={`${btnPrimary} max-md:min-h-[40px]`}
+        >
+          {saving ? "Saving…" : "Save"}
         </button>
       </header>
 
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1800px] px-[16px] py-[24px] sm:px-[28px] sm:py-[42px] lg:px-[48px]">
           {errorMessage !== null && <div className={`mb-[18px] ${errorTextClassName}`}>{errorMessage}</div>}
-          {errorCount > 0 && (
-            <div className="mb-[14px] text-[11px] text-diff-removed sm:hidden">
-              Fix the {errorCount} error{errorCount === 1 ? "" : "s"} above to save
-            </div>
-          )}
         <div className={contentLayoutClassName}>
-          <div className="flex flex-col gap-[10px] min-[768px]:col-span-2">
-            <div className="text-[10px] font-semibold uppercase tracking-[.09em] text-txt-secondary">AI Multi-Instance</div>
-            <h1 className="text-[24px] font-semibold leading-[1.15] tracking-[-.03em] text-txt-bright">
+          <div className="flex flex-col min-[768px]:col-span-2">
+            <div className="text-[10px] font-bold uppercase tracking-[.09em] text-txt-secondary">AI Multi-Instance</div>
+            <h1 className="my-[12px] text-[26px] font-[650] leading-[1.15] tracking-[-.045em] text-txt-bright min-[768px]:text-[29px]">
               {onClose !== undefined ? "Your workspace" : "Set up your workspace"}
             </h1>
             <p className="text-[12.5px] leading-[1.6] text-txt-secondary">
@@ -826,39 +741,46 @@ export function SetupScreen({
             </p>
           </div>
             <section className="flex min-w-0 flex-col gap-[10px]">
-            <div className="flex flex-col gap-[4px]">
-              <h2 className="text-[15px] font-semibold text-txt-bright">Locations</h2>
-              <p className="text-[12.5px] leading-[1.55] text-txt-secondary">
-                Each location is a folder where terminals open. Open multiple instances in the same location at once.
-                There's no per-folder limit.
-              </p>
+            <div className="flex flex-col gap-[10px]">
+              <h2 className={SECTION_TITLE_CLASS_NAME}>Locations</h2>
+              <p className={SECTION_TEXT_CLASS_NAME}>Folders where terminals open. Multiple instances can share a location.</p>
             </div>
 
-            <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={handleDragEnd}>
-              <SortableContext items={locations.map((row) => row.id)} strategy={verticalListSortingStrategy}>
-                <div className={PANEL_CLASS_NAME}>
-                  {locations.map((row, index) => (
-                    <SortableRow
-                      key={row.id}
-                      row={row}
-                      errorText={rowError(row)}
-                      onChange={setLocationAt}
-                      onRemove={removeLocationAt}
-                      onEnter={() => void handleSave()}
-                      // Popping the on-screen keyboard the instant Settings opens is jarring on
-                      // mobile; desktop keeps it since a physical keyboard has no such cost.
-                      autoFocus={!isMobile && index === 0}
-                    />
-                  ))}
+            <div className={PANEL_CLASS_NAME}>
+              {locations.map((row, index) => (
+                <div key={row.id} className="flex items-center gap-[8px] max-md:gap-[4px]">
+                  <input
+                    className={`${inputClassName} min-w-0 flex-1 font-mono text-[12px]!`}
+                    value={row.value}
+                    aria-label="Location path"
+                    aria-invalid={rowError(row) !== null}
+                    placeholder="/Users/your-user/projects/my-repo"
+                    onChange={(event) => setLocationAt(row.id, event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        void handleSave();
+                      }
+                    }}
+                  />
+                  <MoveButtons
+                    name="location"
+                    onUp={index === 0 ? undefined : () => moveLocation(index, -1)}
+                    onDown={index === locations.length - 1 ? undefined : () => moveLocation(index, 1)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeLocationAt(row.id)}
+                    title="Remove location"
+                    aria-label="Remove location"
+                    className={ROW_BUTTON_CLASS_NAME}
+                  >
+                    ×
+                  </button>
                 </div>
-              </SortableContext>
-            </DndContext>
+              ))}
+            </div>
 
-            <button
-              type="button"
-              onClick={addLocation}
-              className="w-full rounded-sm border border-dashed border-border-strong py-[10px] text-[12px] font-semibold text-txt-secondary hover:border-accent-border hover:text-accent"
-            >
+            <button type="button" onClick={addLocation} className={`${btnSecondary} self-start`}>
               + Add location
             </button>
             </section>
@@ -866,10 +788,11 @@ export function SetupScreen({
             <div className="mt-[4px] flex min-w-0 flex-col gap-[32px] min-[768px]:mt-0">
             {showAccess && (
               <section className="flex flex-col gap-[10px]">
-                <h2 className="text-[15px] font-semibold text-txt-bright">Access</h2>
+                <h2 className={SECTION_TITLE_CLASS_NAME}>Access</h2>
+                <p className={SECTION_TEXT_CLASS_NAME}>Available on the local desktop host.</p>
                 {/* Each block hides itself (LAN until its address loads), so the divider and
                     padding live on the children, not on fixed slots. */}
-                <div className={PANEL_CLASS_NAME + " [&>*]:py-[14px]"}>
+                <div className={ACCESS_PANEL_CLASS_NAME}>
                   <LanAccessSection />
                   <TunnelSection />
                   <SessionsSection />
@@ -877,84 +800,73 @@ export function SetupScreen({
               </section>
             )}
 
-            {showKeyBarPicker && keyBarPrefs !== undefined && onKeyBarPrefsChange !== undefined && (
-              <section className="flex flex-col gap-[10px]">
-                <div className="flex flex-col gap-[4px]">
-                  <h2 className="text-[15px] font-semibold text-txt-bright">Helper keys</h2>
-                  <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
-                    Keys shown above the on-screen keyboard. At least one must stay enabled.
-                  </p>
-                </div>
-                <DndContext
-                  sensors={sensors}
-                  collisionDetection={closestCenter}
-                  modifiers={[restrictToVerticalAxis]}
-                  onDragEnd={handleKeyBarDragEnd}
-                >
-                  <SortableContext items={keyBarPrefs.map((pref) => pref.id)} strategy={verticalListSortingStrategy}>
-                    <div className={PANEL_CLASS_NAME}>
-                      {keyBarPrefs.map((pref) => {
-                        const entry = KEY_BAR_CATALOG.find((catalogEntry) => catalogEntry.id === pref.id);
-                        if (entry === undefined) {
-                          return null;
-                        }
-                        const isLastEnabled: boolean = pref.enabled && keyBarPrefs.filter((p) => p.enabled).length === 1;
-                        return (
-                          <SortableKeyRow
-                            key={pref.id}
-                            pref={pref}
-                            label={`${entry.label} (${entry.title})`}
-                            disabled={isLastEnabled}
-                            onToggle={() => toggleKeyBarPref(pref.id)}
-                          />
-                        );
-                      })}
-                    </div>
-                  </SortableContext>
-                </DndContext>
-              </section>
-            )}
-
             <section className="flex flex-col gap-[10px]">
-            <div className="flex flex-col gap-[4px]">
-              <h2 className="text-[15px] font-semibold text-txt-bright">Agents</h2>
-              <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
-                Agents shown when launching a new instance. At least one must stay enabled.
-              </p>
-            </div>
-            <div className={PANEL_CLASS_NAME}>
-              {PROVIDER_OPTIONS.map((option) => {
-                const checked: boolean = enabledProviders.includes(option.value);
-                const isLastEnabled: boolean = checked && enabledProviders.length === 1;
-                return (
-                  <label
-                    key={option.value}
-                    className={`flex items-center justify-between gap-[8px] text-[12px] text-txt-body ${isLastEnabled ? "opacity-50" : ""}`}
-                  >
+              <h2 className={SECTION_TITLE_CLASS_NAME}>Agents</h2>
+              <p className={SECTION_TEXT_CLASS_NAME}>At least one agent must remain enabled.</p>
+              <div className={PANEL_CLASS_NAME}>
+                {PROVIDER_OPTIONS.map((option) => (
+                  <label key={option.value} className={`flex items-center justify-between gap-[8px] max-md:gap-[4px] ${ROW_TEXT_CLASS_NAME}`}>
                     {option.label}
                     <input
                       type="checkbox"
-                      checked={checked}
-                      disabled={isLastEnabled}
+                      checked={enabledProviders.includes(option.value)}
                       onChange={() => toggleProvider(option.value)}
                     />
                   </label>
-                );
-              })}
-            </div>
+                ))}
+              </div>
             </section>
+
+            {showKeyBarPicker && keyBarPrefs !== undefined && onKeyBarPrefsChange !== undefined && (
+              <section className="flex flex-col gap-[10px]">
+                <h2 className={SECTION_TITLE_CLASS_NAME}>Helper keys</h2>
+                <p className={SECTION_TEXT_CLASS_NAME}>Keys shown above the on-screen keyboard. At least one must stay enabled.</p>
+                <div className={PANEL_CLASS_NAME}>
+                  {keyBarPrefs.map((pref) => {
+                    const entry = KEY_BAR_CATALOG.find((catalogEntry) => catalogEntry.id === pref.id);
+                    if (entry === undefined) {
+                      return null;
+                    }
+                    const enabledIndex: number = enabledKeyIds.indexOf(pref.id);
+                    const isLastEnabled: boolean = pref.enabled && enabledKeyIds.length === 1;
+                    return (
+                      <div key={pref.id} className="flex items-center gap-[8px] max-md:gap-[4px]">
+                        <label
+                          title={entry.title}
+                          className={`flex min-w-0 flex-1 items-center gap-[10px] ${ROW_TEXT_CLASS_NAME} ${isLastEnabled ? "opacity-50" : ""}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={pref.enabled}
+                            disabled={isLastEnabled}
+                            aria-label={entry.title}
+                            onChange={() => toggleKeyBarPref(pref.id)}
+                          />
+                          <span className="font-mono">{entry.label}</span>
+                        </label>
+                        {pref.enabled && (
+                          <MoveButtons
+                            name={entry.title}
+                            onUp={moveKeyTo(pref.id, enabledKeyIds[enabledIndex - 1])}
+                            onDown={moveKeyTo(pref.id, enabledKeyIds[enabledIndex + 1])}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {onClose !== undefined && <NotificationsSection panelClassName={PANEL_CLASS_NAME} />}
 
             {initialGitlabTokenEnv !== undefined && (
               <section className="flex flex-col gap-[10px]">
-                <div className="flex flex-col gap-[4px]">
-                  <h2 className="text-[15px] font-semibold text-txt-bright">GitLab tokens</h2>
-                  <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
-                    For each self-hosted GitLab, the name of the environment variable that holds its token where the server
-                    starts. Only the name is saved, never the token.
-                  </p>
-                </div>
+                <h2 className={SECTION_TITLE_CLASS_NAME}>GitLab tokens</h2>
+                <p className={SECTION_TEXT_CLASS_NAME}>
+                  For each self-hosted GitLab, the name of the environment variable that holds its token where the server
+                  starts. Only the name is saved, never the token.
+                </p>
                 <div className="flex flex-col gap-[10px]">
                   {gitlabRows.map((row, index) => {
                     const rowErrorText: string | null = gitlabValidation.errors[index];
@@ -998,6 +910,12 @@ export function SetupScreen({
                   </button>
                 </div>
               </section>
+            )}
+
+            {validationErrors.length > 0 && (
+              <p role="alert" className="break-words text-[13px] text-diff-removed">
+                {validationErrors.join(". ")}
+              </p>
             )}
           </div>
         </div>

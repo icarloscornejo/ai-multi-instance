@@ -38,15 +38,13 @@ export function NotificationsSection({ panelClassName }: { panelClassName: strin
 
   return (
     <section className="flex flex-col gap-[10px]">
-      <div className="flex flex-col gap-[4px]">
-        <h2 className="text-[15px] font-semibold text-txt-bright">Notifications</h2>
-        <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
-          Browser notifications while MI is open in a tab, set per device. They show the session name and state only.
-        </p>
-      </div>
+      <h2 className="text-[16px] font-[650] tracking-[-.02em] text-txt-bright">Notifications</h2>
+      <p className="text-[12px] leading-[1.5] text-txt-secondary">
+        Browser notifications while MI is open in a tab, set per device. They show the session name and state only.
+      </p>
       <div className={panelClassName}>
         {(Object.keys(KIND_LABELS) as NotificationKind[]).map((kind) => (
-          <label key={kind} className="flex items-center justify-between gap-[8px] text-[12px] text-txt-body">
+          <label key={kind} className="flex items-center justify-between gap-[8px] text-[13px] text-txt-primary max-md:gap-[4px]">
             {KIND_LABELS[kind]}
             <input type="checkbox" checked={prefs[kind]} onChange={() => toggle(kind)} />
           </label>
