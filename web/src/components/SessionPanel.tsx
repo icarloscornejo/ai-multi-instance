@@ -1,14 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { api } from "../api";
 import { cardStatus, costText, STATUS_WORDS, type CardStatus } from "../boardModel";
+import { dollars, externalCost, newestEvents } from "../externalData";
 import { repoName } from "../history";
 import { useLiveStatus } from "../hooks/useLiveStatus";
 import { useSessionData } from "../hooks/useSessionData";
+import { describeLiveStatus, formatCompactNumber, PROVIDER_LABELS } from "../liveStatusFormatting";
 import { restartBlockReason } from "../restartAction";
-import type { AgentStatesResponse, Instance } from "../types";
-import { errorTextClassName, statusTone, type StatusKind } from "../ui";
-import { ExternalData } from "./ExternalData";
+import type { AgentStatesResponse, Instance, SessionTab } from "../types";
+import { errorTextClassName, type StatusKind } from "../ui";
+import { BranchGitLine } from "./BranchGitLine";
+import { EventLink, onTabListKeyDown, SessionContext, TabContent } from "./ExternalData";
+import { linkClassName } from "./Markdown";
 import { Modal } from "./Modal";
-import { Button, IconButton } from "./primitives";
+import { Button, IconButton, MetricRow, SectionHeader, StatusLabel } from "./primitives";
 
 interface SessionPanelProps {
   child: Instance;
@@ -26,14 +31,33 @@ interface SessionPanelProps {
   onDetach: () => Promise<void>;
 }
 
-const clockTime = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// The two built-in tabs; external ones are keyed apart so a producer cannot shadow them.
+const TERMINAL = "terminal";
+const DETAILS = "details";
+const externalKey = (tab: SessionTab): string => `external:${tab.name}`;
 
-// The panel's header and actions. The terminal below it is the child's own from App's pool,
-// so there is never a second socket. Keyed by child id: nothing carries over on j and k.
+const minutesSince = (iso: string): number => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60_000));
+const eventClock = (time: number): string => new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+const ghostClassName = "border-transparent! bg-transparent! hover:bg-soft! max-[767px]:min-h-[40px]";
+
+function Section({ title, children }: { title: string; children: ReactNode }): ReactElement {
+  return (
+    <section className="flex flex-col gap-[10px] text-[12px]">
+      <SectionHeader>{title}</SectionHeader>
+      {children}
+    </section>
+  );
+}
+
+// The panel's header, bands and tabs. The terminal below it is the child's own from App's pool,
+// so there is never a second socket: the other tabs only hide it. Keyed by child id: nothing
+// carries over on j and k.
 export function SessionPanel(props: SessionPanelProps) {
   const { child, entry, restartPending, isMobile, onStep, onClose } = props;
   const { liveStatus, gitBranch } = useLiveStatus(child.id, true);
   const { data, unreachable } = useSessionData(child.id);
+  const [chosenTab, setChosenTab] = useState<string>(TERMINAL);
+  const [parentName, setParentName] = useState<string | null>(null);
   const [confirmDetach, setConfirmDetach] = useState<boolean>(false);
   const [detachError, setDetachError] = useState<string | null>(null);
   const [detaching, setDetaching] = useState<boolean>(false);
@@ -45,6 +69,19 @@ export function SessionPanel(props: SessionPanelProps) {
   useEffect(() => {
     titleRef.current?.focus();
   }, []);
+
+  // Only the orchestrator's name, read once: the panel is not given it.
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .listInstances(controller.signal)
+      .then((instances) => setParentName(instances.find((one) => one.id === child.parentId)?.label ?? null))
+      .catch((error: Error) => {
+        // The subtitle just stays without it.
+        if (!controller.signal.aborted) console.warn("Could not read the orchestrator's name", error);
+      });
+    return () => controller.abort();
+  }, [child.parentId]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -67,38 +104,157 @@ export function SessionPanel(props: SessionPanelProps) {
   }, []);
 
   const status: CardStatus = cardStatus(entry);
-  const tone: string = statusTone(STATUS_WORDS[status] as StatusKind);
-  const restartBlocked: string | null = restartBlockReason(entry?.state, restartPending, liveStatus?.provider ?? child.provider);
-  const since: string | undefined = entry?.needSince ?? entry?.updatedAt;
-  const facts: (string | null | undefined)[] = [
-    repoName(child.worktree?.sourcePath ?? child.locationPath),
-    child.worktree?.branch ?? liveStatus?.branch ?? gitBranch,
-    child.provider,
-    liveStatus?.model ?? child.model,
-    `Started ${clockTime(child.createdAt)}`,
-    since === undefined ? null : `Since ${clockTime(since)}`,
-    // An external amount shows once, labeled, in the external block below.
-    (liveStatus?.sessionCostUsd ?? 0) > 0 || data?.snapshot?.cost === undefined ? costText(liveStatus ?? undefined, data) : null,
-  ];
+  const provider = liveStatus?.provider ?? child.provider;
+  const restartBlocked: string | null = restartBlockReason(entry?.state, restartPending, provider);
   const title: string = child.tag?.label ?? child.label;
+  const cost: string | null = costText(liveStatus ?? undefined, data);
+
+  const since: string | undefined = status === "waiting" ? (entry?.needSince ?? entry?.updatedAt) : entry?.updatedAt;
+  const need =
+    status === "waiting" || status === "stalled" ? { status, minutes: since === undefined ? null : minutesSince(since) } : null;
+
+  const externalTabs: SessionTab[] = data?.snapshot?.tabs ?? [];
+  const tabs: { key: string; name: string }[] = [
+    { key: TERMINAL, name: "Terminal" },
+    { key: DETAILS, name: "Details" },
+    ...externalTabs.map((tab) => ({ key: externalKey(tab), name: tab.name })),
+  ];
+  // A producer can drop the chosen tab between two polls.
+  const index: number = Math.max(0, tabs.findIndex((tab) => tab.key === chosenTab));
+  const selected: string = tabs[index].key;
+  const onTerminal: boolean = selected === TERMINAL;
+  const external: SessionTab | undefined = externalTabs.find((tab) => externalKey(tab) === selected);
+
+  const renderDetails = (): ReactElement => {
+    const live = liveStatus?.available ? liveStatus : null;
+    const view = describeLiveStatus(liveStatus, child.provider);
+    const fiveHour = view.kind === "data" ? view.fiveHour : null;
+    const branch: string | null = liveStatus?.branch ?? gitBranch ?? child.worktree?.branch ?? null;
+    const snapshot = data?.snapshot;
+    const budget: number | undefined = snapshot?.budget;
+    const reported: string | null = snapshot ? externalCost(live ?? undefined, snapshot) : null;
+    const nativeCost: number = live?.sessionCostUsd ?? 0;
+    const events = snapshot?.events ?? [];
+    const tokens: number = (live?.inputTokens ?? 0) + (live?.outputTokens ?? 0);
+    const model: string | null = live?.model ?? child.model;
+    return (
+      <>
+        <h2 className="text-[16px] font-[650] tracking-[-.02em] text-txt-primary">Instance details</h2>
+        <Section title="Session">
+          {status !== "none" && <StatusLabel kind={STATUS_WORDS[status] as StatusKind} showDot />}
+          <MetricRow label="Provider" value={PROVIDER_LABELS[provider]} />
+          {model !== null && <MetricRow label="Model" value={model} />}
+          <MetricRow label="Uptime" value={`${minutesSince(child.createdAt)}m`} />
+        </Section>
+        {child.tag !== undefined && (
+          <Section title="Label">
+            <span className="font-mono">{child.tag.label}</span>
+            {child.tag.link !== undefined && /^https?:\/\//i.test(child.tag.link) && (
+              <a href={child.tag.link} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+                View label link
+              </a>
+            )}
+          </Section>
+        )}
+        <Section title="Location">
+          <div className="font-mono">
+            workspace / {repoName(child.worktree?.sourcePath ?? child.locationPath)}
+            {child.worktree !== undefined && " / worktree"}
+          </div>
+          {branch !== null && <MetricRow label="Branch" value={branch} />}
+          <BranchGitLine liveStatus={liveStatus} branch={branch ?? undefined} sizeClass="text-[11px]" />
+        </Section>
+        {live !== null && (
+          <Section title="Provider status">
+            {live.contextPct !== undefined && Number.isFinite(live.contextPct) && (
+              <MetricRow label="Context" value={`${Math.round(live.contextPct)}%`} meterFraction={live.contextPct / 100} />
+            )}
+            {fiveHour !== null && <MetricRow label="5-hour limit" value={`${Math.round(fiveHour.pct)}%`} meterFraction={fiveHour.pct / 100} />}
+            {nativeCost > 0 ? (
+              <MetricRow label="Session cost" value={dollars(nativeCost)} />
+            ) : (
+              tokens > 0 && <MetricRow label="Tokens" value={formatCompactNumber(tokens)} />
+            )}
+          </Section>
+        )}
+        {(budget !== undefined || reported !== null) && (
+          <Section title="External budget">
+            {reported !== null && <MetricRow label="External cost" value={reported} />}
+            {budget !== undefined && (
+              <MetricRow
+                label="Budget"
+                value={dollars(budget)}
+                meterFraction={nativeCost > 0 && budget > 0 ? nativeCost / budget : undefined}
+              />
+            )}
+          </Section>
+        )}
+        {events.length > 0 && (
+          <Section title="External events">
+            <ul aria-label="External events" className="flex flex-col gap-[10px]">
+              {newestEvents(events).map((event, position) => (
+                <li key={position}>
+                  {eventClock(event.time)} · <EventLink event={event} />
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+        <Section title="Actions">
+          <Button onClick={() => props.onSendKey("\u0003")}>Send Ctrl+C</Button>
+          <Button onClick={props.onRestart} disabled={restartBlocked !== null} title={restartBlocked ?? undefined}>
+            Restart
+          </Button>
+          <Button
+            onClick={() => {
+              setDetachError(null);
+              setConfirmDetach(true);
+            }}
+          >
+            Detach from orchestrator
+          </Button>
+          <Button variant="danger" onClick={props.onCancelSession}>
+            Cancel session
+          </Button>
+        </Section>
+      </>
+    );
+  };
 
   return (
-    // Capped and scrolling as one block, so long external data never pushes the terminal away.
-    <div className="flex max-h-[55%] min-h-0 shrink-0 flex-col gap-[8px] overflow-y-auto border-b border-line bg-panel p-[14px] *:shrink-0">
-      <div className="flex flex-wrap items-center gap-[8px]">
-        {isMobile && <Button onClick={onClose}>Back</Button>}
-        <h2
-          id="session-panel-title"
-          ref={titleRef}
-          tabIndex={-1}
-          className="min-w-0 flex-1 break-words text-[18px] font-bold text-txt-bright outline-none!"
-        >
-          {title}
-        </h2>
-        <IconButton label="Previous session" onClick={() => onStep(-1)}>
+    // On the terminal tab the block is capped so long external data never pushes the terminal
+    // away. The other tabs take the whole panel and hide what follows (terminal and key bar).
+    <div
+      className={`flex min-h-0 flex-col bg-panel text-[13px] leading-[normal] text-txt-primary ${
+        onTerminal ? "max-h-[60%] shrink-0" : "flex-1 [&~*]:hidden!"
+      }`}
+    >
+      <div className="flex shrink-0 items-start gap-[12px] border-b border-line px-[20px] py-[19px] max-[767px]:flex-wrap max-[767px]:gap-[5px] max-[767px]:p-[14px]">
+        <div className="min-w-0 flex-1 break-words max-[767px]:basis-full">
+          <h2
+            id="session-panel-title"
+            ref={titleRef}
+            tabIndex={-1}
+            className="text-[20px] font-[650] leading-[normal] tracking-[-.02em] text-txt-primary outline-none! max-[767px]:text-[18px]"
+          >
+            {title}
+          </h2>
+          <div className="mt-[6px] text-[12px] text-txt-secondary">
+            {child.label}
+            {parentName !== null && ` · ${parentName}`}
+          </div>
+          <div className="mt-[7px] flex flex-wrap items-center gap-[10px] text-[12px] text-txt-secondary">
+            {status === "none" ? <span>No status</span> : <StatusLabel kind={STATUS_WORDS[status] as StatusKind} showDot />}
+            <span className="mt-[6px]">
+              {PROVIDER_LABELS[provider]}
+              {cost !== null && ` · ${cost}`}
+            </span>
+          </div>
+        </div>
+        <IconButton label="Previous session" className={`min-w-[30px]! ${ghostClassName}`} onClick={() => onStep(-1)}>
           ‹
         </IconButton>
-        <IconButton label="Next session" onClick={() => onStep(1)}>
+        <IconButton label="Next session" className={`min-w-[30px]! ${ghostClassName}`} onClick={() => onStep(1)}>
           ›
         </IconButton>
         {!isMobile && (
@@ -106,35 +262,61 @@ export function SessionPanel(props: SessionPanelProps) {
             Wide panel
           </Button>
         )}
-        <Button onClick={props.onOpenFull}>Open full</Button>
-        {!isMobile && (
-          <IconButton label="Close panel" onClick={onClose}>
-            ✕
-          </IconButton>
-        )}
-      </div>
-      <div className="flex flex-wrap gap-x-[10px] gap-y-[2px] text-[12px] text-txt-secondary">
-        <span className={`font-semibold ${tone}`}>{STATUS_WORDS[status]}</span>
-        {facts.map((fact, index) => fact && <span key={index} className="break-all">{fact}</span>)}
-      </div>
-      <div className="flex flex-wrap gap-[6px]">
-        <Button onClick={() => props.onSendKey("\u0003")}>Ctrl+C</Button>
-        <Button onClick={props.onRestart} disabled={restartBlocked !== null} title={restartBlocked ?? undefined}>
-          Restart
+        <Button className="max-[767px]:min-h-[40px]" onClick={props.onOpenFull}>
+          Open full
         </Button>
-        <Button variant="danger" onClick={props.onCancelSession}>
-          Cancel session
-        </Button>
-        <Button
-          onClick={() => {
-            setDetachError(null);
-            setConfirmDetach(true);
-          }}
+        <IconButton label="Close panel" className={ghostClassName} onClick={onClose}>
+          ✕
+        </IconButton>
+      </div>
+      <div className="min-h-0 overflow-y-auto *:shrink-0">
+        <SessionContext instanceId={child.id} data={data} unreachable={unreachable} state={entry?.state} need={need} />
+      </div>
+      <div
+        role="tablist"
+        aria-label="Session views"
+        onKeyDown={(event) => onTabListKeyDown(event, index, tabs.length, (next) => setChosenTab(tabs[next].key))}
+        className="flex shrink-0 gap-[4px] overflow-x-auto border-b border-line bg-panel px-[15px]"
+      >
+        {tabs.map((tab, position) => (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            id={`session-tab-${position}`}
+            aria-selected={position === index}
+            // The terminal is a sibling of this block, not a panel of its own.
+            aria-controls={onTerminal ? undefined : "session-tabpanel"}
+            tabIndex={position === index ? 0 : -1}
+            onClick={() => setChosenTab(tab.key)}
+            // The focus ring is drawn inwards: the scrolling bar would clip an outer one.
+            className={`whitespace-nowrap border-b-2 px-[11px] py-[12px] text-[13px] leading-[normal] focus-visible:-outline-offset-2! ${
+              position === index ? "border-ink font-[650] text-txt-primary" : "border-transparent text-txt-secondary"
+            }`}
+          >
+            {tab.name}
+          </button>
+        ))}
+      </div>
+      {!onTerminal && (
+        <div
+          role="tabpanel"
+          id="session-tabpanel"
+          aria-labelledby={`session-tab-${index}`}
+          tabIndex={0}
+          data-external=""
+          className="flex min-h-0 flex-1 flex-col gap-[16px] overflow-auto p-[22px] text-[13px] text-txt-primary [overflow-wrap:anywhere] *:shrink-0"
         >
-          Detach
-        </Button>
-      </div>
-      <ExternalData instanceId={child.id} data={data} unreachable={unreachable} state={entry?.state} live={liveStatus ?? undefined} />
+          {external === undefined ? (
+            renderDetails()
+          ) : (
+            <>
+              <h3 className="text-[10px] font-bold uppercase tracking-[.09em] text-txt-secondary">External data · {external.type}</h3>
+              <TabContent tab={external} panel />
+            </>
+          )}
+        </div>
+      )}
       {confirmDetach && (
         <Modal
           title="Detach session"

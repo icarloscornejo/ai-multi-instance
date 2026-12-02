@@ -100,14 +100,17 @@ const option = (scope: Locator): Locator => scope.getByRole("button", { name: "P
 test("panel shows the supplied data and an option types its literal text once, without Enter", async ({ page }) => {
   const server = await openApp(page);
   const panel = await openPanel(page, server);
-  for (const text of ["Inspect", "Prepare", "Current", "Verify", "Preserve the existing interface?", "External cost", "$2.50", "$5.00", "Preparation started", "warning"]) {
+  for (const text of ["Inspect", "Prepare", "Current", "Verify", "Preserve the existing interface?"]) {
     await expect(panel).toContainText(text);
   }
+  await panel.getByRole("tab", { name: "Details" }).click();
+  for (const text of ["External cost", "$2.50", "$5.00", "Preparation started", "warning"]) await expect(panel).toContainText(text);
   await expect(panel.getByRole("link", { name: "Link" })).toHaveAttribute("href", "https://example.com/run");
+  await panel.getByRole("tab", { name: "Notes" }).click();
   await expect(panel.getByRole("tabpanel")).toContainText("keep");
   await panel.getByRole("tab", { name: "Checks" }).click();
   await expect(panel.getByRole("cell", { name: "Pending" })).toBeVisible();
-  await panel.getByRole("tab", { name: "Checks" }).press("ArrowRight");
+  await panel.getByRole("tab", { name: "Checks" }).press("ArrowLeft");
   await expect(panel.getByRole("tab", { name: "Notes" })).toBeFocused();
   await expect(panel.getByRole("tabpanel")).toContainText("keep");
 
@@ -171,7 +174,7 @@ test("stale data is gray with its age and disabled", async ({ page }) => {
   const server = await openApp(page);
   server.data = { snapshot: SNAPSHOT, stale: true, updatedAt: new Date(Date.parse(FIXED_ISO) - 5 * 60_000).toISOString() };
   const panel = await openPanel(page, server);
-  await expect(panel).toContainText("Updated 5 min ago");
+  await expect(panel).toContainText("External data · updated 5m ago · last valid snapshot");
   await expect(option(panel)).toBeDisabled();
 });
 
@@ -189,12 +192,15 @@ for (const width of [1440, 390]) {
   test(`long content wraps and leaves room for the terminal, ${width}`, async ({ page }) => {
     const server = await openApp(page, width);
     const panel = await openPanel(page, server, width);
+    // The long event is on Details; the room for the terminal is measured on its own tab.
+    await panel.getByRole("tab", { name: "Details" }).click();
     await expect(panel).toContainText("x".repeat(40));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const overflowing: boolean = await panel.evaluate((node) =>
       [...node.querySelectorAll("[data-external]")].some((block) => block.scrollWidth > block.clientWidth),
     );
     expect(overflowing).toBe(false);
+    await panel.getByRole("tab", { name: "Terminal" }).click();
     const panelHeight: number = (await panel.boundingBox())?.height ?? 0;
     const terminalHeight: number = (await panel.locator(".xterm:visible").boundingBox())?.height ?? 0;
     expect(terminalHeight).toBeGreaterThan(panelHeight * 0.3);

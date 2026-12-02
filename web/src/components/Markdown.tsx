@@ -61,10 +61,11 @@ export const Markdown = memo(function Markdown({ source }: { source: string }): 
       );
     } else if (heading !== null) {
       index++;
+      const size: string = heading[1].length < 3 ? "text-[16px] font-[650] tracking-[-.02em]" : "text-[13px] font-[650]";
       blocks.push(
-        <h4 key={key} className={`font-bold text-txt-bright ${heading[1].length < 3 ? "text-[14px]" : "text-[12px]"}`}>
+        <h3 key={key} className={`text-txt-bright ${size}`}>
           {inline(heading[2])}
-        </h4>,
+        </h3>,
       );
     } else if (item !== null) {
       const ordered: boolean = /\d/.test(item[1]);

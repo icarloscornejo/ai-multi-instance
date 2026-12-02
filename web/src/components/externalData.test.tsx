@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { beginAnswer, markTyped, questionKey } from "../externalData";
 import type { AgentState, SessionData, SessionSnapshot } from "../types";
-import { ExternalData } from "./ExternalData";
+import { ExternalData, SessionContext } from "./ExternalData";
 import { Markdown } from "./Markdown";
 
 const markdown = (source: string): string => renderToStaticMarkup(<Markdown source={source} />);
@@ -45,6 +45,26 @@ describe("Markdown subset", () => {
     const started: number = Date.now();
     markdown("[".repeat(65536));
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe("SessionContext", () => {
+  const bands = (snapshot: SessionSnapshot | null, need: "waiting" | "stalled" | null): string =>
+    renderToStaticMarkup(
+      <SessionContext instanceId="c-1" data={{ snapshot, stale: false, updatedAt: null }} unreachable={false} state="waiting" need={need && { status: need, minutes: 18 }} />,
+    );
+
+  it("asks with a primary first option and no types lines", () => {
+    const html: string = bands({ question: QUESTION }, "waiting");
+    expect(html).toContain("18m waiting");
+    expect(html).toMatch(/<button[^>]*bg-accent[^>]*>Yes<\/button>/);
+    expect(html).not.toContain("types:");
+  });
+
+  it("explains a session that waits or stalled without an external question", () => {
+    expect(bands(null, "waiting")).toContain("Terminal awaiting input. Read the latest output below.");
+    expect(bands(null, "stalled")).toContain("exceeded its idle timeout");
+    expect(bands({ question: QUESTION }, null)).not.toContain("Keep it?");
   });
 });
 

@@ -84,6 +84,7 @@ const board = (page: Page): Locator => page.getByRole("region", { name: "Board",
 const card = (page: Page, name: string): Locator => board(page).locator("button[data-board-card]").filter({ hasText: name });
 const panel = (page: Page, name: string): Locator => page.getByRole("dialog", { name, exact: true });
 const button = (scope: Locator, name: string): Locator => scope.getByRole("button", { name, exact: true });
+const details = (scope: Locator): Promise<void> => scope.getByRole("tab", { name: "Details", exact: true }).click();
 
 async function openBoard(page: Page, width = 1440): Promise<void> {
   if (width <= 767) await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
@@ -96,8 +97,12 @@ test("a card opens the panel over the board; wide, switch, close, one socket eac
   await card(page, "child-a").click();
 
   const first = panel(page, "child-a");
-  for (const text of ["idle", "shop", "MI-1-a", "claude", "claude-opus-4-5", "$1.32", "Started", "Since"]) await expect(first).toContainText(text);
+  for (const text of ["Idle", "Claude Code · $1.32", "child-a · kestra"]) await expect(first).toContainText(text);
   await expect(first.getByRole("heading", { name: "child-a" })).toBeFocused();
+  await details(first);
+  for (const text of ["shop", "feature/checkout", "claude-opus-4-5", "Uptime"]) await expect(first.getByRole("tabpanel")).toContainText(text);
+  await expect(first.locator(".xterm:visible")).toHaveCount(0);
+  await first.getByRole("tab", { name: "Terminal" }).click();
   await expect(first.locator(".xterm:visible")).toHaveCount(1);
   await expect(board(page)).toBeVisible();
   await expect.poll(() => stub.readyIds.has("child-a")).toBe(true);
@@ -139,7 +144,8 @@ test("shortcuts stay in the terminal, Ctrl+C reaches only the child, Open full k
   await expect(open).toBeVisible();
   await expect.poll(() => sent).toEqual(["child-a j", "child-a \u001b"]);
 
-  await button(open, "Ctrl+C").click();
+  await details(open);
+  await button(open, "Send Ctrl+C").click();
   await expect.poll(() => sent.at(-1)).toBe("child-a \u0003");
   await expect(page.locator("input[type=text]:visible")).toHaveCount(0);
 
@@ -158,14 +164,16 @@ test("Needs you opens the panel without leaving the list, and Restart needs idle
   const open = panel(page, "child-b");
   await expect(open).toBeVisible();
   await expect(needs).toBeVisible();
+  await details(open);
   await expect(button(open, "Restart")).toBeDisabled();
-  await open.getByRole("heading").focus();
+  await open.getByRole("heading", { name: "child-b" }).focus();
   await page.keyboard.press("Escape");
   await expect(open).toHaveCount(0);
   await expect(needs.getByRole("button", { name: "Respond" })).toBeFocused();
 
   await needs.getByRole("button", { name: "Respond" }).click();
   await button(open, "Next session").click();
+  await details(panel(page, "child-a"));
   await expect(button(panel(page, "child-a"), "Restart")).toBeEnabled();
   await button(panel(page, "child-a"), "Restart").click();
   await expect(page.getByRole("dialog", { name: "Restart session" })).toBeVisible();
@@ -177,6 +185,7 @@ test("Cancel session confirms, keeps its words with a warning, and closes the pa
   const { requests } = await openApp(page, { deleteWarning: "The worktree was kept." });
   await openBoard(page);
   await card(page, "child-a").click();
+  await details(panel(page, "child-a"));
   await button(panel(page, "child-a"), "Cancel session").click();
   const confirm = page.getByRole("dialog", { name: "Cancel session" });
   await expect(button(confirm, "Keep session")).toBeVisible();
@@ -193,7 +202,8 @@ test("Detach confirms, calls the route and closes the panel at once", async ({ p
   const { requests } = await openApp(page);
   await openBoard(page);
   await card(page, "child-a").click();
-  await button(panel(page, "child-a"), "Detach").click();
+  await details(panel(page, "child-a"));
+  await button(panel(page, "child-a"), "Detach from orchestrator").click();
   const confirm = page.getByRole("dialog", { name: "Detach session" });
   expect(requests).toEqual([]);
   await button(confirm, "Detach").click();
@@ -245,7 +255,8 @@ for (const action of ["Cancel session", "Detach"] as const) {
     await openApp(page, { width: 390 });
     await openBoard(page, 390);
     await card(page, "child-a").click();
-    await button(panel(page, "child-a"), action).click();
+    await details(panel(page, "child-a"));
+    await button(panel(page, "child-a"), action === "Detach" ? "Detach from orchestrator" : action).click();
     await page.getByRole("dialog").last().getByRole("button", { name: action, exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(board(page)).toBeVisible();

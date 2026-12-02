@@ -219,7 +219,7 @@ test("focus cycles inside the side panel and returns to the opener", async ({ pa
   }
   await expect(textarea(page)).toBeFocused();
   await page.keyboard.press(EXIT);
-  await expect(button(open, "Detach")).toBeFocused();
+  await expect(open.getByRole("tab", { name: "Terminal" })).toBeFocused();
   expect(world.keys).toEqual([]);
 
   // A control that unmounts drops focus to the body.
@@ -235,7 +235,8 @@ test("focus cycles inside the side panel and returns to the opener", async ({ pa
 test("the Detach confirm keeps the cycle, also while the request is pending", async ({ page }) => {
   const world = await openApp(page);
   await openPanel(page);
-  await button(panel(page), "Detach").click();
+  await panel(page).getByRole("tab", { name: "Details" }).click();
+  await button(panel(page), "Detach from orchestrator").click();
   const confirm: Locator = page.getByRole("dialog", { name: "Detach session" });
   await button(confirm, "Detach").focus();
   await page.keyboard.press("Tab");
@@ -270,6 +271,7 @@ test("the panel terminal zooms on its own, the main view keeps its size", async 
 test("a Cancel session warning keeps focus in its dialog after the panel is gone", async ({ page }) => {
   await openApp(page, { deleteWarning: "The worktree could not be removed." });
   await openPanel(page);
+  await panel(page).getByRole("tab", { name: "Details" }).click();
   await button(panel(page), "Cancel session").click();
   const confirm: Locator = page.getByRole("dialog").last();
   await button(confirm, "Cancel session").click();

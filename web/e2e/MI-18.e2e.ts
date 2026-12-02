@@ -122,7 +122,7 @@ test("mobile: Close returns home and the row action opens the terminal", async (
   await rows(page).first().getByRole("button", { name: "Inspect" }).click();
   // A child opens in the side panel, over the list.
   await expect(page.getByRole("dialog", { name: "stalled-child" })).toBeVisible();
-  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("button", { name: "Close panel" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await rows(page).nth(1).getByRole("button", { name: "Respond" }).click();
   await expect(view(page)).toHaveCount(0);

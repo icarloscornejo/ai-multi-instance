@@ -38,7 +38,83 @@ async function openBoard(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Board", exact: true })).toBeVisible();
 }
 
+// The side panel of one board card, on one of its tabs.
+const openPanel = (ticket: string, tab: string) => async (page: Page): Promise<void> => {
+  await openBoard(page);
+  await page.locator("button[data-board-card]").filter({ hasText: ticket }).click();
+  await page.locator("[data-session-panel]").getByRole("tab", { name: tab, exact: true }).click();
+};
+const inBoth = (name: string, v4: string, app: string): Pair => [name, `#drawer ${v4}`, `[data-session-panel] ${app}`];
+const panelHead: Pair[] = [
+  inBoth("head", ".drawer-head", "div:has(> div > #session-panel-title)"),
+  inBoth("title", "#drawerTitle", "#session-panel-title"),
+  inBoth("subtitle", ".drawer-head .spacer > small", "#session-panel-title + div"),
+  inBoth("status", ".drawer-head .status", "#session-panel-title ~ div span:has(> [data-dot])"),
+  inBoth("provider and cost", ".drawer-head .row small", "#session-panel-title ~ div > span:last-child"),
+  inBoth("previous", '[aria-label="Previous session"]', '[aria-label="Previous session"]'),
+  inBoth("open full", 'button[title="Open full terminal"]', 'button:text-is("Open full")'),
+  inBoth("close", '[aria-label="Close panel"]', '[aria-label="Close panel"]'),
+  inBoth("tab bar", ".tabs", '[role="tablist"]'),
+  inBoth("tab on", ".tabs button.on", '[role="tab"][aria-selected="true"]'),
+];
+
 const SCREENS: Record<string, CompareScreen> = {
+  panel: {
+    design: "mi-v4.html",
+    v4: "go('board','o1'); openDrawer('a0')",
+    app: openPanel("TASK-100", "Terminal"),
+    pairs: [
+      ...panelHead,
+      inBoth("stage band", ".terminal-meta", 'div:has(> h3:text-is("Stage"))'),
+      inBoth("stage eyebrow", ".terminal-meta .eyebrow", 'h3:text-is("Stage")'),
+      inBoth("stage step", ".step:not(.current)", '[aria-label="Stages"] li:not([aria-current])'),
+      inBoth("stage current", ".step.current", '[aria-label="Stages"] li[aria-current]'),
+      inBoth("question band", ".question", "div:has(> p)"),
+      inBoth("question since", ".question small", "span:text-matches('waiting$')"),
+      inBoth("question text", ".question p", "div:has(> p) > p"),
+      inBoth("option primary", ".question button.primary", 'button:text-is("Preserve format")'),
+      inBoth("option secondary", ".question button:not(.primary)", 'button:text-is("Use new contract")'),
+    ],
+  },
+  "panel-stale": {
+    design: "mi-v4.html",
+    v4: "go('board','o1'); openDrawer('a1')",
+    app: openPanel("TASK-101", "Terminal"),
+    pairs: [inBoth("stale band", ".terminal-meta", 'div:text-matches("^External data")')],
+  },
+  "panel-details": {
+    design: "mi-v4.html",
+    v4: "go('board','o1'); openDrawer('a0'); setTab(1,true)",
+    app: openPanel("TASK-100", "Details"),
+    pairs: [
+      inBoth("body", ".detail-body", '[role="tabpanel"]'),
+      inBoth("heading", ".detail-body h2", '[role="tabpanel"] h2'),
+      inBoth("section eyebrow", ".detail-body section .eyebrow", '[role="tabpanel"] section h3'),
+      inBoth("metric", ".detail-body .metric", '[role="tabpanel"] section div:has(> div > span)'),
+    ],
+  },
+  "panel-notes": {
+    design: "mi-v4.html",
+    v4: "go('board','o1'); openDrawer('a0'); setTab(2,true)",
+    app: openPanel("TASK-100", "Notes"),
+    pairs: [
+      inBoth("eyebrow", ".detail-body .eyebrow", '[role="tabpanel"] > h3'),
+      inBoth("markdown title", ".detail-body h2", '[role="tabpanel"] div h3'),
+      inBoth("paragraph", ".detail-body p", '[role="tabpanel"] p'),
+    ],
+  },
+  "panel-checks": {
+    design: "mi-v4.html",
+    v4: "go('board','o1'); openDrawer('a0'); setTab(3,true)",
+    app: openPanel("TASK-100", "Checks"),
+    pairs: [inBoth("th", ".detail-body th", "th"), inBoth("td", ".detail-body td", "td")],
+  },
+  "panel-values": {
+    design: "mi-v4.html",
+    v4: "go('board','o1'); openDrawer('a1'); setTab(2,true)",
+    app: openPanel("TASK-101", "Artifacts"),
+    pairs: [inBoth("metric", ".detail-body .metric", '[role="tabpanel"] > div > div > div')],
+  },
   board: {
     design: "mi-v4.html",
     v4: "go('board','o1')",
