@@ -1491,7 +1491,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   const surfacePaddingClassName: string = isMobile
     ? "px-[13px] py-[19px]"
     : `px-[26px] pb-[76px] ${zoomScope === "panel" ? "pt-[26px]" : "pt-[16px]"}`;
-  // The V4 floating buttons (38x32). On a phone they live in MobileKeyBar instead.
+  // The V4 floating buttons (38x32).
   const floatingButtonClassName: string =
     "min-h-[32px] min-w-[38px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft";
 
@@ -1551,7 +1551,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
             // without a higher z-index of our own this sibling button sits behind them and
             // never receives (or shows through) a click.
             className={`absolute right-[18px] z-10 flex h-[30px] w-[30px] items-center justify-center rounded-full border border-border-strong bg-surface text-txt-secondary shadow-lg ${
-              isMobile ? "bottom-[12px]" : "bottom-[64px]"
+              isMobile ? "bottom-[42px]" : "bottom-[64px]"
             }`}
           >
             ↓
@@ -1568,6 +1568,13 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
           </div>
         )}
       </div>
+      {/* On a phone the zoom buttons get their own row under xterm instead of floating over its
+          last lines, where the agent's input sits. */}
+      {isMobile && (
+        <div className="flex h-[44px] shrink-0 items-center justify-end gap-[6px] px-[14px]" style={{ background: terminalThemesByMode[theme].background }}>
+          <TerminalZoomButtons scope={activeScope} fallbackFontSize={MOBILE_DEFAULT_FONT_SIZE} />
+        </div>
+      )}
     </div>
   );
 });

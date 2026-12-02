@@ -1036,6 +1036,8 @@ export function App() {
           needCount={needs.length}
           onNeedsClick={() => openMobileView("needs")}
           onSettingsClick={openSettings}
+          onSwitch={() => setSwitcherOpen(true)}
+          onActions={() => setActionsId(activeInstance.id)}
         />
       )}
 
@@ -1285,12 +1287,7 @@ export function App() {
                 </DetailsTab>
               )}
               {panelChild !== undefined && isMobile && (
-                <MobileKeyBar
-                  prefs={keyBarPrefs}
-                  onSendKey={sendKeyToPanel}
-                  onSwitch={() => setSwitcherOpen(true)}
-                  onActions={() => setActionsId(panelChild.id)}
-                />
+                <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToPanel} />
               )}
             </div>
 
@@ -1368,18 +1365,13 @@ export function App() {
       </div>
 
       {isMobile && sessionShown && !detailsShown && activeInstance !== undefined && panelChild === undefined && (
-        <MobileKeyBar
-          prefs={keyBarPrefs}
-          onSendKey={sendKeyToActiveTerminal}
-          onSwitch={() => setSwitcherOpen(true)}
-          onActions={() => setActionsId(activeInstance.id)}
-        />
+        <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToActiveTerminal} />
       )}
 
       {switcherOpen && (
         <SwitcherDialog
           instances={instances}
-          currentId={panelChild?.id ?? activeInstanceId ?? ""}
+          currentId={activeInstanceId ?? ""}
           onSelect={openSession}
           onNewInstance={() => setIsNewInstanceModalOpen(true)}
           onClose={() => setSwitcherOpen(false)}

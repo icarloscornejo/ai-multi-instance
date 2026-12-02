@@ -474,8 +474,8 @@ for (const viewport of PHONE_VIEWPORTS) {
       await page.goto("/");
       await openMobileTerminalOnly(page, stub);
 
-      // The header's Settings glyph is narrower than the target by design (V4: 32x40).
-      // The key bar holds A−, A+, the keys, ▤ and ⋯ in one row: the V4 chips are 27 to 32 wide.
+      // The header's Settings glyph is narrower than the target by design (V4: 32x40), and so are
+      // the other glyph buttons. A− and A+ are 36 wide in their row under the terminal.
       for (const [title, minimumWidth] of [["Back", TOUCH_TARGET_PX], ["Inspector", TOUCH_TARGET_PX], ["Switch instance", 27], ["Session actions", 27]] as const) {
         const box = await sizeOf(page.getByTitle(title));
         expect(box.width, `${title} width`).toBeGreaterThanOrEqual(minimumWidth);

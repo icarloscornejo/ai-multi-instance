@@ -23,6 +23,8 @@ interface MobileTerminalChromeProps {
   needCount: number;
   onNeedsClick: () => void;
   onSettingsClick: () => void;
+  onSwitch: () => void;
+  onActions: () => void;
 }
 
 // V4's .topbar ghost button at phone width.
@@ -145,6 +147,8 @@ export function MobileTerminalChrome({
   needCount,
   onNeedsClick,
   onSettingsClick,
+  onSwitch,
+  onActions,
 }: MobileTerminalChromeProps) {
   const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
   const activeChildren: number = instances.filter((candidate) => candidate.parentId === instance.id).length;
@@ -183,7 +187,16 @@ export function MobileTerminalChrome({
             <path d="M15 4v16" />
           </Icon>
         </HeaderButton>
-        {view !== undefined && <ViewSwitch view={view} onViewChange={onViewChange} />}
+        <HeaderButton label="Switch instance" onClick={onSwitch}>
+          <Icon>
+            <rect x="3" y="4" width="18" height="6" rx="1.5" />
+            <rect x="3" y="14" width="18" height="6" rx="1.5" />
+          </Icon>
+        </HeaderButton>
+        <HeaderButton label="Session actions" onClick={onActions}>
+          ⋯
+        </HeaderButton>
+        {view !== undefined &&<ViewSwitch view={view} onViewChange={onViewChange} />}
       </header>
 
       {detailsOpen && <DetailsDialog {...inspectorProps} onClose={() => setDetailsOpen(false)} />}

@@ -1,18 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { KEY_BAR_CATALOG, type KeyBarKeyId, type KeyBarPref } from "../keyBar";
-import { TerminalZoomButtons } from "./TerminalView";
 
-// V4's mobile .terminal-bottom button: a bordered chip.
-const KEY_CLASS_NAME: string =
-  "flex min-h-[40px] min-w-[27px] flex-1 shrink-0 items-center justify-center rounded-sm border border-line2 bg-panel px-[6px] py-[4px] text-[10px] leading-[normal] text-txt-primary active:bg-soft";
+const ARROW_KEY_IDS: ReadonlySet<KeyBarKeyId> = new Set(["up", "down", "left", "right"]);
 
 interface KeyButtonProps {
   label: ReactNode;
   title: string;
+  // Arrow glyphs (↑↓←→) sit visually lower than text labels at the same baseline, so they get
+  // nudged up a bit more to look centered alongside the text-label keys.
+  nudgeUpPx: number;
   onPress: () => void;
 }
 
-function KeyButton({ label, title, onPress }: KeyButtonProps) {
+function KeyButton({ label, title, nudgeUpPx, onPress }: KeyButtonProps) {
   return (
     <button
       type="button"
@@ -21,9 +21,10 @@ function KeyButton({ label, title, onPress }: KeyButtonProps) {
       // dismisses the keyboard before onPress ever runs
       onPointerDown={(event) => event.preventDefault()}
       onClick={onPress}
-      className={KEY_CLASS_NAME}
+      // Full-height keys, evenly divided by a border instead of individual chips with gaps.
+      className="flex min-w-[40px] flex-1 shrink-0 items-center justify-center self-stretch border-r border-border bg-transparent px-[6px] text-[11px] font-semibold text-txt-secondary last:border-r-0 active:bg-raised"
     >
-      {label}
+      <span style={{ transform: `translateY(-${nudgeUpPx}px)` }}>{label}</span>
     </button>
   );
 }
@@ -31,11 +32,9 @@ function KeyButton({ label, title, onPress }: KeyButtonProps) {
 interface MobileKeyBarProps {
   prefs: KeyBarPref[];
   onSendKey: (data: string) => void;
-  onSwitch: () => void;
-  onActions: () => void;
 }
 
-export function MobileKeyBar({ prefs, onSendKey, onSwitch, onActions }: MobileKeyBarProps) {
+export function MobileKeyBar({ prefs, onSendKey }: MobileKeyBarProps) {
   const [pasteAvailable, setPasteAvailable] = useState<boolean>(false);
 
   // navigator.clipboard.readText requires a secure context; hide the button
@@ -63,25 +62,27 @@ export function MobileKeyBar({ prefs, onSendKey, onSwitch, onActions }: MobileKe
 
   return (
     // The safe-area clearance lives on this outer wrapper (pb-safe, see index.css), separate
-    // from the row of keys below: putting both on the same box (an earlier pass did) let the
-    // safe-area padding eat into the row's own height on notched phones instead of just adding
-    // clearance underneath it.
-    <div className="flex shrink-0 flex-col border-t border-line bg-panel pb-safe">
-      <div className="flex gap-[4px] overflow-x-auto p-[8px]">
-        <TerminalZoomButtons className={KEY_CLASS_NAME} />
-        {orderedEntries.map((entry) =>
-          entry.id === "ctrlV" ? (
-            pasteAvailable && <KeyButton key={entry.id} label={entry.label} title={entry.title} onPress={() => void paste()} />
+    // from the fixed-height row of keys below: putting both on the same box (an earlier pass
+    // did) let the safe-area padding eat into the row's own height on notched phones instead
+    // of just adding clearance underneath it.
+    <div className="flex shrink-0 flex-col border-t border-border bg-surface pb-safe">
+      <div className="flex h-[52px] items-stretch overflow-x-auto">
+        {orderedEntries.map((entry) => {
+          const nudgeUpPx: number = ARROW_KEY_IDS.has(entry.id) ? 2 : 1;
+          return entry.id === "ctrlV" ? (
+            pasteAvailable && (
+              <KeyButton key={entry.id} label={entry.label} title={entry.title} nudgeUpPx={nudgeUpPx} onPress={() => void paste()} />
+            )
           ) : (
-            <KeyButton key={entry.id} label={entry.label} title={entry.title} onPress={() => onSendKey(entry.sequence!)} />
-          ),
-        )}
-        <button type="button" aria-label="Switch instance" title="Switch instance" onClick={onSwitch} className={KEY_CLASS_NAME}>
-          ▤
-        </button>
-        <button type="button" aria-label="Session actions" title="Session actions" onClick={onActions} className={KEY_CLASS_NAME}>
-          ⋯
-        </button>
+            <KeyButton
+              key={entry.id}
+              label={entry.label}
+              title={entry.title}
+              nudgeUpPx={nudgeUpPx}
+              onPress={() => onSendKey(entry.sequence!)}
+            />
+          );
+        })}
       </div>
     </div>
   );
