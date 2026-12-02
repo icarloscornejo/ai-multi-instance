@@ -136,27 +136,33 @@ describe("InstanceRail orchestrator groups", () => {
 describe("WorkspaceHeader", () => {
   const noop = (): void => {};
 
-  it("is 58 px tall with the name, the state word and the toggle", () => {
+  it("is 58 px tall with the name and an icon toggle, without the state word", () => {
     const markup: string = renderToStaticMarkup(
       <WorkspaceHeader label="api-gateway" agentState="working" inspectorOpen onToggleInspector={noop} />,
     );
     expect(markup).toContain("<header");
     expect(markup).toContain("h-[58px]");
+    expect(markup).toContain("font-[650]");
     expect(markup).toContain("api-gateway");
-    expect(markup).toContain("Working");
-    expect(markup).toContain("Hide inspector");
+    expect(markup).not.toContain("Working");
+    expect(markup).toContain('aria-label="Inspector"');
+    expect(markup).toContain("<svg");
     expect(markup).toContain('aria-expanded="true"');
   });
 
-  it("offers to show a closed inspector and omits an unknown state", () => {
+  it("keeps the same toggle when the inspector is closed", () => {
     const markup: string = renderToStaticMarkup(
       <WorkspaceHeader label="scratch" agentState={undefined} inspectorOpen={false} onToggleInspector={noop} />,
     );
-    expect(markup).toContain("Show inspector");
+    expect(markup).toContain('aria-label="Inspector"');
     expect(markup).toContain('aria-expanded="false"');
-    for (const state of ["Waiting", "Working", "Idle"]) {
-      expect(markup).not.toContain(state);
-    }
+  });
+
+  it("puts the view switch right after the name, before the spacer", () => {
+    const markup: string = renderToStaticMarkup(
+      <WorkspaceHeader label="kestra" agentState="idle" inspectorOpen onToggleInspector={noop} view="board" onViewChange={noop} />,
+    );
+    expect(markup.indexOf("Terminal")).toBeLessThan(markup.indexOf('<div class="flex-1">'));
   });
 
   it("renders no Terminal or Board switch yet", () => {

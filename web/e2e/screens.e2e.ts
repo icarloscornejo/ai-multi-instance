@@ -41,7 +41,7 @@ const INSPECTOR_DOCKED_ABOVE = 1150;
 async function waitForDesktopShell(page: Page, stub: SocketStub, width: number): Promise<void> {
   // The label also appears in the rail and the inspector, so the header is the scope.
   await expect(page.getByRole("banner").getByText(INSTANCES[0].label)).toBeVisible();
-  await expect(page.getByRole("banner").getByText("Waiting")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Instances" }).getByText("Waiting").first()).toBeVisible();
   if (width > INSPECTOR_DOCKED_ABOVE) {
     await expect(page.getByText("feature/checkout").first()).toBeVisible();
   }

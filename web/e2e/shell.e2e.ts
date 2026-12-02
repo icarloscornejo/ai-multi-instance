@@ -57,12 +57,12 @@ test("hiding the inspector is remembered on the device and does not reconnect th
   const opensBefore = stub.opens.get(FIRST_ID);
   await inspectorToggle(page).click();
   await expect(page.locator("aside")).toHaveCount(1);
-  await expect(inspectorToggle(page)).toHaveText("Show inspector");
+  await expect(inspectorToggle(page)).toHaveAttribute("aria-expanded", "false");
   expect(stub.opens.get(FIRST_ID)).toBe(opensBefore);
 
   await page.reload();
   await expect(page.locator("aside")).toHaveCount(1);
-  await expect(inspectorToggle(page)).toHaveText("Show inspector");
+  await expect(inspectorToggle(page)).toHaveAttribute("aria-expanded", "false");
 
   await inspectorToggle(page).click();
   await expect(page.locator("aside")).toHaveCount(2);
