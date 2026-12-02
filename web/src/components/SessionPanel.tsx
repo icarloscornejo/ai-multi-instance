@@ -114,7 +114,7 @@ export function SessionPanel(props: SessionPanelProps) {
         )}
       </div>
       <div className="flex flex-wrap gap-x-[10px] gap-y-[2px] text-[12px] text-txt-secondary">
-        <span className={`font-semibold ${tone === "text-txt-dim" ? "text-txt-secondary" : tone}`}>{STATUS_WORDS[status]}</span>
+        <span className={`font-semibold ${tone}`}>{STATUS_WORDS[status]}</span>
         {facts.map((fact, index) => fact && <span key={index} className="break-all">{fact}</span>)}
       </div>
       <div className="flex flex-wrap gap-[6px]">

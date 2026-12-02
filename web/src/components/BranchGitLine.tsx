@@ -34,7 +34,7 @@ export function BranchGitLine({ liveStatus, branch, sizeClass }: BranchGitLinePr
             {review.text}
           </a>
         ) : (
-          <span title={review.title} className={`text-txt-dim${review.dimmed ? " opacity-60" : ""}`}>
+          <span title={review.title} className={`text-txt-secondary${review.dimmed ? " opacity-60" : ""}`}>
             {review.text}
           </span>
         ))}

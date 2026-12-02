@@ -15,7 +15,7 @@ export const fieldLabelClassName: string =
 
 export const errorTextClassName: string = "flex items-center gap-[5px] text-[11px] text-diff-removed";
 
-export const hintTextClassName: string = "mt-[5px] text-[11px] text-txt-dimmer";
+export const hintTextClassName: string = "mt-[5px] text-[11px] text-txt-secondary";
 
 const btnBase: string =
   "rounded-sm px-[16px] py-[9px] text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40";
@@ -35,7 +35,7 @@ export const btnSecondary: string = `${btnBase} border border-border-strong bg-r
 export const btnDanger: string = `${btnBase} border border-diff-removed bg-diff-removed text-on-accent hover:brightness-[1.06]`;
 
 export const iconBtnClassName: string =
-  "flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm border border-border bg-surface text-txt-dim transition-colors hover:bg-raised hover:text-txt-bright disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface disabled:hover:text-txt-dim";
+  "flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm border border-border bg-surface text-txt-secondary transition-colors hover:bg-raised hover:text-txt-bright disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-surface disabled:hover:text-txt-secondary";
 
 // Control segmentado (Light / Dark / System, y variantes similares). segmentedClassName va en
 // el contenedor; segmentedButtonClassName(selected) en cada boton.
@@ -63,7 +63,7 @@ export function statusTone(kind: StatusKind): string {
     case "completed":
       return "text-diff-added";
     default:
-      return "text-txt-dim";
+      return "text-txt-secondary";
   }
 }
 

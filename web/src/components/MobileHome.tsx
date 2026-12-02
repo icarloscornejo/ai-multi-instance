@@ -44,7 +44,7 @@ export function MobileHome({
           className="flex h-[38px] shrink-0 items-center gap-[6px] rounded-md bg-raised px-[10px] text-[12px] font-semibold text-txt-secondary"
         >
           Needs you
-          <span className={needCount > 0 ? "text-status-warn" : "text-txt-dim"}>{needCount}</span>
+          <span className={needCount > 0 ? "text-status-warn" : "text-txt-secondary"}>{needCount}</span>
         </button>
         <button
           type="button"
@@ -62,7 +62,7 @@ export function MobileHome({
       <div className="flex flex-1 flex-col gap-[9px] overflow-y-auto px-[14px] pb-[96px]">
         {instances.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-[16px]">
-            <span className="text-[14px] text-txt-dim">No active instances</span>
+            <span className="text-[14px] text-txt-secondary">No active instances</span>
             <button type="button" onClick={onNewInstance} className={btnPrimary}>
               New instance
             </button>

@@ -9,8 +9,8 @@ const TONE_BY_KIND: Record<StatusKind, string> = {
   failed: "text-diff-removed",
   stopped: "text-diff-removed",
   completed: "text-diff-added",
-  working: "text-txt-dim",
-  idle: "text-txt-dim",
+  working: "text-txt-secondary",
+  idle: "text-txt-secondary",
 };
 
 describe("StatusLabel", () => {

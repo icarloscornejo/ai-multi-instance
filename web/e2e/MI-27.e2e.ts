@@ -268,3 +268,26 @@ for (const [name, sessionData] of Object.entries({
     expect(errors).toEqual([]);
   });
 }
+
+// text3 does not reach AA at small sizes, so no small text may use it. The amber findings are left
+// out on purpose: that color is still a design decision.
+const TEXT3: string[] = ["#86868b", "#7f7f86"];
+for (const theme of THEMES) {
+  test(`no small text is drawn in the dim color, ${theme}`, async ({ page }) => {
+    await page.addInitScript((stored: string) => localStorage.setItem("ccdash.theme", stored), theme);
+    await openApp(page);
+    const dimText = async (): Promise<string[]> => {
+      const { violations } = await new AxeBuilder({ page }).exclude(".xterm").withRules(["color-contrast"]).analyze();
+      return violations
+        .flatMap((violation) => violation.nodes)
+        .filter((node) => TEXT3.includes((node.any[0]?.data as { fgColor?: string } | undefined)?.fgColor ?? ""))
+        .map((node) => node.html);
+    };
+    await expect(page.getByRole("banner").getByText("boss")).toBeVisible();
+    expect(await dimText(), "terminal view").toEqual([]);
+    await showBoard(page);
+    expect(await dimText(), "board").toEqual([]);
+    await board(page).getByRole("button", { name: "History" }).click();
+    await expect(page.getByRole("region", { name: "History" })).toContainText("done-child");
+    expect(await dimText(), "history").toEqual([]);  });
+}

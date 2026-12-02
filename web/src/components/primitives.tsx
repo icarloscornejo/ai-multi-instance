@@ -84,7 +84,7 @@ export function StatusLabel({ kind, showDot = false }: { kind: StatusKind; showD
 }
 
 export function SectionHeader({ children }: { children: ReactNode }): ReactElement {
-  return <h3 className="text-[10px] font-semibold uppercase tracking-[.08em] text-txt-dim">{children}</h3>;
+  return <h3 className="text-[10px] font-semibold uppercase tracking-[.08em] text-txt-secondary">{children}</h3>;
 }
 
 // meterFraction only drives the bar (clamped to 0..1, 0 is valid); `value` is what is displayed.

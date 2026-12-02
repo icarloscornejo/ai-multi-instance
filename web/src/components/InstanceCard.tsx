@@ -113,7 +113,7 @@ export function InstanceCard({ instance, agentState, prEventsPending, prEventsPr
             {instance.model !== null ? ` · ${instance.model}` : ""}
             {instance.effort !== null ? ` · ${instance.effort}` : ""}
           </span>
-          {worktreeInfo !== null && <span className="truncate text-[11px] text-txt-dim">Worktree of {worktreeInfo.sourceName}</span>}
+          {worktreeInfo !== null && <span className="truncate text-[11px] text-txt-secondary">Worktree of {worktreeInfo.sourceName}</span>}
         </div>
       </div>
       {prBadge !== null && (

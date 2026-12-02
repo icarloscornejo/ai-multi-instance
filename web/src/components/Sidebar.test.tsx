@@ -79,7 +79,7 @@ describe("inspector sections", () => {
   it("shows the four V4 sections in order", () => {
     const markup: string = render("claude", claudeStatus, "idle");
     const positions: number[] = ["Session", "Location", "Provider status", "Actions"].map((title) =>
-      markup.indexOf(`<h3 class="text-[10px] font-semibold uppercase tracking-[.08em] text-txt-dim">${title}</h3>`),
+      markup.indexOf(`<h3 class="text-[10px] font-semibold uppercase tracking-[.08em] text-txt-secondary">${title}</h3>`),
     );
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((first, second) => first - second)).toEqual(positions);

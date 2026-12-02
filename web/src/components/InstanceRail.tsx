@@ -199,7 +199,7 @@ function CloseButton({ onClose }: { onClose: () => void }) {
         onClose();
       }}
       title="Close instance"
-      className="w-0 shrink-0 overflow-hidden text-[12px] leading-none text-txt-dim opacity-0 transition-[width,opacity] hover:text-diff-removed group-hover:w-[12px] group-hover:opacity-100 focus-visible:w-[12px] focus-visible:opacity-100"
+      className="w-0 shrink-0 overflow-hidden text-[12px] leading-none text-txt-secondary opacity-0 transition-[width,opacity] hover:text-diff-removed group-hover:w-[12px] group-hover:opacity-100 focus-visible:w-[12px] focus-visible:opacity-100"
     >
       ✕
     </button>
@@ -292,7 +292,7 @@ function ChildStatus({ agentState }: { agentState: AgentState | undefined }) {
     );
   }
   return (
-    <span className="inline-flex shrink-0 items-center gap-[6px] text-[11px] font-semibold text-txt-dim">
+    <span className="inline-flex shrink-0 items-center gap-[6px] text-[11px] font-semibold text-txt-secondary">
       <span data-dot="" aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
       Unknown
     </span>
@@ -513,7 +513,7 @@ export function InstanceRail({
               </span>
               <span
                 title={`${waiting} waiting`}
-                className={`shrink-0 text-[11px] font-semibold tabular-nums ${waiting > 0 ? "text-status-warn" : "text-txt-dim"}`}
+                className={`shrink-0 text-[11px] font-semibold tabular-nums ${waiting > 0 ? "text-status-warn" : "text-txt-secondary"}`}
               >
                 {waiting} waiting
               </span>
@@ -577,7 +577,7 @@ export function InstanceRail({
         className={`flex h-[37px] w-full shrink-0 items-center rounded-[9px] border px-[10px] text-left text-[13px] font-semibold ${rowTone(needsOpen, undefined)}`}
       >
         <span className="flex-1">Needs you</span>
-        <span className={`text-[11px] tabular-nums ${needCount > 0 ? "text-status-warn" : "text-txt-dim"}`}>{needCount}</span>
+        <span className={`text-[11px] tabular-nums ${needCount > 0 ? "text-status-warn" : "text-txt-secondary"}`}>{needCount}</span>
       </button>
 
       {/* One scroll for both sections; with no orchestrators the heading stays pinned above it. */}

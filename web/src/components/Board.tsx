@@ -41,7 +41,7 @@ function Card({ card, onOpen }: { card: BoardCard; onOpen: (instanceId: string) 
       <strong className="break-words text-[13px] text-txt-bright">{card.title}</strong>
       <span className="break-all text-[11px] text-txt-secondary">{card.repo}</span>
       <span className="flex flex-wrap items-center gap-x-[9px] text-[11px]">
-        <span className={`font-semibold ${tone === "text-txt-dim" ? "text-txt-secondary" : tone}`}>{card.word}</span>
+        <span className={`font-semibold ${tone}`}>{card.word}</span>
         <span className="font-mono text-txt-secondary">{cardTime(card)}</span>
         {card.cost !== null && <span className="font-mono text-txt-secondary">{card.cost}</span>}
       </span>

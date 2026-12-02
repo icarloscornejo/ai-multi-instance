@@ -37,7 +37,7 @@ export function ActionSheet({ title, actions, onClose }: ActionSheetProps) {
         <button
           type="button"
           onClick={onClose}
-          className="mt-[6px] border-t border-border px-[20px] py-[14px] text-left text-[14px] text-txt-dim hover:bg-raised"
+          className="mt-[6px] border-t border-border px-[20px] py-[14px] text-left text-[14px] text-txt-secondary hover:bg-raised"
         >
           Cancel
         </button>

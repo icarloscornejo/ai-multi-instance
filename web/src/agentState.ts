@@ -11,7 +11,7 @@ const LABELS: Record<AgentState, string> = {
 const TONES: Record<AgentState, string> = {
   waiting: "text-status-warn",
   working: "text-txt-secondary",
-  idle: "text-txt-dim",
+  idle: "text-txt-secondary",
 };
 
 export function agentStateLabel(state: AgentState | undefined): string {

@@ -12,7 +12,7 @@ interface PrEventsControlProps {
 // pause switch and status line. Only Claude agents in a real session can receive the paste.
 export function PrEventsControl({ instance, info, onUpdate, sizeClass }: PrEventsControlProps) {
   if (instance.shellOnly === true || instance.provider !== "claude") {
-    return <div className={`${sizeClass} text-txt-dimmer`}>Only available for Claude instances.</div>;
+    return <div className={`${sizeClass} text-txt-secondary`}>Only available for Claude instances.</div>;
   }
   const enabled: boolean = instance.prEvents?.enabled === true;
   const paused: boolean = instance.prEvents?.paused === true;

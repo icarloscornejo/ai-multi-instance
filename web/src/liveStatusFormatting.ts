@@ -67,12 +67,12 @@ export function upstreamFor(liveStatus: LiveStatus | null, displayedBranch: stri
 // "behind" and "gone" are only as fresh as the last fetch, there is no network here.
 export function formatUpstream(upstream: BranchUpstream): { text: string; colorClass: string } {
   if (upstream.state === "unpublished") return { text: "unpublished", colorClass: "text-status-warn" };
-  if (upstream.state === "gone") return { text: "remote gone", colorClass: "text-txt-dim" };
+  if (upstream.state === "gone") return { text: "remote gone", colorClass: "text-txt-secondary" };
   const parts: string[] = [];
   if (upstream.ahead > 0) parts.push(`↑${upstream.ahead}`);
   if (upstream.behind > 0) parts.push(`↓${upstream.behind}`);
-  if (parts.length === 0) return { text: "up to date", colorClass: "text-txt-dim" };
-  return { text: parts.join(" "), colorClass: upstream.ahead > 0 ? "text-status-warn" : "text-txt-dim" };
+  if (parts.length === 0) return { text: "up to date", colorClass: "text-txt-secondary" };
+  return { text: parts.join(" "), colorClass: upstream.ahead > 0 ? "text-status-warn" : "text-txt-secondary" };
 }
 
 // "!7" is GitLab's notation for a merge request, "#45" GitHub's for a pull request. The link is

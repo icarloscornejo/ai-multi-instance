@@ -120,7 +120,7 @@ function CopyButton({ value, title }: { value: string; title: string }) {
       onClick={() => void copy()}
       title={title}
       aria-label={title}
-      className="shrink-0 text-txt-dim hover:text-txt-secondary"
+      className="shrink-0 text-txt-secondary hover:text-txt-secondary"
     >
       {copied ? (
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -247,13 +247,13 @@ export function InspectorContent({
         {view.kind === "data" && !hasProviderRows && view.stale && view.updatedAgo !== null && (
           <div className="text-[11px] text-status-warn">Updated {view.updatedAgo}</div>
         )}
-        {view.kind === "loading" && <div className="text-[11px] text-txt-dimmer">Loading...</div>}
-        {view.kind === "empty" && <div className="text-[11px] leading-[1.5] text-txt-dimmer">{view.message}</div>}
+        {view.kind === "loading" && <div className="text-[11px] text-txt-secondary">Loading...</div>}
+        {view.kind === "empty" && <div className="text-[11px] leading-[1.5] text-txt-secondary">{view.message}</div>}
         {view.kind === "data" && view.unreachable && (
           <div className="text-[11px] leading-[1.5] text-status-warn">Dashboard unreachable, showing the last data received.</div>
         )}
         {view.kind === "data" && view.fromTranscript && (
-          <div className="text-[11px] leading-[1.5] text-txt-dimmer">
+          <div className="text-[11px] leading-[1.5] text-txt-secondary">
             Read from the agent's own files: it has not reported a statusline yet, so its cost is not available.
           </div>
         )}
@@ -281,7 +281,7 @@ export function InspectorContent({
           <CopyButton value={instance.locationPath} title="Copy location path" />
         </div>
         {worktreeInfo !== null && (
-          <div className="text-[11px] text-txt-dim">
+          <div className="text-[11px] text-txt-secondary">
             Worktree of {worktreeInfo.sourceName} ({worktreeInfo.branch})
           </div>
         )}
@@ -358,7 +358,7 @@ export function InspectorContent({
             {live.dayTotalUsd != null && <MetricRow label="Today" value={`$${live.dayTotalUsd.toFixed(2)}`} />}
           </div>
           {view.kind === "data" && view.updatedAgo !== null && (
-            <div className={`text-[11px] ${view.stale ? "text-status-warn" : "text-txt-dimmer"}`}>Updated {view.updatedAgo}</div>
+            <div className={`text-[11px] ${view.stale ? "text-status-warn" : "text-txt-secondary"}`}>Updated {view.updatedAgo}</div>
           )}
         </Section>
       )}
@@ -383,7 +383,7 @@ export function InspectorContent({
         >
           ↻ Restart session
         </button>
-        {restartBlocked !== null && <div className="px-[6px] text-[11px] text-txt-dimmer">{restartBlocked}</div>}
+        {restartBlocked !== null && <div className="px-[6px] text-[11px] text-txt-secondary">{restartBlocked}</div>}
         <button
           type="button"
           onClick={() => onDeleteRequest(instance)}

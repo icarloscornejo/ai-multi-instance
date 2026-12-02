@@ -53,17 +53,17 @@ describe("formatUpstream", () => {
   });
 
   it("says a vanished remote branch is gone, without alarm", () => {
-    expect(formatUpstream({ branch: "feat", state: "gone" })).toEqual({ text: "remote gone", colorClass: "text-txt-dim" });
+    expect(formatUpstream({ branch: "feat", state: "gone" })).toEqual({ text: "remote gone", colorClass: "text-txt-secondary"});
   });
 
   it("shows up to date when nothing is ahead or behind", () => {
-    expect(formatUpstream(tracking(0, 0))).toEqual({ text: "up to date", colorClass: "text-txt-dim" });
+    expect(formatUpstream(tracking(0, 0))).toEqual({ text: "up to date", colorClass: "text-txt-secondary"});
   });
 
   it("warns only when there are unpushed commits", () => {
     expect(formatUpstream(tracking(2, 0))).toEqual({ text: "↑2", colorClass: "text-status-warn" });
     expect(formatUpstream(tracking(2, 1))).toEqual({ text: "↑2 ↓1", colorClass: "text-status-warn" });
-    expect(formatUpstream(tracking(0, 3))).toEqual({ text: "↓3", colorClass: "text-txt-dim" });
+    expect(formatUpstream(tracking(0, 3))).toEqual({ text: "↓3", colorClass: "text-txt-secondary"});
   });
 });
 

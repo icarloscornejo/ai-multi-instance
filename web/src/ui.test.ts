@@ -11,8 +11,8 @@ describe("statusTone", () => {
   });
 
   it("keeps working and idle neutral", () => {
-    expect(statusTone("working")).toBe("text-txt-dim");
-    expect(statusTone("idle")).toBe("text-txt-dim");
+    expect(statusTone("working")).toBe("text-txt-secondary");
+    expect(statusTone("idle")).toBe("text-txt-secondary");
   });
 });
 
