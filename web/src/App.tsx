@@ -8,6 +8,8 @@ import { InstanceRail } from "./components/InstanceRail";
 import { MobileHome } from "./components/MobileHome";
 import { MobileKeyBar } from "./components/MobileKeyBar";
 import { MobileTerminalChrome } from "./components/MobileTerminalChrome";
+import { NeedsYou } from "./components/NeedsYou";
+import { isOpenOldestKey, listNeeds, type Need } from "./needsYou";
 import { NewInstanceModal } from "./components/NewInstanceModal";
 import { RequiredUpdateBanner } from "./components/RequiredUpdateBanner";
 import { RestartConfirmModal } from "./components/RestartConfirmModal";
@@ -189,7 +191,10 @@ export function App() {
     !isMobile && activeInstanceId !== null
   );
 
-  const agentStates = useAgentStates(instancesLoaded);
+  const { agentStates, agentEntries } = useAgentStates(instancesLoaded);
+  const needs: Need[] = listNeeds(agentEntries, instances);
+  // On mobile the open view owns a history entry, so Back closes it. Read here to survive a reload.
+  const [needsOpen, setNeedsOpen] = useState<boolean>(() => window.history.state?.needsOpen === true);
   const prEvents = usePrEvents(instancesLoaded);
 
   const updateRequired: boolean =
@@ -543,7 +548,8 @@ export function App() {
   // "home": that old behavior made Forward, after a Back out of a terminal, do nothing useful.
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
-      const state = event.state as { mobileScreen?: unknown; instanceId?: unknown } | null;
+      const state = event.state as { mobileScreen?: unknown; instanceId?: unknown; needsOpen?: unknown } | null;
+      setNeedsOpen(state?.needsOpen === true);
       if (state?.mobileScreen === "terminal") {
         setMobileScreen("terminal");
         if (typeof state.instanceId === "string") {
@@ -598,6 +604,51 @@ export function App() {
     [activeInstanceId]
   );
 
+  // The one way to go to a session (rail, Needs you, N, create): it also closes Needs you,
+  // even when the session picked is already the active one.
+  const openSession = useCallback(
+    (instanceId: string): void => {
+      setNeedsOpen(false);
+      if (isMobileRef.current) {
+        // The view's entry becomes the terminal's, so one Back from there lands on home.
+        if (window.history.state?.needsOpen === true) {
+          window.history.replaceState({ mobileScreen: "terminal", instanceId }, "");
+        }
+        enterMobileTerminal(instanceId);
+      } else {
+        setActiveInstanceId(instanceId);
+      }
+    },
+    [enterMobileTerminal]
+  );
+
+  const openMobileNeeds = (): void => {
+    window.history.pushState({ needsOpen: true }, "");
+    setNeedsOpen(true);
+  };
+
+  // Close and Escape consume the same entry Back would; popstate then closes the view.
+  const closeNeeds = (): void => {
+    if (window.history.state?.needsOpen === true) {
+      window.history.back();
+    } else {
+      setNeedsOpen(false);
+    }
+  };
+
+  const oldestNeedId: string | undefined = needs[0]?.instance.id;
+  const workspaceShown: boolean = !gateOpen && loadFailure === null && config?.configured === true && !settingsOpen;
+  useEffect(() => {
+    if (!workspaceShown || oldestNeedId === undefined) return;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (!isOpenOldestKey(event) || document.querySelector("[aria-modal]") !== null) return;
+      event.preventDefault();
+      openSession(oldestNeedId);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [workspaceShown, oldestNeedId, openSession]);
+
   // Instance ids created by THIS browser tab, read once by TerminalView (see its
   // awaitingAgentReady prop) to decide whether to show the boot overlay. Never removed: a
   // page reload resets this to empty anyway (the whole point - see App.tsx's own comment at
@@ -619,11 +670,7 @@ export function App() {
     );
     setAwaitingAgentReadyIds((previousIds) => new Set(previousIds).add(createdInstance.id));
     setIsNewInstanceModalOpen(false);
-    if (isMobile) {
-      enterMobileTerminal(createdInstance.id);
-    } else {
-      setActiveInstanceId(createdInstance.id);
-    }
+    openSession(createdInstance.id);
   };
 
   const updateInstance = useCallback((instanceId: string, payload: UpdateInstancePayload): void => {
@@ -777,7 +824,7 @@ export function App() {
           instance={activeInstance}
           instances={instances}
           onBack={closeMobileTerminal}
-          onSelectInstance={setActiveInstanceId}
+          onSelectInstance={openSession}
           onNewInstance={() => setIsNewInstanceModalOpen(true)}
           onUpdate={updateInstance}
           onCloseRequest={setDeleteRequest}
@@ -802,7 +849,10 @@ export function App() {
             updateRequired={updateRequired}
             countdownMs={countdownMs}
             applying={applying}
-            onSelect={setActiveInstanceId}
+            onSelect={openSession}
+            needCount={needs.length}
+            needsOpen={needsOpen}
+            onToggleNeeds={() => setNeedsOpen((open) => !open)}
             onRename={(instanceId, newLabel) => updateInstance(instanceId, { label: newLabel })}
             onReorder={reorderInstances}
             onAddClick={() => setIsNewInstanceModalOpen(true)}
@@ -821,7 +871,13 @@ export function App() {
             (MobileTerminalChrome) above the pool, so it doesn't need this. bg-terminal (not
             the app background) so that top margin reads as part of the terminal's own white
             surface instead of a gray strip borrowed from the app chrome behind it. */}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {/* Covers the column; the terminals stay mounted underneath. Above MobileHome (z-10). */}
+          {needsOpen && (
+            <div className="absolute inset-0 z-20 bg-app">
+              <NeedsYou needs={needs} onOpen={openSession} onClose={closeNeeds} />
+            </div>
+          )}
           {!isMobile && activeInstance !== undefined && (
             <WorkspaceHeader
               label={activeInstance.label}
@@ -857,7 +913,7 @@ export function App() {
                       }
                     }}
                     instance={instance}
-                    visible={instance.id === activeInstanceId}
+                    visible={instance.id === activeInstanceId && !needsOpen}
                     theme={theme}
                     focusOnVisible={!isMobile}
                     suppressAutoFocus={!isMobile && railEditingActive}
@@ -877,6 +933,8 @@ export function App() {
                   onNewInstance={() => setIsNewInstanceModalOpen(true)}
                   onSettingsClick={() => setSettingsOpen(true)}
                   onDeleteRequest={setDeleteRequest}
+                  needCount={needs.length}
+                  onNeedsClick={openMobileNeeds}
                 />
               </div>
             )}
@@ -886,7 +944,7 @@ export function App() {
         {/* Always a flex box so the inspector's own aside stretches to a bounded height and keeps
             its vertical scroll. The overlay starts under the 58 px header so the toggle stays
             reachable. */}
-        {!isMobile && activeInstance !== undefined && inspectorOpen && (
+        {!isMobile && activeInstance !== undefined && inspectorOpen && !needsOpen && (
           <div
             className={`flex min-h-0 ${isNarrowDesktop ? "absolute bottom-0 right-0 top-[58px] z-20 shadow-modal" : ""}`}
           >
@@ -905,7 +963,7 @@ export function App() {
         )}
       </div>
 
-      {isMobile && mobileScreen === "terminal" && activeInstance !== undefined && (
+      {isMobile && mobileScreen === "terminal" && activeInstance !== undefined && !needsOpen && (
         <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToActiveTerminal} />
       )}
 

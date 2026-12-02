@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { AgentState } from "../types";
+import type { AgentState, AgentStatesResponse } from "../types";
 
 const AGENT_STATES_POLL_MS = 2_000;
 // A hung request must not hold the single in-flight slot forever.
@@ -8,8 +8,8 @@ const AGENT_STATES_TIMEOUT_MS = 10_000;
 
 // Polls the batch endpoint while the tab is visible. A failed poll keeps the last map, since
 // a blip should not make every badge flicker away.
-export function useAgentStates(enabled: boolean): Record<string, AgentState> {
-  const [agentStates, setAgentStates] = useState<Record<string, AgentState>>({});
+export function useAgentStates(enabled: boolean): { agentStates: Record<string, AgentState>; agentEntries: AgentStatesResponse } {
+  const [agentEntries, setAgentEntries] = useState<AgentStatesResponse>({});
   const inFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -28,11 +28,7 @@ export function useAgentStates(enabled: boolean): Record<string, AgentState> {
           if (cancelled) {
             return;
           }
-          const nextStates: Record<string, AgentState> = {};
-          for (const [instanceId, entry] of Object.entries(entries)) {
-            nextStates[instanceId] = entry.state;
-          }
-          setAgentStates(nextStates);
+          setAgentEntries(entries);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -47,5 +43,8 @@ export function useAgentStates(enabled: boolean): Record<string, AgentState> {
     };
   }, [enabled]);
 
-  return agentStates;
+  const agentStates: Record<string, AgentState> = Object.fromEntries(
+    Object.entries(agentEntries).map(([instanceId, entry]) => [instanceId, entry.state]),
+  );
+  return { agentStates, agentEntries };
 }

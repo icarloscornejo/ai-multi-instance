@@ -55,6 +55,8 @@ vi.mock("./terminal", () => ({
 // Closing an instance removes its data files: never under the real home.
 vi.mock("./sessionData", () => ({ readSessionData: vi.fn(), removeSessionData: vi.fn(async () => undefined) }));
 vi.mock("./tmux", () => ({
+  capturePane: vi.fn(),
+  getOriginalPaneId: vi.fn(),
   getOriginalPanePid: vi.fn(),
   getPaneCurrentPath: vi.fn(),
   getSessionPresence: vi.fn(),
@@ -131,7 +133,7 @@ import { resolveGithubToken } from "./githubToken";
 import { loadState, saveState, updateState } from "./store";
 import { pathExists } from "./paths";
 import { initializeInstanceSession } from "./terminal";
-import { getPaneCurrentPath, getSessionPresence, killSession } from "./tmux";
+import { capturePane, getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession } from "./tmux";
 import { branchUpstream, currentBranch, GitError, runGit } from "./git";
 import { resolveLiveStatus } from "./liveStatus";
 import { reviewRequestFor } from "./reviewRequests";
@@ -1121,7 +1123,33 @@ describe("GET /instances/agent-states", () => {
     const response = await fetch(`${baseUrl}/instances/agent-states`);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ aaa111: { state: "waiting", updatedAt: "2026-11-02T10:00:00Z" } });
+    expect(await response.json()).toEqual({
+      aaa111: { state: "waiting", updatedAt: "2026-11-02T10:00:00Z", needSince: "2026-11-02T10:00:00Z" },
+    });
+  });
+
+  it("serves the last conversation lines of the original pane", async () => {
+    vi.mocked(getOriginalPaneId).mockResolvedValue("%7");
+    vi.mocked(capturePane).mockResolvedValue("Do you want to proceed?\n\n");
+
+    const response = await fetch(`${baseUrl}/instances/aaa111/terminal-tail`);
+
+    expect(await response.json()).toEqual({ lines: ["Do you want to proceed?"] });
+    expect(getOriginalPaneId).toHaveBeenCalledWith("ccdash-aaa111");
+    expect(capturePane).toHaveBeenCalledWith("%7", 60);
+  });
+
+  it("answers 404 for the tail of an unknown instance", async () => {
+    expect((await fetch(`${baseUrl}/instances/nope/terminal-tail`)).status).toBe(404);
+  });
+
+  it("answers no lines when tmux fails", async () => {
+    vi.mocked(getOriginalPaneId).mockRejectedValue(new Error("no session"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const response = await fetch(`${baseUrl}/instances/aaa111/terminal-tail`);
+
+    expect(await response.json()).toEqual({ lines: [] });
   });
 
   it("probes only the instances that have a valid state file", async () => {

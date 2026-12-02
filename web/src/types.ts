@@ -186,7 +186,8 @@ export interface RestartResult {
   commandSource: "process" | "instance" | "hint";
 }
 
-export type AgentStatesResponse = Record<string, { state: AgentState; updatedAt: string }>;
+// needSince: waiting since, or when an idle child crossed its parent's threshold (stalled).
+export type AgentStatesResponse = Record<string, { state: AgentState; updatedAt: string; needSince?: string }>;
 
 export interface LiveStatus {
   available: boolean;

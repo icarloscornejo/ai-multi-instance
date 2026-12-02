@@ -75,13 +75,24 @@ fi
 session_id=$(printf '%s' "$input" | jq -r '(.session_id // "") | if type == "string" then . else "" end' 2>/dev/null)
 tmp_file=$(mktemp "$cache_dir/.state.XXXXXX") || { log_failure "$event_name" "mktemp failed"; tmp_file=""; exit 0; }
 
+# updatedAt moves on every event; since stays while the same session repeats the same state, so
+# it dates when a wait or an idle stretch began.
+previous_since=$(jq -r \
+  --arg state "$action" \
+  --arg sessionId "$session_id" \
+  --arg paneJobPid "$AI_PANE_JOB_PID" \
+  'if .state == $state and .sessionId == $sessionId and .paneJobPid == ($paneJobPid | tonumber? // null)
+   then .since // "" else "" end' "$state_file" 2>/dev/null)
+
 if jq -n \
   --arg state "$action" \
   --arg sessionId "$session_id" \
   --arg paneJobPid "$AI_PANE_JOB_PID" \
   --arg event "$event_name" \
   --arg updatedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  '{state: $state, sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event, updatedAt: $updatedAt}' > "$tmp_file" \
+  --arg since "$previous_since" \
+  '{state: $state, sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event, updatedAt: $updatedAt,
+    since: (if $since == "" then $updatedAt else $since end)}' > "$tmp_file" \
   && mv "$tmp_file" "$state_file"; then
   tmp_file=""
 else

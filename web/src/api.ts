@@ -86,6 +86,9 @@ export const api = {
   getAgentStates: (signal?: AbortSignal): Promise<AgentStatesResponse> =>
     requestJson("/api/instances/agent-states", { signal }),
 
+  getTerminalTail: (instanceId: string, signal?: AbortSignal): Promise<{ lines: string[] }> =>
+    requestJson(`/api/instances/${instanceId}/terminal-tail`, { signal }),
+
   getPrEvents: (signal?: AbortSignal): Promise<PrEventsResponse> =>
     requestJson("/api/instances/pr-events", { signal }),
 

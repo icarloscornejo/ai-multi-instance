@@ -143,6 +143,56 @@ describe("agent state hook script: event mapping", () => {
   });
 });
 
+describe("agent state hook script: since", () => {
+  // Seeded with an old time: two runs within one second would otherwise pass vacuously.
+  const OLD = "2020-01-01T00:00:00Z";
+  const seed = async (overrides: Record<string, unknown>): Promise<void> => {
+    await fs.mkdir(cacheDirectory(), { recursive: true });
+    const previous = { state: "waiting", sessionId: "s", paneJobPid: null, event: "PermissionRequest", updatedAt: OLD, since: OLD };
+    await fs.writeFile(stateFile(), JSON.stringify({ ...previous, ...overrides }));
+  };
+
+  it("keeps it while the state repeats", async () => {
+    await seed({});
+    runHook(JSON.stringify({ hook_event_name: "Notification", notification_type: "permission_prompt", session_id: "s" }));
+
+    const written = await readState();
+    expect(written?.since).toBe(OLD);
+    expect(written?.updatedAt).not.toBe(OLD);
+  });
+
+  it.each([
+    ["the state changed", { state: "working" }],
+    ["the session changed", { sessionId: "other" }],
+    ["the pane job changed", { paneJobPid: 123 }],
+    ["the previous file has no since", { since: undefined }],
+  ])("restarts it when %s", async (_name, previous) => {
+    await seed(previous);
+    runHook(JSON.stringify({ hook_event_name: "PermissionRequest", session_id: "s" }));
+
+    const written = await readState();
+    expect(written?.since).toBe(written?.updatedAt);
+  });
+
+  it("restarts it after flapping back to the same state", async () => {
+    await seed({});
+    runHook(JSON.stringify({ hook_event_name: "PostToolUse", session_id: "s" }));
+    runHook(JSON.stringify({ hook_event_name: "PermissionRequest", session_id: "s" }));
+
+    expect((await readState())?.since).not.toBe(OLD);
+  });
+
+  it("still writes the state over a corrupt previous file", async () => {
+    await fs.mkdir(cacheDirectory(), { recursive: true });
+    await fs.writeFile(stateFile(), "{not json");
+    runHook(JSON.stringify({ hook_event_name: "Stop", session_id: "s" }));
+
+    const written = await readState();
+    expect(written?.state).toBe("idle");
+    expect(written?.since).toBe(written?.updatedAt);
+  });
+});
+
 describe("agent state hook script: never blocks or breaks the agent", () => {
   it.each([
     ["empty stdin", ""],
@@ -208,7 +258,7 @@ describe("agent state hook script: never blocks or breaks the agent", () => {
     expect(stdout).toBe("");
     const written = await readState();
     expect(written).toMatchObject({ state: "waiting" });
-    expect(Object.keys(written ?? {}).sort()).toEqual(["event", "paneJobPid", "sessionId", "state", "updatedAt"]);
+    expect(Object.keys(written ?? {}).sort()).toEqual(["event", "paneJobPid", "sessionId", "since", "state", "updatedAt"]);
   });
 
   it("never stores prompt text in any file of the cache directory, log included", async () => {

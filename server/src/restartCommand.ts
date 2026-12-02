@@ -3,6 +3,7 @@ import { quoteForShell } from "./providers";
 
 // Pure helpers for restarting a Claude session: nothing here does I/O, and nothing returns
 // raw screen text or the command line, which can carry the settings JSON and env values.
+// The one exception is conversationTail, which returns screen text for Needs you.
 
 export type ScreenMode = "default" | "accept-edits" | "plan" | "bypass" | "auto" | "unknown";
 
@@ -174,6 +175,16 @@ function screenWindow(paneText: string): ScreenWindow | null {
   });
   if (borders.length < 2) return null;
   return { lines, topBorder: borders[borders.length - 2], bottomBorder: borders[borders.length - 1] };
+}
+
+// The last lines of the conversation: the input box and everything under it is chrome.
+export function conversationTail(paneText: string, count: number): string[] {
+  const text: string = stripAnsi(paneText);
+  const window = screenWindow(text);
+  // A question dialog also draws rules: cut only at a real prompt, never at a numbered option.
+  const isInputBox: boolean = window !== null && /^\s*[❯>](?!\s*\d+\.)(\s|$)/.test(window.lines[window.topBorder + 1] ?? "");
+  const lines: string[] = window && isInputBox ? window.lines.slice(0, window.topBorder) : text.split("\n");
+  return lines.map((line) => line.trimEnd()).filter((line) => line !== "").slice(-count);
 }
 
 export function isPromptEmpty(paneText: string): boolean {

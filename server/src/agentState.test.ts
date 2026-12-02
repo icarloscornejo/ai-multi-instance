@@ -79,6 +79,7 @@ describe("resolveAgentStates", () => {
     });
 
     expect(result).toEqual({ aaaa1111: { state: "working", updatedAt: "2026-11-02T10:00:00Z" } });
+    expect(result.aaaa1111.needSince).toBeUndefined();
   });
 
   it.each([
@@ -131,6 +132,54 @@ describe("resolveAgentStates", () => {
 
     expect(result).toEqual({});
     expect(readState.mock.calls.map((call) => call[0])).toEqual(["aaaa1111"]);
+  });
+
+  it("reports when a waiting need started from since, falling back to updatedAt", async () => {
+    const files: Record<string, string> = {
+      aaaa1111: stateFile({ since: "2026-11-02T09:50:00Z" }),
+      bbbb2222: stateFile({ since: "not a date" }),
+    };
+    const result = await resolveAgentStates([instance("aaaa1111"), instance("bbbb2222")], {
+      readState: async (id: string) => files[id],
+      findAgent: async () => agentOf(4242),
+    });
+
+    expect(result.aaaa1111.needSince).toBe("2026-11-02T09:50:00Z");
+    expect(result.bbbb2222.needSince).toBe("2026-11-02T10:00:00Z");
+  });
+
+  const SINCE = "2026-11-02T10:00:00Z";
+  const orchestrator = instance("0rch0000", { orchestrator: { config: { idleThresholdMinutes: 5, historyRetentionDays: 30 } } });
+  const idleEntry = async (target: InstanceRecord, minutesLater: number, extraMs: number = 0) => {
+    const result = await resolveAgentStates(
+      [orchestrator, target],
+      { readState: async () => stateFile({ state: "idle", since: SINCE }), findAgent: async () => agentOf(4242) },
+      Date.parse(SINCE) + minutesLater * 60_000 + extraMs
+    );
+    return result[target.id];
+  };
+
+  it.each([
+    ["below the threshold", 4, 0],
+    ["exactly at the threshold", 5, 0],
+  ])("does not stall an idle child %s", async (_name, minutes, extraMs) => {
+    expect((await idleEntry(instance("c1", { parentId: "0rch0000" }), minutes, extraMs)).needSince).toBeUndefined();
+  });
+
+  it("stalls an idle child past its parent's threshold, dated at the crossing, and keeps it idle", async () => {
+    expect(await idleEntry(instance("c1", { parentId: "0rch0000" }), 5, 1)).toMatchObject({
+      state: "idle",
+      needSince: "2026-11-02T10:05:00.000Z",
+    });
+  });
+
+  it.each([
+    ["a standalone instance", instance("solo")],
+    ["the orchestrator itself", orchestrator],
+    ["a child of an unknown parent", instance("c2", { parentId: "gone" })],
+    ["a child of a plain instance", instance("c3", { parentId: "c3" })],
+  ])("never stalls %s", async (_name, target) => {
+    expect((await idleEntry(target, 600)).needSince).toBeUndefined();
   });
 
   it("returns an empty map for no instances", async () => {

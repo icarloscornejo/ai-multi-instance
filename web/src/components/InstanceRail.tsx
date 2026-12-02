@@ -69,6 +69,9 @@ interface InstanceRailProps {
   // selecting-then-double-clicking an inactive row doesn't lose the rename input to the
   // newly-visible terminal (see TerminalView's suppressAutoFocus prop for the full story).
   onEditingChange: (isEditing: boolean) => void;
+  needCount: number;
+  needsOpen: boolean;
+  onToggleNeeds: () => void;
 }
 
 interface RailRowProps {
@@ -318,6 +321,9 @@ export function InstanceRail({
   theme,
   onToggleTheme,
   onEditingChange,
+  needCount,
+  needsOpen,
+  onToggleNeeds,
 }: InstanceRailProps) {
   const [editingInstanceId, setEditingInstanceId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState<string>("");
@@ -552,6 +558,18 @@ export function InstanceRail({
         </span>
         Multi-Instance
       </div>
+
+      {/* Outside the scroll area, so neither scrolling nor a filter can hide it. */}
+      <button
+        type="button"
+        onClick={onToggleNeeds}
+        aria-pressed={needsOpen}
+        aria-label={`Needs you, ${needCount} sessions`}
+        className={`flex h-[37px] w-full shrink-0 items-center rounded-[9px] border px-[10px] text-left text-[13px] font-semibold ${rowTone(needsOpen, undefined)}`}
+      >
+        <span className="flex-1">Needs you</span>
+        <span className={`text-[11px] tabular-nums ${needCount > 0 ? "text-status-warn" : "text-txt-dim"}`}>{needCount}</span>
+      </button>
 
       {/* One scroll for both sections; with no orchestrators the heading stays pinned above it. */}
       {groups.length === 0 && <RailLabel>Instances</RailLabel>}

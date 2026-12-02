@@ -43,7 +43,8 @@ import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
 import { PASTED_IMAGE_EXTENSIONS, savePastedImage } from "./pastedImages";
 import { loadState, updateState } from "./store";
-import { getPaneCurrentPath, getSessionPresence, killSession, signalChannel } from "./tmux";
+import { capturePane, getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, signalChannel } from "./tmux";
+import { conversationTail } from "./restartCommand";
 import {
   branchUpstream,
   currentBranch,
@@ -1205,6 +1206,25 @@ apiRouter.get(
   wrapAsync(async (_request, response) => {
     const state: DashboardState = await loadState();
     response.json(await resolveAgentStates(state.instances, { readState: readAgentStateFile, findAgent: probePaneAgent }));
+  })
+);
+
+// Needs you shows these under each session. Nothing of the screen is stored or logged.
+apiRouter.get(
+  "/instances/:id/terminal-tail",
+  wrapAsync(async (request, response) => {
+    const instance = (await loadState()).instances.find((candidate) => candidate.id === request.params.id);
+    if (instance === undefined) {
+      response.status(404).json({ error: "Instance not found." });
+      return;
+    }
+    try {
+      const paneText: string = await capturePane(await getOriginalPaneId(instance.tmuxSession), 60);
+      response.json({ lines: conversationTail(paneText, 6) });
+    } catch (error) {
+      console.error(`[server] could not read the terminal of ${instance.id}: ${(error as Error).message}`);
+      response.json({ lines: [] });
+    }
   })
 );
 

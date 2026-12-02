@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { quoteForShell } from "./providers";
 import {
   buildRestartCommand,
+  conversationTail,
   currentMode,
   isAutoModeOn,
   isPromptEmpty,
@@ -282,6 +283,29 @@ function screen(
 }
 
 const STATUSLINE = ["  statusline line one", "  statusline line two", "  statusline line three"];
+
+describe("conversationTail", () => {
+  const above = ["one", "", "two", "\u001b[32mthree\u001b[0m"];
+
+  it.each([[[]], [STATUSLINE]])("drops the input box, footer and statusline %#", (extraFooter) => {
+    expect(conversationTail(screen("default", { above, extraFooter }), 2)).toEqual(["two", "three"]);
+  });
+
+  it("finds the box when the rules carry color codes", () => {
+    const colored = `\u001b[2m${RULE}\u001b[0m`;
+    expect(conversationTail([...above, colored, "❯ ", colored, "  ? for shortcuts"].join("\n"), 6)).toEqual(["one", "two", "three"]);
+  });
+
+  it("keeps a question dialog drawn between rules", () => {
+    const dialog = [RULE, "Which one?", "❯ 1. First", "  2. Second", RULE, "  Chat about this"].join("\n");
+    expect(conversationTail(dialog, 6)).toContain("Which one?");
+    expect(conversationTail([RULE, "❯ 1. Yes", "  2. No", RULE].join("\n"), 6)).toContain("❯ 1. Yes");
+  });
+
+  it("keeps the last non-blank lines when there is no box", () => {
+    expect(conversationTail("Do you want to proceed?\n❯ 1. Yes\n\n  2. No\n\n", 6)).toEqual(["Do you want to proceed?", "❯ 1. Yes", "  2. No"]);
+  });
+});
 
 describe("screen helpers", () => {
   it.each(["default", "accept-edits", "plan", "bypass", "auto"] as ScreenMode[])("currentMode reads %s from the footer", (mode) => {

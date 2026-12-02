@@ -45,6 +45,9 @@ function renderRail(instances: Instance[] = [INSTANCE], agentStates: Record<stri
       theme="light"
       onToggleTheme={noop}
       onEditingChange={noop}
+      needCount={3}
+      needsOpen={false}
+      onToggleNeeds={noop}
     />,
   );
 }
@@ -76,9 +79,15 @@ describe("InstanceRail shell", () => {
 
   it("shows no orchestration entries without an orchestrator", () => {
     const markup: string = renderRail();
-    for (const unwanted of ["Needs you", "Orchestrators", "History"]) {
+    for (const unwanted of ["Orchestrators", "History"]) {
       expect(markup).not.toContain(unwanted);
     }
+  });
+
+  it("always offers Needs you with its count, above the instances", () => {
+    const markup: string = renderRail();
+    expect(markup).toContain('aria-label="Needs you, 3 sessions"');
+    expect(markup.indexOf("Needs you")).toBeLessThan(markup.indexOf(">Instances<"));
   });
 });
 

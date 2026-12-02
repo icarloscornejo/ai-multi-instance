@@ -13,6 +13,8 @@ interface MobileHomeProps {
   onNewInstance: () => void;
   onSettingsClick: () => void;
   onDeleteRequest: (instance: Instance) => void;
+  needCount: number;
+  onNeedsClick: () => void;
 }
 
 export function MobileHome({
@@ -23,6 +25,8 @@ export function MobileHome({
   onNewInstance,
   onSettingsClick,
   onDeleteRequest,
+  needCount,
+  onNeedsClick,
 }: MobileHomeProps) {
   const [longPressedInstance, setLongPressedInstance] = useState<Instance | null>(null);
 
@@ -30,6 +34,15 @@ export function MobileHome({
     <div className="flex h-full flex-col">
       <header className="flex h-[64px] shrink-0 items-center gap-[8px] px-[20px]">
         <span className="flex-1 truncate text-[20px] font-bold tracking-[-.03em] text-txt-bright">AI Multi-Instance</span>
+        <button
+          type="button"
+          onClick={onNeedsClick}
+          aria-label={`Needs you, ${needCount} sessions`}
+          className="flex h-[38px] shrink-0 items-center gap-[6px] rounded-md bg-raised px-[10px] text-[12px] font-semibold text-txt-secondary"
+        >
+          Needs you
+          <span className={needCount > 0 ? "text-status-warn" : "text-txt-dim"}>{needCount}</span>
+        </button>
         <button
           type="button"
           onClick={onSettingsClick}

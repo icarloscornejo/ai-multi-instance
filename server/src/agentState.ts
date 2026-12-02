@@ -12,11 +12,16 @@ export interface ParsedAgentStateFile {
   // Optional so hand-built fixtures stay valid; the parser always sets it.
   sessionId?: string | null;
   updatedAt: string;
+  // When this state began. Files written before the hook recorded it fall back to updatedAt.
+  since?: string;
 }
 
 export interface AgentStateEntry {
   state: AgentState;
   updatedAt: string;
+  // Present when the session needs the person: since when it waits, or when an idle child
+  // crossed its parent's threshold. An idle entry with it is stalled; the state stays idle.
+  needSince?: string;
 }
 
 export interface AgentStateDeps {
@@ -36,11 +41,33 @@ export function parseAgentStateFile(raw: string): ParsedAgentStateFile | null {
     return null;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const { state, paneJobPid, updatedAt, sessionId } = parsed as Record<string, unknown>;
+  const { state, paneJobPid, updatedAt, sessionId, since } = parsed as Record<string, unknown>;
   if (typeof state !== "string" || !AGENT_STATES.includes(state)) return null;
   if (typeof paneJobPid !== "number" || !Number.isFinite(paneJobPid)) return null;
   if (typeof updatedAt !== "string" || Number.isNaN(Date.parse(updatedAt))) return null;
-  return { state: state as AgentState, paneJobPid, sessionId: typeof sessionId === "string" ? sessionId : null, updatedAt };
+  return {
+    state: state as AgentState,
+    paneJobPid,
+    sessionId: typeof sessionId === "string" ? sessionId : null,
+    updatedAt,
+    since: typeof since === "string" && !Number.isNaN(Date.parse(since)) ? since : updatedAt,
+  };
+}
+
+// Only children go stalled, on their orchestrator's threshold.
+function needSinceFor(
+  instance: InstanceRecord,
+  instances: InstanceRecord[],
+  state: AgentState,
+  since: string,
+  nowMs: number
+): string | undefined {
+  if (state === "waiting") return since;
+  if (state !== "idle") return undefined;
+  const config = instances.find((candidate) => candidate.id === instance.parentId)?.orchestrator?.config;
+  if (config === undefined) return undefined;
+  const crossedMs: number = Date.parse(since) + config.idleThresholdMinutes * 60_000;
+  return nowMs > crossedMs ? new Date(crossedMs).toISOString() : undefined;
 }
 
 // A missing file is the normal "no state yet"; anything else is a real fault worth a log line.
@@ -67,7 +94,8 @@ export async function probePaneAgent(instance: InstanceRecord, options: { bypass
 // tmux and ps call per instance.
 export async function resolveAgentStates(
   instances: InstanceRecord[],
-  deps: AgentStateDeps
+  deps: AgentStateDeps,
+  nowMs: number = Date.now()
 ): Promise<Record<string, AgentStateEntry>> {
   const resolved: Record<string, AgentStateEntry> = {};
   await Promise.all(
@@ -78,7 +106,8 @@ export async function resolveAgentStates(
       if (parsed === null) return;
       const agent: PaneAgent = await deps.findAgent(instance);
       if (agent.kind !== "agent" || agent.provider !== "claude" || agent.paneJobPid !== parsed.paneJobPid) return;
-      resolved[instance.id] = { state: parsed.state, updatedAt: parsed.updatedAt };
+      const needSince: string | undefined = needSinceFor(instance, instances, parsed.state, parsed.since ?? parsed.updatedAt, nowMs);
+      resolved[instance.id] = { state: parsed.state, updatedAt: parsed.updatedAt, ...(needSince !== undefined && { needSince }) };
     })
   );
   return resolved;
