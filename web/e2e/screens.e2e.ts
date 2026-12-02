@@ -130,8 +130,9 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
       await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Locations" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
-      // Appearance is a Settings-only section.
+      // Appearance and Notifications are Settings-only sections.
       await expect(page.getByRole("group", { name: "Appearance" })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(0);
     },
   },
   "mobile-settings-sheet": {
@@ -149,6 +150,10 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
   settings: {
     scenario: "app",
     applies: () => true,
+    // A fixed permission, so the Notifications text never depends on the browser build.
+    prepare: async (page) => {
+      await page.addInitScript(() => Object.defineProperty(Notification, "permission", { get: () => "default" }));
+    },
     open: async (page, _stub, width) => {
       await waitForMainLoaded(page);
       await Promise.all([
@@ -160,10 +165,9 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
       await expect(appearance.getByRole("button", { name: "Light" })).toBeVisible();
       await expect(appearance.getByRole("button", { name: "Dark" })).toBeVisible();
       await expect(appearance.getByRole("button", { name: "System" })).toBeVisible();
-      // Guards that already hold before the restyle: helper keys are mobile-only, there is no
-      // Notifications section, and the ai.local-only Access section is absent on this host.
+      // Helper keys are mobile-only and the ai.local-only Access section is absent on this host.
       await expect(page.getByRole("heading", { name: "Helper keys" })).toHaveCount(isMobileWidth(width) ? 1 : 0);
-      await expect(page.getByText("Notifications")).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(1);
       await expect(page.getByRole("heading", { name: "Access" })).toHaveCount(0);
     },
   },

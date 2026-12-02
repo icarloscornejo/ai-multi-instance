@@ -24,6 +24,8 @@ import { getHostInspectorVisible, setHostInspectorVisible } from "./hostPrefs";
 import { WorkspaceHeader } from "./components/WorkspaceHeader";
 import { useLiveStatus } from "./hooks/useLiveStatus";
 import { useAgentStates } from "./hooks/useAgentStates";
+import { useNotifications } from "./hooks/useNotifications";
+import { notificationsActive } from "./notifications";
 import { usePrEvents } from "./hooks/usePrEvents";
 import { useVisualViewport } from "./hooks/useVisualViewport";
 import { useWakeLock } from "./hooks/useWakeLock";
@@ -192,7 +194,9 @@ export function App() {
     !isMobile && activeInstanceId !== null
   );
 
-  const { agentStates, agentEntries } = useAgentStates(instancesLoaded);
+  // A hidden tab keeps polling only to notify, and never behind the password gate.
+  const pollWhileHidden = useCallback((): boolean => !gateOpenRef.current && notificationsActive(), []);
+  const { agentStates, agentEntries, loaded: agentStatesLoaded } = useAgentStates(instancesLoaded, pollWhileHidden);
   const needs: Need[] = listNeeds(agentEntries, instances);
   // The view covering the terminals. On mobile it owns a browser history entry, so Back closes it.
   // Read here to survive a reload.
@@ -325,7 +329,7 @@ export function App() {
   const refreshInstances = useCallback((): void => {
     if (
       !instancesLoadedRef.current ||
-      document.hidden ||
+      (document.hidden && (gateOpenRef.current || !notificationsActive())) ||
       refreshInFlightRef.current ||
       pendingMutationsRef.current > 0
     ) {
@@ -622,6 +626,17 @@ export function App() {
       }
     },
     [enterMobileTerminal]
+  );
+
+  // A click never closes Settings or Update (unsaved edits, an apply in progress): the session is
+  // selected underneath. One that closed meanwhile is ignored.
+  useNotifications(
+    instancesLoaded && !gateOpen && loadFailure === null && config?.configured === true,
+    agentStatesLoaded,
+    needs,
+    (instanceId) => {
+      if (instancesRef.current.some((candidate) => candidate.id === instanceId)) openSession(instanceId);
+    },
   );
 
   const openMobileView = (opened: "needs" | "history"): void => {

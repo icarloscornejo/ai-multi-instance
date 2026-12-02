@@ -18,6 +18,7 @@ import { CSS } from "@dnd-kit/utilities";
 import QRCode from "qrcode";
 import { api, ApiError } from "../api";
 import { useModalEscapeStack } from "./Modal";
+import { NotificationsSection } from "./NotificationsSection";
 import { copyText } from "./Sidebar";
 import { SegmentedControl } from "./primitives";
 import { PROVIDER_OPTIONS } from "../providerOptions";
@@ -1003,6 +1004,8 @@ export function SetupScreen({
                 </div>
               </section>
             )}
+
+            {onClose !== undefined && <NotificationsSection panelClassName={PANEL_CLASS_NAME} />}
 
             {showAccess && (
               <section className="flex flex-col gap-[10px]">

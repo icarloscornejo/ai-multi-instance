@@ -6,11 +6,17 @@ const AGENT_STATES_POLL_MS = 2_000;
 // A hung request must not hold the single in-flight slot forever.
 const AGENT_STATES_TIMEOUT_MS = 10_000;
 
-// Polls the batch endpoint while the tab is visible. A failed poll keeps the last map, since
-// a blip should not make every badge flicker away.
-export function useAgentStates(enabled: boolean): { agentStates: Record<string, AgentState>; agentEntries: AgentStatesResponse } {
+// Polls the batch endpoint while the tab is visible, or hidden when pollHidden says so (asked on
+// every tick). A failed poll keeps the last map, since a blip should not make every badge flicker away.
+export function useAgentStates(
+  enabled: boolean,
+  pollHidden: () => boolean,
+): { agentStates: Record<string, AgentState>; agentEntries: AgentStatesResponse; loaded: boolean } {
   const [agentEntries, setAgentEntries] = useState<AgentStatesResponse>({});
+  const [loaded, setLoaded] = useState<boolean>(false);
   const inFlightRef = useRef<boolean>(false);
+  const pollHiddenRef = useRef(pollHidden);
+  pollHiddenRef.current = pollHidden;
 
   useEffect(() => {
     if (!enabled) {
@@ -18,7 +24,7 @@ export function useAgentStates(enabled: boolean): { agentStates: Record<string, 
     }
     let cancelled: boolean = false;
     const refresh = (): void => {
-      if (document.hidden || inFlightRef.current) {
+      if ((document.hidden && !pollHiddenRef.current()) || inFlightRef.current) {
         return;
       }
       inFlightRef.current = true;
@@ -29,6 +35,7 @@ export function useAgentStates(enabled: boolean): { agentStates: Record<string, 
             return;
           }
           setAgentEntries(entries);
+          setLoaded(true);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -46,5 +53,5 @@ export function useAgentStates(enabled: boolean): { agentStates: Record<string, 
   const agentStates: Record<string, AgentState> = Object.fromEntries(
     Object.entries(agentEntries).map(([instanceId, entry]) => [instanceId, entry.state]),
   );
-  return { agentStates, agentEntries };
+  return { agentStates, agentEntries, loaded };
 }
