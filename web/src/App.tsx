@@ -1151,6 +1151,7 @@ export function App() {
                   onNewInstance={() => setIsNewInstanceModalOpen(true)}
                   onSettingsClick={() => setSettingsOpen(true)}
                   onDeleteRequest={setDeleteRequest}
+                  needs={needs}
                   needCount={needs.length}
                   onNeedsClick={() => openMobileView("needs")}
                   onHistoryClick={() => openMobileView("history")}

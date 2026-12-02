@@ -189,8 +189,7 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
 
 // Every home card has loaded its branch (all five) and its cost (the four with an agent).
 async function waitForCardData(page: Page): Promise<void> {
-  await expect(page.getByText("feature/checkout")).toHaveCount(INSTANCES.length);
-  await expect(page.getByText("$1.32")).toHaveCount(INSTANCES.length - 1);
+  await expect(page.getByRole("button", { name: /(Claude Code|Codex|Cursor|Custom) · / })).toHaveCount(INSTANCES.length);
 }
 
 async function openMobileSettingsSheet(page: Page, stub: SocketStub): Promise<void> {
@@ -448,7 +447,7 @@ async function sizeOf(locator: ReturnType<Page["locator"]>): Promise<{ x: number
 
 for (const viewport of PHONE_VIEWPORTS) {
   test.describe(`phone behavior ${viewport.width}x${viewport.height}`, () => {
-    test("home cards are tall enough, show cost and branch, waiting first", async ({ page }) => {
+    test("home cards are tall enough, show provider and repo, waiting first", async ({ page }) => {
       await openPhoneApp(page, viewport);
       await page.goto("/");
       await waitForCardData(page);
@@ -458,8 +457,7 @@ for (const viewport of PHONE_VIEWPORTS) {
         expect((await sizeOf(card)).height).toBeGreaterThanOrEqual(74);
       }
       await expect(firstCard).toContainText("api-gateway");
-      await expect(firstCard).toContainText("$1.32");
-      await expect(firstCard).toContainText("feature/checkout");
+      await expect(firstCard).toContainText("Claude Code · ");
     });
 
     test("terminal controls are touch sized and the keyboard does not cover the key bar", async ({ page }) => {

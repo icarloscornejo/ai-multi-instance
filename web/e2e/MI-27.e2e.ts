@@ -222,14 +222,20 @@ for (const viewport of VIEWPORTS) {
     test(`${name} at ${viewport.width}x${viewport.height}`, async ({ page }) => {
       const opened = await openApp(page, { ...world, states: {} }, viewport.width, viewport.height);
       const instances: Instance[] = world.instances ?? [];
-      const last: Instance = instances[instances.length - 1];
+      // The mobile home lists no children, they are reached through the orchestrator.
+      const listed: Instance[] = isMobileWidth(viewport.width) ? instances.filter((instance) => instance.parentId === undefined) : instances;
+      const last: Instance = listed[listed.length - 1];
       const lastRow: Locator = page.getByText(last.label, { exact: true }).first();
       await lastRow.scrollIntoViewIfNeeded();
       await expect(lastRow).toBeInViewport();
       expect(await sideOverflow(page)).toBe(0);
 
       if (instances[0].orchestrator !== undefined) {
-        await page.getByText("boss", { exact: true }).first().click();
+        // On desktop the rail row, on mobile the home card.
+        await (isMobileWidth(viewport.width)
+          ? page.getByRole("button", { name: /boss \d+ child sessions/ })
+          : page.getByText("boss", { exact: true }).first()
+        ).click();
         await showBoard(page);
         const own: number = instances.filter((instance) => instance.parentId === "boss").length;
         await expect(board(page).getByText(`${own} active`, { exact: false })).toBeVisible();
@@ -246,7 +252,7 @@ for (const viewport of VIEWPORTS) {
   test(`closed results are written out at ${viewport.width}x${viewport.height}`, async ({ page }) => {
     const records: ClosedRecord[] = [closed("no-result", null), closed("failed-one", "failed"), closed("cancelled-one", "cancelled")];
     const world = await openApp(page, { today: records }, viewport.width, viewport.height);
-    if (isMobileWidth(viewport.width)) await page.getByText("boss", { exact: true }).first().click();
+    if (isMobileWidth(viewport.width)) await page.getByRole("button", { name: /boss \d+ child sessions/ }).click();
     await showBoard(page);
     await board(page).getByRole("button", { name: "History" }).click();
     const history: Locator = page.getByRole("region", { name: "History" });

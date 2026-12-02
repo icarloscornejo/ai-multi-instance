@@ -155,7 +155,7 @@ test("5 children: counts, attention, columns, search, filter and inspector", asy
 for (const width of [1440, 390]) {
   test(`History on the board opens the history view and Close returns, ${width}`, async ({ page }) => {
     await openApp(page, { width });
-    if (width <= 767) await page.getByText("kestra", { exact: true }).first().click();
+    if (width <= 767) await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
     await viewSwitch(page, "Board").click();
     await board(page).getByRole("button", { name: "History" }).click();
     const history = page.getByRole("region", { name: "History" });
@@ -214,7 +214,7 @@ for (const theme of THEMES) {
         localStorage.setItem("ccdash.boardOrchestrators", '["kestra"]');
       }, theme);
       await openApp(page, { width });
-      if (width <= 767) await page.getByText("kestra", { exact: true }).first().click();
+      if (width <= 767) await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
       await expect(column(page, "Completed")).toBeVisible();
       await expect(column(page, "Working")).toContainText("$1.32");
       await expect(board(page)).toContainText("Do you want to proceed?");

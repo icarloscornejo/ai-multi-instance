@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { api } from "../api";
+import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import type { AgentState, Instance } from "../types";
-import { agentStateLabel, agentStateTone } from "../agentState";
-import { usageLine } from "../liveStatusFormatting";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
 import { worktreeLabel } from "../worktreeLabel";
+import { StatusLabel } from "./primitives";
 
 const PROVIDER_LABELS = {
-  claude: "Claude",
+  claude: "Claude Code",
   codex: "Codex",
   cursor: "Cursor",
   custom: "Custom",
@@ -16,49 +14,59 @@ const PROVIDER_LABELS = {
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 
+// The V4 "network" and "terminal" icons.
+const NETWORK_ICON = (
+  <>
+    <rect x="9" y="3" width="6" height="5" rx="1" />
+    <rect x="3" y="16" width="6" height="5" rx="1" />
+    <rect x="15" y="16" width="6" height="5" rx="1" />
+    <path d="M12 8v4M6 16v-4h12v4" />
+  </>
+);
+const TERMINAL_ICON = (
+  <>
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <path d="m7 9 3 3-3 3m6 0h4" />
+  </>
+);
+
+export function LineIcon({ children }: { children: React.ReactNode }) {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      {children}
+    </svg>
+  );
+}
+
 interface InstanceCardProps {
   instance: Instance;
   agentState?: AgentState;
+  // Replaces the "provider · repo" line (the orchestrator's child summary).
+  subtitle?: string;
   prEventsPending?: number;
   prEventsProvider?: "gitlab";
   onOpen: () => void;
   onLongPress: () => void;
 }
 
-export function InstanceCard({ instance, agentState, prEventsPending, prEventsProvider, onOpen, onLongPress }: InstanceCardProps) {
-  const worktreeInfo = worktreeLabel(instance);
+export function InstanceCard({ instance, agentState, subtitle, prEventsPending, prEventsProvider, onOpen, onLongPress }: InstanceCardProps) {
+  // A worktree's own folder is named after the session, so the source repo is the useful name.
+  const repo: string = worktreeLabel(instance)?.sourceName ?? instance.locationPath.split("/").filter(Boolean).pop() ?? instance.locationPath;
   const prBadge: string | null = prEventsBadgeText(prEventsPending);
-  const [branch, setBranch] = useState<string | null>(null);
-  const [usage, setUsage] = useState<string | null>(null);
   const pressTimerRef = useRef<number | null>(null);
   const pressStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef<boolean>(false);
-
-  // One-shot lookups, not polled: the card just needs the branch and the usage at a glance
-  // (live status lives in the settings sheet). Independent on purpose: a failed usage lookup
-  // must not take the branch with it, and the branch keeps coming from the pane's own git.
-  useEffect(() => {
-    let cancelled: boolean = false;
-    api
-      .getInstanceGit(instance.id)
-      .then((result) => {
-        if (!cancelled) {
-          setBranch(result.branch ?? null);
-        }
-      })
-      .catch(() => undefined);
-    api
-      .getInstanceLiveStatus(instance.id)
-      .then((result) => {
-        if (!cancelled) {
-          setUsage(usageLine(result));
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [instance.id]);
 
   const clearPressTimer = (): void => {
     if (pressTimerRef.current !== null) {
@@ -101,42 +109,24 @@ export function InstanceCard({ instance, agentState, prEventsPending, prEventsPr
         }
         onOpen();
       }}
-      className="flex min-h-[74px] w-full items-center gap-[10px] rounded-[13px] border border-border bg-surface px-[13px] py-[13px] text-left active:bg-raised"
+      className="flex min-h-[74px] w-full items-center gap-[12px] rounded-[13px] border border-border bg-surface px-[13px] py-[16px] text-left leading-[normal] text-txt-primary active:bg-raised"
     >
-      <div className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-semibold tracking-[-.015em] text-txt-bright">{instance.label}</span>
-        <div className="mt-[5px] flex flex-col gap-[3px]">
-          {branch !== null && <span className="truncate font-mono text-[11px] text-txt-secondary">{branch}</span>}
-          <span className="truncate text-[11px] text-txt-secondary">
-            {usage !== null && <span className="font-mono">{usage} · </span>}
-            {PROVIDER_LABELS[instance.provider]}
-            {instance.model !== null ? ` · ${instance.model}` : ""}
-            {instance.effort !== null ? ` · ${instance.effort}` : ""}
-          </span>
-          {worktreeInfo !== null && <span className="truncate text-[11px] text-txt-secondary">Worktree of {worktreeInfo.sourceName}</span>}
-        </div>
-      </div>
+      <LineIcon>{instance.orchestrator === undefined ? TERMINAL_ICON : NETWORK_ICON}</LineIcon>
+      <span className="min-w-0 flex-1">
+        <strong className="block text-[15px] font-bold [overflow-wrap:anywhere]">{instance.label}</strong>
+        <small className="mt-[5px] block text-[12px] text-txt-secondary [overflow-wrap:anywhere]">
+          {subtitle ?? `${PROVIDER_LABELS[instance.provider]} · ${repo}`}
+        </small>
+      </span>
       {prBadge !== null && (
         <span title={prEventsBadgeTitle(prEventsProvider)} className="shrink-0 rounded-sm border border-accent-border px-[5px] py-[1px] text-[10px] font-semibold text-txt-secondary">
           PR {prBadge}
         </span>
       )}
-      {agentState !== undefined && (
-        <span className={`shrink-0 text-[11px] font-semibold ${agentStateTone(agentState)}`}>{agentStateLabel(agentState)}</span>
-      )}
-      <svg
-        width="15"
-        height="15"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="shrink-0 text-txt-dim"
-      >
+      {agentState !== undefined && <StatusLabel kind={agentState} showDot />}
+      <LineIcon>
         <path d="m9 6 6 6-6 6" />
-      </svg>
+      </LineIcon>
     </button>
   );
 }

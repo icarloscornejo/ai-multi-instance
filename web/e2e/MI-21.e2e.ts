@@ -86,7 +86,7 @@ const panel = (page: Page, name: string): Locator => page.getByRole("dialog", { 
 const button = (scope: Locator, name: string): Locator => scope.getByRole("button", { name, exact: true });
 
 async function openBoard(page: Page, width = 1440): Promise<void> {
-  if (width <= 767) await page.getByText("kestra", { exact: true }).first().click();
+  if (width <= 767) await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Board" }).click();
 }
 
