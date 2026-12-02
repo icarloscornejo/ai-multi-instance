@@ -25,7 +25,7 @@ export function RestartConfirmModal({ instance, onConfirm, onClose }: RestartCon
         </>
       }
     >
-      <p className="text-[12.5px] leading-[1.5] text-txt-body">
+      <p className="text-[13px] leading-[normal] text-txt-primary">
         This ends the running process of <strong className="text-txt-bright">{instance.label}</strong> and starts it again,
         keeping the conversation. A draft typed in the prompt blocks the restart, so clear it first.
       </p>

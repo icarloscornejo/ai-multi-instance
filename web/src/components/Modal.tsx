@@ -34,11 +34,12 @@ export function useFocusTrap(containerRef: RefObject<HTMLElement | null>): void 
     const previouslyFocused: HTMLElement | null = focusStartedInside ? renderOpenerRef.current : activeAtMount;
     if (!focusStartedInside) {
       previouslyFocused?.blur();
-      // The header close button is skipped so a confirmation still starts on its own controls.
-      const firstFocusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
-        (element) => !element.hasAttribute("data-modal-close")
-      );
-      (firstFocusable ?? container).focus();
+      // V4 opens a dialog on its close button, even when header actions come before it. A sheet
+      // has none and starts on its first control.
+      const initial: HTMLElement | null =
+        container.querySelector<HTMLElement>("[data-modal-close]") ??
+        container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      (initial ?? container).focus();
     }
 
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -138,7 +139,9 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay"
+      // A dialog opened from inside another one dims for both, so the backdrops never stack.
+      data-modal-overlay=""
+      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay has-[[data-modal-overlay]]:bg-transparent"
       onMouseDown={(event) => {
         if (dismissable && event.target === event.currentTarget) {
           onClose();
@@ -151,10 +154,11 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`flex ${widthClassName} max-w-[calc(100vw-28px)] max-h-[90dvh] flex-col overflow-hidden rounded-[16px] border border-border-strong bg-surface shadow-modal outline-none`}
+        className={`flex ${widthClassName} max-w-[calc(100vw-32px)] max-h-[90dvh] flex-col overflow-hidden rounded-[16px] border border-border-strong bg-surface shadow-modal outline-none`}
       >
-        <div className="flex items-center gap-[12px] border-b border-border px-[20px] py-[17px]">
-          <h2 className="flex-1 text-[16px] font-[650] tracking-[-.02em] text-txt-bright">{title}</h2>
+        {/* The min height keeps the V4 header when a dialog cannot be dismissed and has no button. */}
+        <div className="flex min-h-[69px] items-center gap-[12px] border-b border-border px-[20px] py-[17px]">
+          <h2 className="flex-1 text-[16px] font-[650] leading-[normal] tracking-[-.02em] text-txt-bright">{title}</h2>
           {headerActions}
           {dismissable && (
             <IconButton

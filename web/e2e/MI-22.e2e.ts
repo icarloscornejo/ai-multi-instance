@@ -63,7 +63,7 @@ async function openNewInstance(page: Page): Promise<Locator> {
 async function openDelete(page: Page): Promise<Locator> {
   await page.getByText("boss", { exact: true }).first().click();
   await page.getByRole("complementary", { name: "Inspector" }).getByRole("button", { name: "Close instance" }).click();
-  const dialog: Locator = page.getByRole("dialog", { name: "Delete instance" });
+  const dialog: Locator = page.getByRole("dialog", { name: "Close orchestrator" });
   await expect(dialog).toBeVisible();
   return dialog;
 }
@@ -109,14 +109,12 @@ test.describe("orchestrator", () => {
     await expect(page.getByRole("button", { name: "Save orchestrator" })).toHaveCount(0);
   });
 
-  for (const [choice, query] of [["Close them", "?children=close"], ["Detach them", "?children=detach"]] as const) {
-    test(`deletes with "${choice}" only once a choice is made`, async ({ page }) => {
+  for (const [choice, query] of [["Cancel children and close", "?children=close"], ["Detach children and close", "?children=detach"]] as const) {
+    test(`deletes only through "${choice}"`, async ({ page }) => {
       const { deletes } = await boot(page);
       const dialog = await openDelete(page);
-      const confirm = dialog.getByRole("button", { name: "Delete", exact: true });
-      await expect(confirm).toBeDisabled();
-      await dialog.getByLabel(choice).check();
-      await confirm.click();
+      expect(deletes).toEqual([]);
+      await dialog.getByRole("button", { name: choice }).click();
       await expect(dialog).toBeHidden();
       expect(deletes).toEqual([query]);
       const kid: Locator = page.getByText("kid-a", { exact: true });

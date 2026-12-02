@@ -2,7 +2,9 @@ import { useState } from "react";
 import { ApiError } from "../api";
 import type { Instance } from "../types";
 import { Modal } from "./Modal";
-import { btnDanger, btnGhost, errorTextClassName } from "../ui";
+import { btnDanger, btnGhost, btnSecondary, errorTextClassName } from "../ui";
+
+const bodyClassName: string = "text-[13px] leading-[normal] text-txt-primary";
 
 interface DeleteConfirmModalProps {
   instance: Instance;
@@ -18,19 +20,22 @@ export function DeleteConfirmModal({ instance, childCount, cancelSession = false
   const words = cancelSession
     ? { title: "Cancel session", keep: "Keep session", confirm: "Cancel session", busy: "Cancelling...", failed: "Could not cancel the session.", done: "was cancelled." }
     : { title: "Delete instance", keep: "Cancel", confirm: "Delete", busy: "Deleting...", failed: "Could not delete the instance.", done: "was deleted." };
+  // With live children the choice of what happens to them is the confirmation (V4).
+  const orchestrator: boolean = childCount > 0;
   const [choice, setChoice] = useState<"close" | "detach" | undefined>(undefined);
   const [deleting, setDeleting] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null);
 
-  const handleConfirm = async (): Promise<void> => {
+  const handleConfirm = async (children?: "close" | "detach"): Promise<void> => {
     if (deleting) {
       return;
     }
+    setChoice(children);
     setDeleting(true);
     setDeleteError(null);
     try {
-      const result: { warning?: string } = await onConfirm(childCount > 0 ? choice : undefined);
+      const result: { warning?: string } = await onConfirm(children);
       setDeleteWarning(result.warning ?? null);
     } catch (error) {
       // A 409 lands here when the server could not confirm the tmux session actually died
@@ -45,55 +50,59 @@ export function DeleteConfirmModal({ instance, childCount, cancelSession = false
 
   return (
     <Modal
-      title={words.title}
+      title={orchestrator ? "Close orchestrator" : words.title}
       onClose={onClose}
       footer={
         deleteWarning !== null ? (
           <button type="button" onClick={onClose} className={btnGhost}>
             Close
           </button>
-        ) : (
+        ) : orchestrator ? undefined : (
           <>
             <button type="button" onClick={onClose} className={btnGhost}>
               {words.keep}
             </button>
-            <button type="button" onClick={() => void handleConfirm()} disabled={deleting || (childCount > 0 && choice === undefined)} className={btnDanger}>
+            <button type="button" onClick={() => void handleConfirm()} disabled={deleting} className={btnDanger}>
               {deleting ? words.busy : words.confirm}
             </button>
           </>
         )
       }
     >
+      {deleteWarning === null && orchestrator && (
+        <p className={bodyClassName}>
+          {childCount} child {childCount === 1 ? "session remains" : "sessions remain"} active. Choose how to handle them.
+        </p>
+      )}
+
       {deleteWarning !== null ? (
-        <p className="text-[12.5px] leading-[1.5] text-txt-body">
+        <p className={bodyClassName}>
           <strong className="text-txt-bright">{instance.label}</strong> {words.done} {deleteWarning}
         </p>
       ) : instance.worktree !== undefined ? (
-        <p className="text-[12.5px] leading-[1.5] text-txt-body">
+        // Shown for an orchestrator too: it is the only warning that files can be removed.
+        <p className={bodyClassName}>
           The tmux session for <strong className="text-txt-bright">{instance.label}</strong> will be closed. It runs in a
           worktree at <span className="break-all font-mono">{instance.locationPath}</span>. If the worktree has no
           uncommitted changes the folder is removed, including any git-ignored files in it. Otherwise it is kept, and
           nothing protects it afterwards.
         </p>
-      ) : (
-        <p className="text-[12.5px] leading-[1.5] text-txt-body">
+      ) : orchestrator ? null : (
+        <p className={bodyClassName}>
           The tmux session for <strong className="text-txt-bright">{instance.label}</strong> will be closed. The folder{" "}
           <span className="break-all font-mono">{instance.locationPath}</span> and its contents are untouched.
         </p>
       )}
 
-      {deleteWarning === null && childCount > 0 && (
-        <fieldset className="flex flex-col gap-[8px] text-[12.5px] text-txt-body">
-          <legend className="mb-[8px]">
-            This orchestrator has {childCount} live {childCount === 1 ? "child" : "children"}. What should happen to them?
-          </legend>
-          {([["close", "Close them"], ["detach", "Detach them"]] as const).map(([value, label]) => (
-            <label key={value} className="flex items-center gap-[8px]">
-              <input type="radio" name="children" checked={choice === value} onChange={() => setChoice(value)} />
-              {label}
-            </label>
-          ))}
-        </fieldset>
+      {deleteWarning === null && orchestrator && (
+        <>
+          <button type="button" onClick={() => void handleConfirm("detach")} disabled={deleting} className={btnSecondary}>
+            {deleting && choice === "detach" ? words.busy : "Detach children and close"}
+          </button>
+          <button type="button" onClick={() => void handleConfirm("close")} disabled={deleting} className={btnDanger}>
+            {deleting && choice === "close" ? words.busy : "Cancel children and close"}
+          </button>
+        </>
       )}
 
       {deleteError !== null && <div className={errorTextClassName}>{deleteError}</div>}
