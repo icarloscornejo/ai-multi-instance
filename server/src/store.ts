@@ -162,7 +162,7 @@ export function isValidOrchestrator(value: unknown): boolean {
   );
 }
 
-function isValidTag(value: unknown): boolean {
+export function isValidTag(value: unknown): boolean {
   if (!isPlainObject(value)) return false;
   if (!isNonEmptyString(value.label) || (value.label as string).length > MAX_TAG_LABEL_LENGTH) return false;
   if (value.link === undefined) return true;

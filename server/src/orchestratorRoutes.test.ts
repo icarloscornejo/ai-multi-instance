@@ -35,11 +35,17 @@ vi.mock("./store", async (importOriginal) => {
 vi.mock("./paths", () => ({ pathExists: vi.fn() }));
 vi.mock("./terminal", () => ({ initializeInstanceSession: vi.fn() }));
 vi.mock("./tmux", () => ({
+  assertPasteable: (text: string) => {
+    if (text.includes("\u001b")) throw new Error("Refusing to paste text with an escape character");
+  },
+  getOriginalPaneId: vi.fn(),
   getOriginalPanePid: vi.fn(),
   getPaneCurrentPath: vi.fn(),
   getSessionPresence: vi.fn(),
   killSession: vi.fn(),
+  pasteToSession: vi.fn(),
 }));
+vi.mock("./agentState", () => ({ probePaneAgent: vi.fn(), readAgentStateFile: vi.fn(), resolveAgentStates: vi.fn() }));
 vi.mock("./tunnel", () => ({ getTunnelStatus: vi.fn(), readTunnelLog: vi.fn(), startTunnel: vi.fn(), stopTunnel: vi.fn() }));
 vi.mock("./updater", () => ({ applyUpdate: vi.fn(), checkForUpdate: vi.fn(), getUpdateStatus: vi.fn(), resetToRemote: vi.fn() }));
 // A requireAuth that really refuses a request with no session cookie, so the tests can tell the
@@ -77,9 +83,10 @@ vi.mock("./githubToken", () => ({ resolveGithubToken: vi.fn(), invalidateToken: 
 import * as storeModule from "./store";
 import { pathExists } from "./paths";
 import { initializeInstanceSession } from "./terminal";
-import { getPaneCurrentPath, getSessionPresence, killSession } from "./tmux";
+import { getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, pasteToSession } from "./tmux";
+import { resolveAgentStates } from "./agentState";
 import { currentBranch } from "./git";
-import { hashToken } from "./orchestrator";
+import { hashToken, resetChildTracking } from "./orchestrator";
 import { apiRouter } from "./routes";
 
 const COOKIE = { cookie: "ccdash_auth=valid" };
@@ -171,6 +178,9 @@ beforeEach(() => {
   vi.mocked(getPaneCurrentPath).mockReset().mockResolvedValue("/work/repo");
   vi.mocked(currentBranch).mockReset().mockResolvedValue(null);
   vi.mocked(pathExists).mockReset().mockResolvedValue(true);
+  vi.mocked(getOriginalPaneId).mockReset().mockResolvedValue("%1");
+  vi.mocked(pasteToSession).mockReset().mockResolvedValue({ submitted: true });
+  vi.mocked(resolveAgentStates).mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -322,4 +332,100 @@ describe("token authentication scope", () => {
     });
     expect(response.status).toBe(403);
   });
+});
+
+describe("child sessions", () => {
+  const bearerHeaders = { "Content-Type": "application/json", authorization: "Bearer secret" };
+  const childRequest = (body: Record<string, unknown>, headers: Record<string, string> = bearerHeaders): Promise<Response> =>
+    fetch(`${baseUrl}/orchestrator/children`, { method: "POST", headers, body: JSON.stringify(body) });
+  const boss = (maxChildren?: number): InstanceRecord => {
+    const record = makeOrchestrator("secret", "orch0001", "boss");
+    if (maxChildren !== undefined) record.orchestrator = { config: { ...record.orchestrator!.config, maxChildren } };
+    return record;
+  };
+
+  beforeEach(() => {
+    resetChildTracking();
+    stateHolder.current = baseState([boss()]);
+  });
+
+  describe("create", () => {
+    it("registers the child under the token's orchestrator and ignores identity keys in the body", async () => {
+      persistingInit();
+      const response = await childRequest({
+        locationPath: "/work/repo", label: "kid", tag: { label: "MI-9", link: "https://jira.example/MI-9" },
+        parentId: "someone-else", shellOnly: true, orchestrator: {}, resumeSession: true,
+      });
+      expect(response.status).toBe(201);
+      const events = await readNdjson(response);
+      const done = events.at(-1) as { type: string; instance: Record<string, unknown> };
+      expect(done.type).toBe("done");
+      const stored = savedState().instances.find((instance) => instance.label === "kid") as InstanceRecord;
+      expect(stored.parentId).toBe("orch0001");
+      expect(stored.tag).toEqual({ label: "MI-9", link: "https://jira.example/MI-9" });
+      expect(stored.shellOnly).toBeUndefined();
+      expect(stored.orchestrator).toBeUndefined();
+      expect(stored.tokenHash).toBeUndefined();
+      expect(initMock.mock.calls[0][3]).toBeUndefined();
+      expect(done.instance.parentId).toBe("orch0001");
+    });
+
+    it("answers 400 before any side effect for a bad tag or a message the agent cannot take", async () => {
+      for (const body of [
+        { locationPath: "/work/repo", tag: { label: "" } },
+        { locationPath: "/work/repo", provider: "codex", message: "hi" },
+        { locationPath: "/work/repo", message: "bad\u001b" },
+        { locationPath: "/work/repo", message: 5 },
+      ]) {
+        expect((await childRequest(body)).status).toBe(400);
+      }
+      expect(initMock).not.toHaveBeenCalled();
+    });
+
+    it("lets exactly maxChildren of many parallel creates through, the rest get 409 with no side effect", async () => {
+      stateHolder.current = baseState([boss(2)]);
+      persistingInit();
+      const responses = await Promise.all(
+        [1, 2, 3, 4, 5].map((index) => childRequest({ locationPath: "/work/repo", label: `parallel-${index}` }))
+      );
+      const statuses = responses.map((response) => response.status).sort();
+      expect(statuses).toEqual([201, 201, 409, 409, 409]);
+      await Promise.all(responses.map((response) => response.text()));
+      expect(initMock).toHaveBeenCalledTimes(2);
+      expect(savedState().instances.filter((instance) => instance.parentId === "orch0001")).toHaveLength(2);
+    });
+
+    it("does not keep a slot for a create that was rejected during validation", async () => {
+      stateHolder.current = baseState([boss(1)]);
+      persistingInit();
+      expect((await childRequest({ locationPath: "/elsewhere" })).status).toBe(400);
+      const response = await childRequest({ locationPath: "/work/repo", label: "after" });
+      expect(response.status).toBe(201);
+      await response.text();
+    });
+
+    it("frees the slot when the session could not be created", async () => {
+      stateHolder.current = baseState([boss(1)]);
+      initMock.mockRejectedValueOnce(new Error("tmux is down"));
+      const failed = await childRequest({ locationPath: "/work/repo", label: "broken" });
+      expect((await readNdjson(failed)).at(-1)?.type).toBe("error");
+      persistingInit();
+      const retry = await childRequest({ locationPath: "/work/repo", label: "fine" });
+      expect(retry.status).toBe(201);
+      await retry.text();
+    });
+
+    it("pastes the initial message once, into the original pane, only after the agent is idle", async () => {
+      persistingInit();
+      vi.mocked(resolveAgentStates)
+        .mockResolvedValueOnce({})
+        .mockImplementation(async (instances) => ({ [instances[0].id]: { state: "idle", updatedAt: "2026-01-01T00:00:00.000Z" } }) as never);
+      const response = await childRequest({ locationPath: "/work/repo", label: "talker", message: "start on MI-9" });
+      const done = (await readNdjson(response)).at(-1) as { instance: { id: string; tmuxSession: string } };
+      await vi.waitFor(() => expect(pasteToSession).toHaveBeenCalledTimes(1), { timeout: 5000 });
+      expect(pasteToSession).toHaveBeenCalledWith(done.instance.tmuxSession, "start on MI-9", "%1");
+      expect(vi.mocked(resolveAgentStates).mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
 });

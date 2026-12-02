@@ -24,12 +24,16 @@ import {
 } from "./auth";
 import { clearAgentReadiness, getReadyChannel } from "./agentReadiness";
 import {
+  buildChildCreatePayload,
   createOrchestratorToken,
+  isChildIdTaken,
   orchestratorBaseUrl,
   parseOrchestratorConfig,
   publicInstance,
   requireOrchestratorToken,
+  reserveChildSlot,
 } from "./orchestrator";
+import { deliverInitialMessage } from "./childMessage";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
 import { PASTED_IMAGE_EXTENSIONS, savePastedImage } from "./pastedImages";
@@ -75,6 +79,7 @@ import type {
   CreateInstancePayload,
   DashboardState,
   InstanceRecord,
+  InstanceTag,
   OrchestratorConfig,
   StaleBranchesResponse,
   UpdateInstancePayload,
@@ -1244,10 +1249,37 @@ const REMOTE_UNREACHABLE_MESSAGE: string =
   "Could not reach 'origin' to update the base branch. If it is a corporate remote, check the VPN. " +
   "Creating a new branch needs the remote; checking out a branch that already exists locally works offline.";
 
+// What a token create carries from the pre-handler to the shared create handler below.
+interface ChildCreateLocals {
+  parentId: string;
+  tag?: InstanceTag;
+  message?: string;
+}
+
+// For a token request only: the body shrinks to the whitelisted keys. A password create passes through.
+function prepareChildCreate(request: Request, response: Response, next: NextFunction): void {
+  const parent = response.locals.orchestrator as InstanceRecord | undefined;
+  if (parent === undefined) {
+    next();
+    return;
+  }
+  const built = buildChildCreatePayload(request.body);
+  if ("error" in built) {
+    response.status(400).json({ error: built.error });
+    return;
+  }
+  request.body = built.payload;
+  response.locals.child = { parentId: parent.id, tag: built.tag, message: built.message } satisfies ChildCreateLocals;
+  next();
+}
+
+// One create flow for both paths, so a child gets the same worktree, session and rollback handling.
 apiRouter.post(
-  "/instances",
+  ["/instances", "/orchestrator/children"],
+  prepareChildCreate,
   wrapAsync(async (request, response) => {
     const payload = request.body as CreateInstancePayload;
+    const child = response.locals.child as ChildCreateLocals | undefined;
     const state: DashboardState = await loadState();
     const { locations } = state.config;
 
@@ -1349,7 +1381,10 @@ apiRouter.post(
     // exists now.
     // ponytail: an id persisted between this draw and the lock is caught by the re-check after the lock is taken; one persisted after that is rejected by the commit check.
     let instanceId: string = randomUUID().slice(0, 8);
-    while (state.instances.some((existing) => existing.id === instanceId || existing.tmuxSession === `ccdash-${instanceId}`)) {
+    while (
+      state.instances.some((existing) => existing.id === instanceId || existing.tmuxSession === `ccdash-${instanceId}`) ||
+      isChildIdTaken(instanceId)
+    ) {
       instanceId = randomUUID().slice(0, 8);
     }
     const instance: InstanceRecord = {
@@ -1386,6 +1421,27 @@ apiRouter.post(
     const resumeKey: string = sessionKeyFor(provider, locationPath, requestedLabel);
     let resumeSessionId: string | undefined =
       payload.resumeSession === false ? undefined : state.sessionsByKey[resumeKey];
+
+    // A child takes one of its orchestrator's slots here, the last check before any side effect:
+    // loadState and the reservation have no await between them, so parallel creates cannot all
+    // pass the cap. Released after the instance is saved, or in the finally below.
+    let releaseSlot: () => void = () => undefined;
+    if (child !== undefined) {
+      const latest: InstanceRecord[] = (await loadState()).instances;
+      const parent: InstanceRecord | undefined = latest.find((candidate) => candidate.id === child.parentId && candidate.orchestrator !== undefined);
+      if (parent === undefined) {
+        response.status(404).json({ error: "The orchestrator no longer exists." });
+        return;
+      }
+      const release: (() => void) | null = reserveChildSlot(parent, latest, instance.id);
+      if (release === null) {
+        response.status(409).json({ error: `This orchestrator already has ${parent.orchestrator?.config.maxChildren} children, its limit.` });
+        return;
+      }
+      releaseSlot = release;
+      instance.parentId = parent.id;
+      if (child.tag !== undefined) instance.tag = child.tag;
+    }
 
     // ===================================================================================
     // Phase 2 - execution, with side effects. The status (kept at 201) and headers are on
@@ -1588,10 +1644,18 @@ apiRouter.post(
                       : "Could not register the new instance: id collision, please retry"
                   );
                 }
+                // The orchestrator may have been deleted while this child was starting.
+                if (
+                  instance.parentId !== undefined &&
+                  !draft.instances.some((existing) => existing.id === instance.parentId && existing.orchestrator !== undefined)
+                ) {
+                  throw new InstanceCommitConflictError("The orchestrator no longer exists");
+                }
                 draft.instances.push(instance);
                 return { result: undefined, nextState: draft };
               });
               persisted = true;
+              releaseSlot();
               // Saved, so every later worktree operation sees this instance; the rest of the
               // launch (agent boot) no longer needs the lock.
               releaseWorktreeOps?.();
@@ -1623,6 +1687,7 @@ apiRouter.post(
       }
 
       progress.done(publicInstance(instance));
+      if (child?.message !== undefined) void deliverInitialMessage(instance, child.parentId, child.message);
     } catch (error) {
       // A failure with no more specific handler (writeSessionSnapshot, an unexpected throw).
       // Never rethrow: headers are already sent.
@@ -1630,6 +1695,7 @@ apiRouter.post(
         `Could not create the instance: ${(error as Error).message}${persisted ? "" : await removeCreatedWorktree()}`
       );
     } finally {
+      releaseSlot();
       releaseWorktreeOps?.();
       response.end();
     }

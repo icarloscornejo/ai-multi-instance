@@ -9,13 +9,17 @@ vi.mock("./store", async (importOriginal) => {
 
 import { loadState } from "./store";
 import {
+  buildChildCreatePayload,
   createOrchestratorToken,
   findOrchestratorByToken,
   hashToken,
+  isChildIdTaken,
   orchestratorBaseUrl,
   parseOrchestratorConfig,
   publicInstance,
   requireOrchestratorToken,
+  reserveChildSlot,
+  resetChildTracking,
 } from "./orchestrator";
 
 function makeInstance(overrides: Partial<InstanceRecord> = {}): InstanceRecord {
@@ -223,5 +227,68 @@ describe("requireOrchestratorToken", () => {
     expect(response.statusCode).toBe(500);
     expect(JSON.stringify(response.body)).not.toContain("good-token");
     expect(next).not.toHaveBeenCalled();
+  });
+});
+
+beforeEach(resetChildTracking);
+
+describe("reserveChildSlot", () => {
+  const parentWith = (maxChildren?: number): InstanceRecord => ({
+    ...makeOrchestrator("t"),
+    orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 30, ...(maxChildren === undefined ? {} : { maxChildren }) } },
+  });
+  const childOf = (id: string): InstanceRecord => makeInstance({ id, tmuxSession: `ccdash-${id}`, parentId: "orch0001" });
+
+  it("lets exactly one of several parallel reservations take the last slot", () => {
+    const parent = parentWith(2);
+    const persisted = [parent, childOf("kid00001")];
+    const releases = ["new00001", "new00002", "new00003", "new00004"].map((id) => reserveChildSlot(parent, persisted, id));
+    expect(releases.filter((release) => release !== null)).toHaveLength(1);
+  });
+
+  it("frees the slot on release, once, and counts an id that is already persisted only once", () => {
+    const parent = parentWith(1);
+    const release = reserveChildSlot(parent, [parent], "new00001") as () => void;
+    expect(reserveChildSlot(parent, [parent], "new00002")).toBeNull();
+    // The store published the child before the reservation was released: still one slot used.
+    expect(reserveChildSlot(parent, [parent, childOf("new00001")], "new00003")).toBeNull();
+    release();
+    release();
+    expect(reserveChildSlot(parent, [parent], "new00004")).not.toBeNull();
+  });
+
+  it("has no cap when maxChildren is not set", () => {
+    const parent = parentWith();
+    for (let index = 0; index < 120; index += 1) expect(reserveChildSlot(parent, [parent], `many${index}`)).not.toBeNull();
+  });
+
+  it("reports an id that is reserved as taken until it is released", () => {
+    const parent = parentWith(5);
+    const release = reserveChildSlot(parent, [parent], "taken001") as () => void;
+    expect(isChildIdTaken("taken001")).toBe(true);
+    release();
+    expect(isChildIdTaken("taken001")).toBe(false);
+  });
+});
+
+describe("buildChildCreatePayload", () => {
+  it("keeps only the whitelisted keys", () => {
+    const built = buildChildCreatePayload({
+      locationPath: "/work/repo", label: "kid", provider: "claude", branchAction: null, parentId: "evil", shellOnly: true,
+      orchestrator: {}, command: "rm", resumeSession: true, tag: { label: "MI-1" }, message: "hello",
+    });
+    expect(built).toEqual({ payload: { locationPath: "/work/repo", label: "kid", provider: "claude", resumeSession: false }, tag: { label: "MI-1" }, message: "hello" });
+  });
+
+  it("rejects non objects, a bad tag, a message on a non claude agent and an unpasteable message", () => {
+    expect("error" in (buildChildCreatePayload([]) as object)).toBe(true);
+    expect("error" in (buildChildCreatePayload({ locationPath: "/w", tag: { label: "" } }) as object)).toBe(true);
+    expect("error" in (buildChildCreatePayload({ locationPath: "/w", provider: "codex", message: "hi" }) as object)).toBe(true);
+    expect("error" in (buildChildCreatePayload({ locationPath: "/w", message: 5 }) as object)).toBe(true);
+    expect("error" in (buildChildCreatePayload({ locationPath: "/w", message: "bad\u001b" }) as object)).toBe(true);
+  });
+
+  it("treats an empty message as absent", () => {
+    expect(buildChildCreatePayload({ locationPath: "/w", message: "   " })).toEqual({ payload: { locationPath: "/w", resumeSession: false } });
   });
 });

@@ -1,8 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { DEFAULT_ORCHESTRATOR_CONFIG, isValidOrchestrator, loadState } from "./store";
+import { DEFAULT_ORCHESTRATOR_CONFIG, isValidOrchestrator, isValidTag, loadState } from "./store";
 import { isLocalRequest, isLocalRequestHost } from "./requestHost";
-import type { InstanceRecord, OrchestratorConfig } from "./types";
+import { assertPasteable } from "./tmux";
+import type { BranchAction, CreateInstancePayload, InstanceRecord, InstanceTag, OrchestratorConfig } from "./types";
 
 const TOKEN_BYTES = 32;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -90,4 +91,76 @@ export async function requireOrchestratorToken(request: Request, response: Respo
     console.error("[server] could not read the instance registry to check an orchestrator token");
     response.status(500).json({ error: "Could not check the orchestrator token." });
   }
+}
+
+// ---- Child creation -------------------------------------------------------------------------
+
+export interface ChildCreateRequest {
+  payload: CreateInstancePayload;
+  tag?: InstanceTag;
+  message?: string;
+}
+
+// Only these keys come from the caller. Identity (parentId, tag owner), shellOnly, command and
+// orchestrator are decided by the server, and a child never resumes an older conversation.
+export function buildChildCreatePayload(body: unknown): ChildCreateRequest | { error: string } {
+  if (!isPlainObject(body)) return { error: "Send a JSON object." };
+  const payload: Record<string, unknown> = { resumeSession: false };
+  for (const key of ["locationPath", "label", "provider", "model", "effort"]) {
+    if (body[key] !== undefined) payload[key] = body[key];
+  }
+  if (body.branchAction !== undefined && body.branchAction !== null) payload.branchAction = body.branchAction as BranchAction;
+  const built: ChildCreateRequest = { payload: payload as unknown as CreateInstancePayload };
+  if (body.tag !== undefined) {
+    if (!isValidTag(body.tag)) return { error: "Provide a valid tag." };
+    built.tag = body.tag as InstanceTag;
+  }
+  if (body.message !== undefined) {
+    if (typeof body.message !== "string") return { error: "The message must be text." };
+    if (body.message.trim() !== "") {
+      // Only Claude publishes the idle state the delivery waits for.
+      if ((body.provider ?? "claude") !== "claude") return { error: "An initial message needs the claude agent." };
+      try {
+        assertPasteable(body.message);
+      } catch (error) {
+        return { error: (error as Error).message };
+      }
+      if (body.message.includes("\0")) return { error: "The message cannot contain a NUL character." };
+      built.message = body.message;
+    }
+  }
+  return built;
+}
+
+// In-flight creations per orchestrator, keyed by the new child's id. The cap check and the
+// reservation run in one synchronous step, so parallel creates cannot all see a free slot.
+const reservedChildren = new Map<string, Set<string>>();
+
+// Returns a once-only release function, or null when the orchestrator is at maxChildren.
+export function reserveChildSlot(parent: InstanceRecord, instances: InstanceRecord[], childId: string): (() => void) | null {
+  const persisted: Set<string> = new Set(instances.filter((instance) => instance.parentId === parent.id).map((instance) => instance.id));
+  const reserved: Set<string> = reservedChildren.get(parent.id) ?? new Set();
+  // An id already persisted counts once: the store can publish it before the reservation is released.
+  const inFlight: number = [...reserved].filter((id) => !persisted.has(id)).length;
+  const maxChildren: number | undefined = parent.orchestrator?.config.maxChildren;
+  if (maxChildren !== undefined && persisted.size + inFlight >= maxChildren) return null;
+  reserved.add(childId);
+  reservedChildren.set(parent.id, reserved);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    reserved.delete(childId);
+    if (reserved.size === 0 && reservedChildren.get(parent.id) === reserved) reservedChildren.delete(parent.id);
+  };
+}
+
+// For tests: the reservations live in module state.
+export function resetChildTracking(): void {
+  reservedChildren.clear();
+}
+
+// A fresh child id must not reuse one that is still being created.
+export function isChildIdTaken(childId: string): boolean {
+  return [...reservedChildren.values()].some((reserved) => reserved.has(childId));
 }

@@ -305,22 +305,28 @@ const ENTER_DELAY_MS = 200;
 // Bracketed paste through a named buffer, so the text is data and never keystrokes or shell.
 // A failed tmux call is replaced by a fixed message: tmux echoes the argv, which holds the text.
 // Once the paste landed it counts as delivered even if Enter fails, so callers never repeat it.
-export async function pasteToSession(sessionName: string, text: string): Promise<{ submitted: boolean }> {
+// Exported so a caller can refuse a text before any side effect, with the same errors the paste raises.
+export function assertPasteable(text: string): void {
   if (text.includes("\u001b")) throw new TmuxError("Refusing to paste text with an escape character");
   if (Buffer.byteLength(text, "utf8") > MAX_PASTE_BYTES) throw new TmuxError("Refusing to paste text over the size limit");
   // tmux treats an argv element ending in a semicolon as a command separator.
   if (text.trimEnd().endsWith(";")) throw new TmuxError("Refusing to paste text ending in a semicolon");
+}
+
+// `target` is a pane id when the text must reach one pane of a split session, not its active one.
+export async function pasteToSession(sessionName: string, text: string, target: string = sessionName): Promise<{ submitted: boolean }> {
+  assertPasteable(text);
   const bufferName = `ccdash-pr-${randomBytes(8).toString("hex")}`;
   try {
     await runTmux(["set-buffer", "-b", bufferName, "--", text]);
-    await runTmux(["paste-buffer", "-p", "-d", "-b", bufferName, "-t", sessionName]);
+    await runTmux(["paste-buffer", "-p", "-d", "-b", bufferName, "-t", target]);
   } catch {
     await runTmux(["delete-buffer", "-b", bufferName]).catch(() => undefined);
     throw new TmuxError("Could not paste into the tmux session");
   }
   await new Promise<void>((resolve) => setTimeout(resolve, ENTER_DELAY_MS));
   try {
-    await runTmux(["send-keys", "-t", sessionName, "Enter"]);
+    await runTmux(["send-keys", "-t", target, "Enter"]);
     return { submitted: true };
   } catch {
     return { submitted: false };
