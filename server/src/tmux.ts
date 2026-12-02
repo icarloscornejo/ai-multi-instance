@@ -198,7 +198,12 @@ const MARKER_CREATED = "created";
 const MARKER_LAUNCHING = "launching";
 const MARKER_COMPLETE = "0";
 
-export async function createSession(sessionName: string, workingDirectory: string): Promise<void> {
+export async function createSession(
+  sessionName: string,
+  workingDirectory: string,
+  // Set on new-session itself so the pane's first shell already has them. Never for secrets.
+  environment: Record<string, string> = {}
+): Promise<void> {
   // The marker is set in the SAME tmux invocation that creates the session (chained with a
   // bare ";"), closing the window where the session could exist with no marker at all - which
   // would otherwise misread as "legacy, preserve" for a session this process itself just
@@ -219,6 +224,7 @@ export async function createSession(sessionName: string, workingDirectory: strin
     sessionName,
     "-c",
     workingDirectory,
+    ...Object.entries(environment).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
     ";",
     "set-option",
     "-t",

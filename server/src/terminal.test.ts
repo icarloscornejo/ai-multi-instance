@@ -327,7 +327,9 @@ describe("ensureSessionReady", () => {
     vi.mocked(tmux.createSession).mockResolvedValue(undefined);
     vi.mocked(tmux.sendCommandToSession).mockResolvedValue(undefined);
     await ensureSessionReady(makeInstance({ shellOnly: false }));
-    expect(tmux.createSession).toHaveBeenCalledWith("ccdash-abc123", "/tmp/test-instance");
+    expect(tmux.createSession).toHaveBeenCalledWith("ccdash-abc123", "/tmp/test-instance", {
+      MI_SESSION_DATA: expect.stringMatching(/\/session-data\/abc123\.json$/),
+    });
     expect(tmux.sendCommandToSession).toHaveBeenCalledTimes(1);
     expect(tmux.markSessionInitComplete).toHaveBeenCalledWith("ccdash-abc123");
   });
@@ -501,7 +503,9 @@ describe("ensureSessionReady", () => {
     await ensureSessionReady(makeInstance({ shellOnly: true }));
 
     expect(tmux.killSession).toHaveBeenCalledWith("ccdash-abc123");
-    expect(tmux.createSession).toHaveBeenCalledWith("ccdash-abc123", "/tmp/test-instance");
+    expect(tmux.createSession).toHaveBeenCalledWith("ccdash-abc123", "/tmp/test-instance", {
+      MI_SESSION_DATA: expect.stringMatching(/\/session-data\/abc123\.json$/),
+    });
     expect(tmux.markSessionInitComplete).toHaveBeenCalledWith("ccdash-abc123");
   });
 

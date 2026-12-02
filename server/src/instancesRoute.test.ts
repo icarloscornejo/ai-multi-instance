@@ -52,6 +52,8 @@ vi.mock("./paths", () => ({
 vi.mock("./terminal", () => ({
   initializeInstanceSession: vi.fn(),
 }));
+// Closing an instance removes its data files: never under the real home.
+vi.mock("./sessionData", () => ({ readSessionData: vi.fn(), removeSessionData: vi.fn(async () => undefined) }));
 vi.mock("./tmux", () => ({
   getOriginalPanePid: vi.fn(),
   getPaneCurrentPath: vi.fn(),

@@ -34,6 +34,8 @@ vi.mock("./store", async (importOriginal) => {
 });
 vi.mock("./paths", () => ({ pathExists: vi.fn() }));
 vi.mock("./terminal", () => ({ initializeInstanceSession: vi.fn() }));
+// Closing an instance removes its data files: never under the real home.
+vi.mock("./sessionData", () => ({ readSessionData: vi.fn(), removeSessionData: vi.fn(async () => undefined) }));
 vi.mock("./tmux", () => ({
   assertPasteable: (text: string) => {
     if (text.includes("\u001b")) throw new Error("Refusing to paste text with an escape character");

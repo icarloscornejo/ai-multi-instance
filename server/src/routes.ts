@@ -73,6 +73,7 @@ import { isValidGitlabHost, isValidTokenEnvName, normalizeGitlabHostKey } from "
 import { LaunchProgress } from "./launchProgress";
 import { initializeInstanceSession } from "./terminal";
 import { withSessionLock } from "./sessionLock";
+import { readSessionData, removeSessionData } from "./sessionData";
 import { realRestartDeps } from "./restartDeps";
 import { handleRestartRequest, restartClaudeSession } from "./sessionRestart";
 import { getTunnelStatus, readTunnelLog, startTunnel, stopTunnel } from "./tunnel";
@@ -1870,6 +1871,20 @@ apiRouter.post(
   })
 );
 
+// The external producer's snapshot, kept apart from everything MI knows natively about the session.
+apiRouter.get(
+  "/instances/:id/session-data",
+  wrapAsync(async (request, response) => {
+    const state: DashboardState = await loadState();
+    const instance = state.instances.find((candidate) => candidate.id === request.params.id);
+    if (instance === undefined) {
+      response.status(404).json({ error: "Instance not found." });
+      return;
+    }
+    response.json(await readSessionData(instance.id));
+  })
+);
+
 apiRouter.get(
   "/instances/:id/live-status",
   wrapAsync(async (request, response) => {
@@ -2145,6 +2160,12 @@ async function closeInstance(instanceId: string, requireParentId?: string, resul
       };
       return { result: { removedByThisRequest: true, shared, closed }, nextState: draft };
     });
+
+    if (removal.removedByThisRequest) {
+      await removeSessionData(instanceId).catch((error: NodeJS.ErrnoException) =>
+        console.error(`[server] could not remove the session data of ${instanceId}: ${error.code ?? "unknown"}`)
+      );
+    }
 
     const facts: ClosedFacts | undefined = removal.closed;
     if (facts !== undefined) {

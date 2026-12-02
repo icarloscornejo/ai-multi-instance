@@ -28,6 +28,7 @@ import { startPrEventsPoller } from "./prEventsPoller";
 import { historyStore, nextLocalMidnight } from "./history";
 import { countSystemDynamicPtys, getPtmxMax } from "./ptyCapacity";
 import { apiRouter } from "./routes";
+import { ensureSessionDataFolders } from "./sessionData";
 import { waitForRestartsToFinish } from "./sessionRestart";
 import { getTunnelMode, migrateNamedTunnelProtocol } from "./namedTunnel";
 import { isLocalRequestHost } from "./requestHost";
@@ -338,6 +339,13 @@ try {
   }
 } catch (error: unknown) {
   console.warn(`[server] legacy tmux socket sweep failed: ${describeError(error)}`);
+}
+
+// Producers write straight into these. A failure only means no external session data.
+try {
+  await ensureSessionDataFolders();
+} catch (error: unknown) {
+  console.warn(`[server] could not create the session data folders: ${describeError(error)}`);
 }
 
 httpServer.listen(serverPort, serverHost, () => {

@@ -31,6 +31,7 @@ import {
 } from "./launch";
 import { computeMaxLivePtys, getPtmxMax } from "./ptyCapacity";
 import { pathExists } from "./paths";
+import { sessionDataPath } from "./sessionData";
 import { withSessionLock } from "./sessionLock";
 import { loadState } from "./store";
 import {
@@ -417,7 +418,7 @@ export async function initializeInstanceSession(
   let launchMayHaveBeenApplied = false;
   try {
     reportProgress("create-session", "start");
-    await createSession(instance.tmuxSession, instance.locationPath);
+    await createSession(instance.tmuxSession, instance.locationPath, { MI_SESSION_DATA: sessionDataPath(instance.id) });
     reportProgress("create-session", "done");
     if (extraEnvironment !== undefined) {
       for (const [name, value] of Object.entries(extraEnvironment)) {

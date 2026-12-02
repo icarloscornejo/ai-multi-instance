@@ -88,6 +88,18 @@ describe("createSession (real tmux)", () => {
     }
   });
 
+  it("gives the new session the environment variables it was created with", async () => {
+    const sessionName = "ccdash-real-env-session";
+    await createSession(sessionName, tmpdir(), { MI_SESSION_DATA: "/tmp/data folder/abc.json" });
+    try {
+      expect(await socketPathOf(sessionName)).toContain(isolatedSocketDir);
+      const { stdout } = await execFileAsync("tmux", ["show-environment", "-t", sessionName, "MI_SESSION_DATA"]);
+      expect(stdout.trim()).toBe("MI_SESSION_DATA=/tmp/data folder/abc.json");
+    } finally {
+      await killSession(sessionName);
+    }
+  });
+
   // Round-2 audit: a create attempt hitting a session that already exists must reject with
   // "duplicate session" and must NOT run the chained set-option - if it did, it would stomp
   // the marker of a live session it never owned.

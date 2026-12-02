@@ -12,4 +12,12 @@ All enrichment fields are optional; `{}` is valid. Use a complete snapshot rathe
 - Proposed limits in schema are defensive defaults (not user-confirmed). Enforce total file size (suggested 256 KiB), bounded parse, regular files and session-scoped paths, atomic producer write/rename and no symlink/path traversal. Preserve last valid snapshot on partial writes; do not log potentially sensitive payloads. Use existing authentication and access controls.
 - History record stores label, repo/branch, parent ID/name, result optional, cost/tokens, latest events, timestamps; no terminal. `result` schema models only the optional close payload. API paths, exact persistence, identifiers, authorization and retention implementation to be designed against repo. Retention defaults 30 days, board today, Idle threshold 10 min.
 
+## What MI implements (reader)
+
+- Every session MI creates has `MI_SESSION_DATA`, the path of its data file. The path contains a space, so quote it. A terminal session that was already running before this existed has no variable until MI creates it again.
+- Write a temporary file in the same folder and rename it over `"$MI_SESSION_DATA"`. Symlinks, hard links, anything but a regular file and files over 256 KiB are rejected, as is any document that fails the schema or the semantic checks (existing current stage, row widths, http or https links, unique tab names other than Terminal and Details, compared ignoring case).
+- `GET /api/instances/:id/session-data` (same auth as the rest of the API) answers `{ "snapshot": object | null, "stale": boolean, "updatedAt": string | null }`.
+- The file is read on request. "Last valid" means the last valid one a request saw; it survives a server restart and is removed when the session is closed.
+- `updatedAt` is the data file's modification time at that last valid read. `stale` means the file is now missing or rejected. There is no age based expiry. With no valid snapshot ever, the answer is `null`, `false`, `null`.
+
 Examples: `example-minimal.json` (no enrichment), `example-enriched.json` (arbitrary workflow). Both validated against proposed schema. Semantic checks above are additional requirements beyond JSON Schema.

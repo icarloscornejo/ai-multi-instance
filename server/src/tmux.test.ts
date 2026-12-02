@@ -205,7 +205,7 @@ describe("createSession", () => {
   // not as "create the session, then run a doomed shell-command".
   it("chains the init marker into the same tmux invocation that creates the session", async () => {
     runTmuxMock.mockResolvedValue({ stdout: "", stderr: "" });
-    await createSession("ccdash-abc", "/tmp/project");
+    await createSession("ccdash-abc", "/tmp/project", { MI_SESSION_DATA: "/tmp/data folder/abc.json" });
     const firstCallArguments = runTmuxMock.mock.calls[0]?.[1] as string[];
     expect(firstCallArguments).toEqual([
       "new-session",
@@ -214,6 +214,8 @@ describe("createSession", () => {
       "ccdash-abc",
       "-c",
       "/tmp/project",
+      "-e",
+      "MI_SESSION_DATA=/tmp/data folder/abc.json",
       ";",
       "set-option",
       "-t",
