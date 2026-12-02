@@ -114,7 +114,15 @@ async function finishVisualCheck(
   expect(await findHorizontalOverflow(page), "horizontal overflow").toEqual([]);
   expect(setup.pageErrors, "page errors").toEqual([]);
   expect(setup.unmocked, "API calls without a mock").toEqual([]);
-  await expect(target).toHaveScreenshot(`${name}-${width}-${theme}.png`, { mask: [page.locator(".xterm")] });
+  // The mask paints over everything inside the terminal's box, dialog included, so with a dialog
+  // open the terminal is hidden instead and the dialog stays in the picture.
+  const dialogOpen: boolean = (await page.getByRole("dialog").count()) > 0;
+  if (dialogOpen) {
+    await page.addStyleTag({ content: ".xterm { visibility: hidden; }" });
+  }
+  await expect(target).toHaveScreenshot(`${name}-${width}-${theme}.png`, {
+    mask: dialogOpen ? [] : [page.locator(".xterm")],
+  });
   await expectNoNewAxeRules(page, `states:${name}:${theme}:${width}`, axeInclude);
 }
 
