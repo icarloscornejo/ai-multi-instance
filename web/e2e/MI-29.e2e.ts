@@ -90,18 +90,29 @@ const rows = (page: Page) => view(page).getByRole("listitem");
 const entry = (page: Page) => page.getByRole("button", { name: "History", exact: true });
 const heading = (page: Page) => view(page).getByRole("heading", { name: "History" });
 const dialog = (page: Page) => page.getByRole("dialog");
+// Delete lives inside the record of the first row.
+async function askDelete(page: Page): Promise<void> {
+  await rows(page).first().getByRole("button").click();
+  await dialog(page).getByRole("button", { name: "Delete record" }).click();
+}
 
 test("lists closed sessions with every field", async ({ page }) => {
   await openApp(page);
   await entry(page).click();
   await expect(heading(page)).toBeFocused();
   await expect(rows(page)).toHaveCount(2);
-  for (const text of ["MI-12", "checkout-flow", "shop", "feature/checkout", "kestra", "Completed", "Merged the checkout flow", "$1.32", "Mar 2, 2026, 9:00", "Mar 2, 2026, 11:30"]) {
+  for (const text of ["MI-12", "checkout-flow · shop", "Completed", "Merged the checkout flow", "$1.32"]) {
     await expect(rows(page).first()).toContainText(text);
   }
-  for (const text of ["scratch-notes", "api", "Closed", "Cost unknown"]) {
+  for (const text of ["scratch-notes", "api", "Closed", "-"]) {
     await expect(rows(page).nth(1)).toContainText(text);
   }
+  await rows(page).first().getByRole("button").click();
+  for (const text of ["Read-only record", "kestra", "shop","feature/checkout", "3/2/2026", "Terminal output is not retained."]) {
+    await expect(dialog(page)).toContainText(text);
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
   // The inspector belongs to the live session underneath, not to the history.
   await expect(page.locator("aside")).toHaveCount(1);
   await page.keyboard.press("Escape");
@@ -115,7 +126,7 @@ test("filters by repo and result in the browser and by date on the server", asyn
   await expect(rows(page)).toHaveCount(1);
   await view(page).getByLabel("Result").selectOption("completed");
   await expect(rows(page)).toHaveCount(0);
-  await expect(view(page)).toContainText("No records match these filters");
+  await expect(view(page)).toContainText("No sessions");
   await view(page).getByLabel("Result").selectOption("");
   await view(page).getByLabel("Date").selectOption("today");
   await expect.poll(() => mock.calls.at(-1)).toBe("GET /api/history?from=2026-03-01&to=2026-03-01");
@@ -139,7 +150,7 @@ test("loading, then empty", async ({ page }) => {
   await expect(view(page)).toContainText("Loading history");
   await expect(view(page).getByRole("button", { name: "Clear history" })).toBeDisabled();
   release();
-  await expect(view(page)).toContainText("No closed sessions yet");
+  await expect(view(page)).toContainText("No sessions");
   await expect(view(page).getByRole("button", { name: "Clear history" })).toBeDisabled();
 });
 
@@ -156,11 +167,11 @@ test("delete one and delete all, each confirmed, never touching a session", asyn
   const mock = await openApp(page);
   await entry(page).click();
 
-  await rows(page).first().getByRole("button", { name: "Delete" }).click();
+  await askDelete(page);
   await dialog(page).getByRole("button", { name: "Cancel" }).click();
   expect(mock.mutations).toEqual([]);
 
-  await rows(page).first().getByRole("button", { name: "Delete" }).click();
+  await askDelete(page);
   await dialog(page).getByRole("button", { name: "Delete" }).click();
   await expect(rows(page)).toHaveCount(1);
   await expect(heading(page)).toBeFocused();
@@ -168,7 +179,7 @@ test("delete one and delete all, each confirmed, never touching a session", asyn
   await view(page).getByRole("button", { name: "Clear history" }).click();
   await expect(dialog(page)).toContainText("including those hidden by the filters");
   await dialog(page).getByRole("button", { name: "Delete all" }).click();
-  await expect(view(page)).toContainText("No closed sessions yet");
+  await expect(view(page)).toContainText("No sessions");
   await expect(heading(page)).toBeFocused();
   expect(mock.mutations).toEqual(["DELETE /api/history/r1?confirm=yes", "DELETE /api/history?confirm=all"]);
 });
@@ -176,7 +187,7 @@ test("delete one and delete all, each confirmed, never touching a session", asyn
 test("a failed delete stays in the dialog and Escape closes only the dialog", async ({ page }) => {
   await openApp(page, 1440, { deleteStatus: 500 });
   await entry(page).click();
-  await rows(page).first().getByRole("button", { name: "Delete" }).click();
+  await askDelete(page);
   await dialog(page).getByRole("button", { name: "Delete" }).click();
   await expect(dialog(page)).toContainText("History is unavailable.");
   // Focus is back inside the dialog, so Tab stays trapped there.
@@ -195,7 +206,7 @@ test("phone: opens from home and Back closes it", async ({ page }) => {
   await page.goBack();
   await expect(view(page)).toHaveCount(0);
   await entry(page).click();
-  await view(page).getByRole("button", { name: "Close" }).click();
+  await view(page).getByRole("button", { name: "Workspace" }).click();
   await expect(view(page)).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.history.state)).toBeNull();
 });

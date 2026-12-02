@@ -296,7 +296,7 @@ for (const theme of THEMES) {
     await board(page).getByRole("button", { name: "History" }).click();
     await expect(page.getByRole("region", { name: "History" })).toContainText("done-child");
     expect(await dimText(), "history").toEqual([]);
-    await page.getByRole("region", { name: "History" }).getByRole("button", { name: "Close" }).click();
+    await page.getByRole("region", { name: "History" }).getByRole("button", { name: /^(Workspace|Back to board)$/ }).click();
     await page.getByTitle("New instance").first().click();
     await expect(page.getByRole("dialog", { name: "New instance" })).toBeVisible();
     expect(await dimText(), "new instance").toEqual([]);

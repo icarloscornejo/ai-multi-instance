@@ -161,7 +161,7 @@ for (const width of [1440, 390]) {
     const history = page.getByRole("region", { name: "History" });
     await expect(history).toContainText("shipped-child");
     await expect(board(page)).toHaveCount(0);
-    await history.getByRole("button", { name: "Close" }).click();
+    await history.getByRole("button", { name: /^(Workspace|Back to board)$/ }).click();
     await expect(board(page)).toBeVisible();
   });
 }

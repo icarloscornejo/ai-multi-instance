@@ -36,4 +36,14 @@ export function dayQuery(date: "today" | "earlier", serverToday: string): string
   return `?to=${new Date(Date.parse(serverToday) - 86_400_000).toISOString().slice(0, 10)}`;
 }
 
-export const formatCost = (costUsd: number | null): string => (costUsd === null ? "Cost unknown" : `$${costUsd.toFixed(2)}`);
+// Cost first; a session without one (Codex) shows its tokens. null when neither is known.
+export function formatUsage(record: Pick<HistoryRecord, "costUsd" | "tokens">): string | null {
+  if (record.costUsd !== null) return `$${record.costUsd.toFixed(2)}`;
+  return record.tokens == null ? null : `${Math.round(record.tokens / 1000)}k tokens`;
+}
+
+// One orchestrator's records; all of them without one. The creation time tells a reused id apart.
+export function scopeRecords(records: HistoryRecord[], parent?: { id: string; createdAt: string }): HistoryRecord[] {
+  if (parent === undefined) return records;
+  return records.filter((record) => record.parentId === parent.id && record.parentCreatedAt === parent.createdAt);
+}

@@ -2047,13 +2047,24 @@ async function finalCostUsd(instance: InstanceRecord): Promise<number | null> {
   return typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : null;
 }
 
+// What a record shows as usage when there is no cost. Codex keeps its total in the rollout file, Claude in the snapshot.
+async function finalTokens(instance: InstanceRecord): Promise<number | null> {
+  let snapshot: Snapshot | null = await readInstanceSnapshot(instance);
+  if (snapshot === null || snapshot.provider !== instance.provider) return null;
+  if (instance.provider === "codex") snapshot = await enrichCodexStatus(snapshot);
+  const total: number =
+    instance.provider === "codex" ? Number(snapshot.contextUsed) : Number(snapshot.inputTokens ?? 0) + Number(snapshot.outputTokens ?? 0);
+  return Number.isFinite(total) && total > 0 ? total : null;
+}
+
 // History is best effort: a failed write is logged and never fails or undoes a close.
 async function recordClosedSafely(
   instanceId: string,
   facts: ClosedFacts,
   result: CloseResult | null,
   branch: string | null,
-  costUsd: number | null
+  costUsd: number | null,
+  tokens: number | null
 ): Promise<void> {
   try {
     await historyStore.recordClosed({
@@ -2067,6 +2078,7 @@ async function recordClosedSafely(
       parentName: facts.parentName,
       result,
       costUsd,
+      tokens,
       startedAt: facts.startedAt,
       endedAt: new Date().toISOString(),
       retentionDays: facts.retentionDays,
@@ -2109,6 +2121,7 @@ async function closeInstance(instanceId: string, requireParentId?: string, resul
     // Everything else it records comes from the registry draft that removes the instance, below.
     const branchAtClose: string | null = preInstance.worktree?.branch ?? (await currentBranch(preInstance.locationPath));
     const costUsd: number | null = await finalCostUsd(preInstance);
+    const tokens: number | null = await finalTokens(preInstance);
     const liveSession: PersistableSession | null = await readLiveSession(preInstance);
     if (liveSession !== null) {
       const resumeKey: string = sessionKeyFor(preInstance.provider, preInstance.locationPath, preInstance.label);
@@ -2228,7 +2241,7 @@ async function closeInstance(instanceId: string, requireParentId?: string, resul
       if (facts !== undefined) {
         if (warning !== null) safeLog({ type: "cleanup-kept", sessionId: instanceId, label: facts.label, retentionDays: facts.retentionDays });
         const closeResult: CloseResult | null = result !== undefined ? result : facts.parentId !== null ? { status: "cancelled", text: "Cancelled by user" } : null;
-        await recordClosedSafely(instanceId, facts, closeResult, branchAtClose, costUsd);
+        await recordClosedSafely(instanceId, facts, closeResult, branchAtClose, costUsd, tokens);
       }
     }
     return { kind: "closed", warning };

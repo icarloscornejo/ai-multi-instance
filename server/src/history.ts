@@ -48,6 +48,8 @@ export interface HistoryRecord {
   parentName: string | null;
   result: HistoryResult | null;
   costUsd: number | null;
+  // Absent on records written before tokens were kept.
+  tokens?: number | null;
   lastEvents: ActivityEntry[];
   startedAt: string;
   endedAt: string;
@@ -159,6 +161,7 @@ function isHistoryRecord(value: unknown): value is HistoryRecord {
     resultOk &&
     tagOk &&
     (value.costUsd === null || (typeof value.costUsd === "number" && Number.isFinite(value.costUsd))) &&
+    (value.tokens === undefined || value.tokens === null || (typeof value.tokens === "number" && Number.isFinite(value.tokens))) &&
     Array.isArray(value.lastEvents) &&
     isIsoTime(value.startedAt) &&
     isIsoTime(value.endedAt) &&

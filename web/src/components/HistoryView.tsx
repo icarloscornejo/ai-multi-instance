@@ -3,25 +3,37 @@ import { ApiError, api } from "../api";
 import {
   RESULT_LABELS,
   filterRecords,
-  formatCost,
+  formatUsage,
   repoName,
   repoOptions,
   resultKind,
+  scopeRecords,
   type DateFilter,
   type HistoryRecord,
   type ResultKind,
 } from "../history";
+import type { Instance } from "../types";
 import { errorTextClassName, inputClassName, statusTone } from "../ui";
 import { Modal } from "./Modal";
 import { Button } from "./primitives";
 
 const REQUEST_TIMEOUT_MS = 10_000;
-const noticeClassName = "rounded-lg border border-line bg-surface p-[20px] text-center text-[13px] text-txt-secondary";
-const formatTime = (iso: string): string => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+// The server's own default (server/src/history.ts), shown when no orchestrator says otherwise.
+const DEFAULT_RETENTION_DAYS = 30;
+const noticeClassName = "rounded-[13px] border border-line bg-surface p-[14px] text-[12px] text-txt-secondary";
+const filterClassName = `${inputClassName} !w-auto max-w-full max-[768px]:min-h-[42px]`;
+const formatTime = (iso: string): string => new Date(iso).toLocaleString("en-US");
+const formatClock = (iso: string): string => new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const message = (error: unknown): string => (error instanceof Error ? error.message : "Something went wrong.");
+const recordKey = (record: HistoryRecord): string => record.tag?.label ?? record.label;
 
-// "all" clears the whole history; a record deletes only itself.
-function ConfirmDelete({ target, onDeleted, onClose }: { target: HistoryRecord | "all"; onDeleted: () => void; onClose: () => void }) {
+const ignoreGone = (failure: unknown): void => {
+  // Already gone (deleted from another device, or expired): that is what was asked.
+  if (!(failure instanceof ApiError && failure.status === 404)) throw failure;
+};
+
+// "all" clears the whole history, or only one orchestrator's; a record deletes only itself.
+function ConfirmDelete({ target, parent, onDeleted, onClose }: { target: HistoryRecord | "all"; parent?: Instance; onDeleted: () => void; onClose: () => void }) {
   const [deleting, setDeleting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,14 +47,18 @@ function ConfirmDelete({ target, onDeleted, onClose }: { target: HistoryRecord |
     setDeleting(true);
     setError(null);
     try {
-      await (target === "all" ? api.clearHistory() : api.deleteHistoryRecord(target.recordId));
+      if (target !== "all") {
+        await api.deleteHistoryRecord(target.recordId).catch(ignoreGone);
+      } else if (parent === undefined) {
+        await api.clearHistory();
+      } else {
+        // ponytail: one request per record; a scoped DELETE on the server if a history ever gets long.
+        for (const record of scopeRecords(await api.listHistory("all"), parent)) {
+          await api.deleteHistoryRecord(record.recordId).catch(ignoreGone);
+        }
+      }
       onDeleted();
     } catch (failure) {
-      // Already gone (deleted from another device, or expired): that is what was asked.
-      if (target !== "all" && failure instanceof ApiError && failure.status === 404) {
-        onDeleted();
-        return;
-      }
       setDeleting(false);
       setError(message(failure));
     }
@@ -68,10 +84,10 @@ function ConfirmDelete({ target, onDeleted, onClose }: { target: HistoryRecord |
     >
       <p className="text-[12.5px] leading-[1.5] text-txt-body">
         {target === "all" ? (
-          "Every history record will be deleted, including those hidden by the filters."
+          `Every history record${parent === undefined ? "" : ` of ${parent.label}`} will be deleted, including those hidden by the filters.`
         ) : (
           <>
-            The history record of <strong className="text-txt-bright">{target.tag?.label ?? target.label}</strong> will be deleted.
+            The history record of <strong className="text-txt-bright">{recordKey(target)}</strong> will be deleted.
           </>
         )}{" "}
         Live sessions are not touched.
@@ -81,38 +97,105 @@ function ConfirmDelete({ target, onDeleted, onClose }: { target: HistoryRecord |
   );
 }
 
-function Row({ record, onDelete }: { record: HistoryRecord; onDelete: () => void }) {
-  const kind: ResultKind = resultKind(record);
+function ResultStatus({ kind }: { kind: ResultKind }) {
+  const strong: boolean = kind === "completed" || kind === "failed";
   return (
-    <li className="flex flex-col gap-[10px] p-[12px_13px] sm:flex-row sm:items-center">
-      <div className="flex min-w-0 flex-1 flex-col gap-[4px] break-words text-[12px] text-txt-secondary">
-        <div className="flex flex-wrap items-baseline gap-[9px] text-[13px]">
-          <strong className="text-txt-bright">{record.tag?.label ?? record.label}</strong>
-          {record.tag !== null && <span>{record.label}</span>}
-          <span className={`text-[11px] font-semibold ${kind === "completed" || kind === "failed" ? statusTone(kind) : ""}`}>
-            {RESULT_LABELS[kind]}
+    <span
+      className={`inline-flex items-center gap-[6px] whitespace-nowrap text-[11px] leading-[normal] ${strong ? `font-[750] ${statusTone(kind as "completed" | "failed")}` : "font-[650] text-txt-secondary"}`}
+    >
+      <span aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
+      {RESULT_LABELS[kind]}
+    </span>
+  );
+}
+
+function Row({ record, onOpen }: { record: HistoryRecord; onOpen: () => void }) {
+  const repo: string = repoName(record.repo);
+  return (
+    <li className="group">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="grid min-h-[52px] w-full grid-cols-[minmax(0,1.7fr)_minmax(70px,.75fr)_minmax(75px,.75fr)_minmax(65px,.55fr)_18px] items-center gap-[12px] border-t border-line bg-surface group-first:border-t-0 max-[768px]:border max-[768px]:group-first:border-t px-[13px] py-[9px] text-left leading-[normal] hover:bg-raised max-[768px]:flex max-[768px]:min-h-[74px] max-[768px]:flex-wrap max-[768px]:gap-[8px] max-[768px]:rounded-[13px] max-[768px]:p-[13px]"
+      >
+        <span className="min-w-0 [overflow-wrap:anywhere] max-[768px]:flex-[1_1_65%]">
+          <strong className="block text-[13px] text-txt-bright">{recordKey(record)}</strong>
+          <span className="mt-[4px] block text-[11px] text-txt-secondary" title={record.repo}>
+            {record.tag === null ? repo : `${record.label} · ${repo}`}
           </span>
-        </div>
-        <div className="flex flex-wrap gap-x-[12px]">
-          <span title={record.repo}>{repoName(record.repo)}</span>
-          {record.branch !== null && <span className="font-mono">{record.branch}</span>}
-          {record.parentName !== null && <span>Parent: {record.parentName}</span>}
-          <span className="font-mono">{formatCost(record.costUsd)}</span>
-        </div>
-        <div>
-          {formatTime(record.startedAt)} to {formatTime(record.endedAt)}
-        </div>
-        {record.result !== null && record.result.text !== "" && <p className="text-txt-body">{record.result.text}</p>}
-      </div>
-      <Button variant="ghost" onClick={onDelete} className="self-end sm:self-center">
-        Delete
-      </Button>
+        </span>
+        <span className="flex">
+          <ResultStatus kind={resultKind(record)} />
+        </span>
+        <span className="text-[11px] text-txt-secondary [overflow-wrap:anywhere] max-[768px]:hidden">{record.result?.text || "Closed"}</span>
+        <span className="text-[11px] text-txt-secondary [overflow-wrap:anywhere]">
+          {formatUsage(record) ?? "-"}
+          <span className="mt-[4px] block">{formatClock(record.endedAt)}</span>
+        </span>
+        <span className="max-[768px]:ml-auto">
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[17px] w-[17px] fill-none stroke-current stroke-[1.65] [stroke-linecap:round] [stroke-linejoin:round]">
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+        </span>
+      </button>
     </li>
   );
 }
 
-// The closed sessions, newest first as the server sends them.
-export function HistoryView({ onClose }: { onClose: () => void }) {
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between gap-[8px] text-[12px]">
+      <span className="text-txt-secondary">{label}</span>
+      <strong className="min-w-0 text-right text-txt-bright [overflow-wrap:anywhere]">{value}</strong>
+    </div>
+  );
+}
+
+// Everything the history keeps about one closed session. Nothing here can change it, only delete it.
+function RecordModal({ record, onDelete, onClose }: { record: HistoryRecord; onDelete: () => void; onClose: () => void }) {
+  const link: string | undefined = record.result?.link;
+  return (
+    <Modal title={recordKey(record)} onClose={onClose}>
+     <div className="contents leading-[normal]">
+      <div className="flex items-center gap-[10px]">
+        <ResultStatus kind={resultKind(record)} />
+        <span className="text-[12px] text-txt-secondary">Read-only record</span>
+      </div>
+      <p className="text-[13px] text-txt-primary [overflow-wrap:anywhere]">{record.label}</p>
+      {record.result !== null && record.result.text !== "" && (
+        <p className="text-[13px] text-txt-primary [overflow-wrap:anywhere]">{record.result.text}</p>
+      )}
+      {/* The link comes from the agent: anything but a web address stays unclickable. */}
+      {link !== undefined && /^https?:\/\//i.test(link) && (
+        <p className="text-[13px]">
+          <a href={link} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">
+            Result link
+          </a>
+        </p>
+      )}
+      <Metric label="Orchestrator" value={record.parentName ?? "Standalone"} />
+      <Metric label="Repository" value={repoName(record.repo)} />
+      <Metric label="Branch" value={record.branch ?? "-"} />
+      <Metric label="Started" value={formatTime(record.startedAt)} />
+      <Metric label="Ended" value={formatTime(record.endedAt)} />
+      <Metric label="Usage" value={formatUsage(record) ?? "-"} />
+      <div className="text-[10px] font-bold uppercase tracking-[.09em] text-txt-secondary">Last events</div>
+      {(record.lastEvents ?? []).map((event, index) => (
+        <p key={index} className="text-[13px] text-txt-primary">
+          {formatClock(event.at)} · {event.type.charAt(0).toUpperCase() + event.type.slice(1)}
+        </p>
+      ))}
+      <span className="text-[12px] text-txt-secondary">Terminal output is not retained.</span>
+      <Button variant="danger" onClick={onDelete} className="shrink-0">
+        Delete record
+      </Button>
+     </div>
+    </Modal>
+  );
+}
+
+// The closed sessions, newest first as the server sends them. With `parent`, only that orchestrator's.
+export function HistoryView({ onClose, parent }: { onClose: () => void; parent?: Instance }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [date, setDate] = useState<DateFilter>("all");
   const [repo, setRepo] = useState<string>("");
@@ -121,6 +204,7 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
   const [records, setRecords] = useState<HistoryRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadCount, setReloadCount] = useState<number>(0);
+  const [opened, setOpened] = useState<HistoryRecord | null>(null);
   const [target, setTarget] = useState<HistoryRecord | "all" | null>(null);
   const focusPending = useRef<boolean>(false);
 
@@ -169,30 +253,39 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
     reload();
   };
 
-  const dated: boolean = date !== "all";
-  const shown: HistoryRecord[] = filterRecords(records ?? [], repo, result);
-  const clearDisabled: boolean = records === null || (records.length === 0 && !dated);
+  const scoped: HistoryRecord[] = scopeRecords(records ?? [], parent);
+  const shown: HistoryRecord[] = filterRecords(scoped, repo, result);
+  const clearDisabled: boolean = records === null || (scoped.length === 0 && date === "all");
+  const retentionDays: number = parent?.orchestrator?.config.historyRetentionDays ?? DEFAULT_RETENTION_DAYS;
 
   return (
     <>
       <section
         aria-label="History"
-        // On the view itself, so Escape in the dialog (a sibling) never closes it.
+        // On the view itself, so Escape in a dialog (a sibling) never closes it.
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
         }}
-        className="h-full overflow-y-auto bg-app p-[20px_16px]"
+        className="h-full overflow-y-auto bg-app"
       >
-        <div className="mx-auto flex max-w-[860px] flex-col gap-[14px]">
-          <div className="flex flex-wrap items-center gap-[12px]">
-            <div className="min-w-0 flex-1">
-              <h2 ref={headingRef} tabIndex={-1} className="text-[22px] font-bold tracking-[-.02em] text-txt-bright outline-none">
+        <div className="mx-auto flex max-w-[1450px] flex-col gap-[25px] px-[28px] pb-[36px] pt-[28px] text-[13px] leading-[normal] max-[1151px]:px-[22px] max-[1151px]:py-[24px] max-[768px]:gap-[22px] max-[768px]:px-[14px] max-[768px]:pb-[28px] max-[768px]:pt-[19px]">
+          <div className="flex flex-wrap items-end gap-[14px] max-[768px]:items-start">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-[.09em] text-txt-secondary">Orchestration / Archive</div>
+              <h2
+                ref={headingRef}
+                tabIndex={-1}
+                className="mt-[7px] text-[29px] font-[650] leading-[1.15] tracking-[-.045em] text-txt-bright outline-none max-[768px]:text-[26px]"
+              >
                 History
               </h2>
-              <p className="text-[13px] text-txt-secondary">Read-only records of closed sessions.</p>
+              <p className="mt-[7px] text-[12px] text-txt-secondary">
+                {parent?.label ?? "All orchestrators"} · Read-only session records · {retentionDays} days
+              </p>
             </div>
-            <Button variant="ghost" onClick={onClose}>
-              Close
+            <span className="flex-1" />
+            <Button onClick={onClose}>
+              {parent === undefined ? "Workspace" : "Back to board"}
             </Button>
             <Button variant="danger" onClick={() => setTarget("all")} disabled={clearDisabled}>
               Clear history
@@ -200,13 +293,13 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
           </div>
 
           {/* The V4 toolbar: Date, Result, Repository. */}
-          <div className="grid grid-cols-3 gap-[10px]">
-            <select aria-label="Date" value={date} onChange={(event) => setDate(event.target.value as DateFilter)} className={inputClassName}>
+          <div className="mb-[12px] flex flex-wrap items-center gap-[8px]">
+            <select aria-label="Date" value={date} onChange={(event) => setDate(event.target.value as DateFilter)} className={filterClassName}>
               <option value="all">All</option>
               <option value="today">Today</option>
               <option value="earlier">Earlier</option>
             </select>
-            <select aria-label="Result" value={result} onChange={(event) => setResult(event.target.value as ResultKind | "")} className={inputClassName}>
+            <select aria-label="Result" value={result} onChange={(event) => setResult(event.target.value as ResultKind | "")} className={filterClassName}>
               <option value="">All</option>
               {Object.entries(RESULT_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -214,9 +307,9 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
                 </option>
               ))}
             </select>
-            <select aria-label="Repository" value={repo} onChange={(event) => setRepo(event.target.value)} className={inputClassName}>
+            <select aria-label="Repository" value={repo} onChange={(event) => setRepo(event.target.value)} className={filterClassName}>
               <option value="">All</option>
-              {repoOptions(records ?? [], repo).map((path) => (
+              {repoOptions(scoped, repo).map((path) => (
                 <option key={path} value={path} title={path}>
                   {repoName(path)}
                 </option>
@@ -231,18 +324,38 @@ export function HistoryView({ onClose }: { onClose: () => void }) {
             </div>
           ) : records === null ? (
             <p className={noticeClassName}>Loading history...</p>
-          ) : shown.length === 0 ? (
-            <p className={noticeClassName}>{records.length === 0 && !dated ? "No closed sessions yet." : "No records match these filters."}</p>
           ) : (
-            <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-              {shown.map((record) => (
-                <Row key={record.recordId} record={record} onDelete={() => setTarget(record)} />
-              ))}
-            </ul>
+            <div>
+              <div className="mb-[8px] flex items-center gap-[8px] px-[2px]">
+                <h3 className="text-[12px] font-[650] text-txt-bright">Records</h3>
+                <span className="text-[11px] font-[650] tabular-nums text-txt-secondary">{shown.length}</span>
+              </div>
+              <div className="overflow-hidden rounded-[13px] border border-line bg-surface max-[768px]:border-0 max-[768px]:bg-transparent">
+                {shown.length === 0 ? (
+                  <p className="p-[14px] text-[12px] text-txt-secondary">No sessions</p>
+                ) : (
+                  <ul className="flex flex-col max-[768px]:gap-[7px]">
+                    {shown.map((record) => (
+                      <Row key={record.recordId} record={record} onOpen={() => setOpened(record)} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </section>
-      {target !== null && <ConfirmDelete target={target} onDeleted={deleted} onClose={() => setTarget(null)} />}
+      {opened !== null && (
+        <RecordModal
+          record={opened}
+          onClose={() => setOpened(null)}
+          onDelete={() => {
+            setOpened(null);
+            setTarget(opened);
+          }}
+        />
+      )}
+      {target !== null && <ConfirmDelete target={target} parent={parent} onDeleted={deleted} onClose={() => setTarget(null)} />}
     </>
   );
 }

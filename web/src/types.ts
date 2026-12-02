@@ -210,8 +210,11 @@ export interface HistoryRecord {
   parentId: string | null;
   parentName: string | null;
   parentCreatedAt: string | null;
-  result: { status: "completed" | "failed" | "cancelled"; text: string } | null;
+  result: { status: "completed" | "failed" | "cancelled"; text: string; link?: string } | null;
   costUsd: number | null;
+  // Absent on records written before tokens were kept.
+  tokens?: number | null;
+  lastEvents?: { at: string; type: string }[];
   startedAt: string;
   endedAt: string;
 }

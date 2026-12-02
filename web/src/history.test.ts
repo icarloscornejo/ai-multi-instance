@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { dayQuery, filterRecords, formatCost, repoName, repoOptions, resultKind, type HistoryRecord } from "./history";
+import { dayQuery, filterRecords, formatUsage, repoName, repoOptions, resultKind, scopeRecords,type HistoryRecord } from "./history";
 
 function record(recordId: string, repo: string, status: "completed" | "failed" | "cancelled" | null): HistoryRecord {
   return {
@@ -70,10 +70,19 @@ describe("history helpers", () => {
     expect(dayQuery("earlier", "2026-01-01")).toBe("?to=2025-12-31");
   });
 
-  it("names the repo by its folder, formats cost and result", () => {
+  it("scopes to one orchestrator, telling a reused id apart", () => {
+    const parent = { id: "boss", createdAt: "2026-01-01" };
+    const mine: HistoryRecord = { ...record("mine", "/p/a", null), parentId: "boss", parentCreatedAt: "2026-01-01" };
+    const older: HistoryRecord = { ...mine, recordId: "older", parentCreatedAt: "2025-01-01" };
+    expect(ids(scopeRecords([mine, older, ...RECORDS], parent))).toEqual(["mine"]);
+    expect(scopeRecords(RECORDS)).toBe(RECORDS);
+  });
+
+  it("names the repo by its folder, formats usage and result", () => {
     expect(repoName("/p/shop")).toBe("shop");
-    expect(formatCost(1.5)).toBe("$1.50");
-    expect(formatCost(null)).toBe("Cost unknown");
+    expect(formatUsage({ costUsd: 1.5, tokens: 9000 })).toBe("$1.50");
+    expect(formatUsage({ costUsd: null, tokens: 40800 })).toBe("41k tokens");
+    expect(formatUsage({ costUsd: null })).toBeNull();
     expect(resultKind(RECORDS[3])).toBe("closed");
     expect(resultKind(RECORDS[1])).toBe("failed");
   });

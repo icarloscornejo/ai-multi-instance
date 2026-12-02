@@ -306,6 +306,21 @@ describe("recording every close path", () => {
   });
 });
 
+describe("final tokens", () => {
+  it("stores Claude's input plus output and Codex's rollout total, null when unknown", async () => {
+    stateHolder.current = baseState([makeInstance({ id: "claude01", tmuxSession: "ccdash-claude01" }), makeInstance({ id: "codex001", tmuxSession: "ccdash-codex001", label: "c", provider: "codex" }), makeInstance({ id: "nosnap01", tmuxSession: "ccdash-nosnap01", label: "n" })]);
+    await writeSnapshot("claude01", { provider: "claude", inputTokens: 1000, outputTokens: 500 });
+    const rollout: string = path.join(snapshotFolder.current, "rollout.jsonl");
+    await fs.writeFile(rollout, JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { total_tokens: 41000 } } } }), "utf8");
+    await writeSnapshot("codex001", { provider: "codex", sessionFile: rollout });
+
+    for (const id of ["claude01", "codex001", "nosnap01"]) await deleteInstance(id);
+
+    const byId = Object.fromEntries((await historyStore.list({})).map((record) => [record.id, record.tokens]));
+    expect(byId).toEqual({ claude01: 1500, codex001: 41000, nosnap01: null });
+  });
+});
+
 describe("an orchestrator that is deleted", () => {
   it("keeps its children's history with its name and logs each detached child", async () => {
     stateHolder.current = baseState([makeBoss("secret", "orch0001", "boss"), makeKid("kid00001", "orch0001"), makeKid("kid00002", "orch0001")]);
