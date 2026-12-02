@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   DndContext,
   PointerSensor,
@@ -9,7 +17,6 @@ import {
 } from "@dnd-kit/core";
 import {
   SortableContext,
-  arrayMove,
   verticalListSortingStrategy,
   useSortable,
 } from "@dnd-kit/sortable";
@@ -17,10 +24,17 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
 import type { AgentState, Instance, PrEventsResponse, UpdateStatus } from "../types";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
-import { agentStateLabel, agentStateTone } from "../agentState";
+import { agentStateLabel, agentStateTone, sortByWaiting } from "../agentState";
 import type { Theme } from "../theme";
-import { getHostRailWidth, setHostRailWidth } from "../hostPrefs";
+import {
+  getHostCollapsedOrchestrators,
+  getHostRailWidth,
+  setHostCollapsedOrchestrators,
+  setHostRailWidth,
+} from "../hostPrefs";
+import { groupInstances, reorderNormal } from "../railGroups";
 import { formatCountdown } from "../ui";
+import { StatusLabel } from "./primitives";
 import { UpdatePopover } from "./UpdatePopover";
 
 const DEFAULT_RAIL_WIDTH = 248;
@@ -112,11 +126,7 @@ function RailRow({
       {...(isEditing ? {} : listeners)}
       onClick={() => onSelect(instance.id)}
       onDoubleClick={startEditing}
-      className={`group relative flex h-[37px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border px-[10px] text-[13px] ${
-        isActive
-          ? "border-line bg-soft font-semibold text-txt-bright"
-          : "border-transparent text-txt-secondary hover:bg-soft hover:text-txt-body"
-      } ${agentState === "waiting" && !isActive ? "bg-status-warn/10" : ""} ${isDragging ? "z-10 opacity-80" : ""}`}
+      className={`group relative flex h-[37px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border px-[10px] text-[13px] ${rowTone(isActive, agentState)} ${isDragging ? "z-10 opacity-80" : ""}`}
     >
       {isEditing ? (
         <input
@@ -138,34 +148,152 @@ function RailRow({
         <span
           ref={labelSpanRef}
           className="min-w-0 flex-1 truncate cursor-text select-none"
-          title="Double-click to rename"
+          title={renameTitle(instance.label)}
         >
           {instance.label}
         </span>
       )}
-      {!isEditing && prEventsBadgeText(prEventsPending) !== null && (
-        <span title={prEventsBadgeTitle(prEventsProvider)} className="shrink-0 rounded-sm border border-accent-border px-[4px] text-[10px] font-semibold text-txt-secondary">
-          PR {prEventsBadgeText(prEventsPending)}
-        </span>
-      )}
+      {!isEditing && <PrBadge pending={prEventsPending} provider={prEventsProvider} />}
       {!isEditing && agentState !== undefined && (
         <span className={`shrink-0 text-[11px] font-semibold ${agentStateTone(agentState)}`}>
           {agentStateLabel(agentState)}
         </span>
       )}
-      {!isEditing && (
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onCloseRequest(instance);
+      {!isEditing && <CloseButton onClose={() => onCloseRequest(instance)} />}
+    </div>
+  );
+}
+
+const renameTitle = (name: string): string => `${name} (double-click to rename)`;
+
+function rowTone(isActive: boolean, agentState: AgentState | undefined): string {
+  const base: string = isActive
+    ? "border-line bg-soft font-semibold text-txt-bright"
+    : "border-transparent text-txt-secondary hover:bg-soft hover:text-txt-body";
+  return `${base} ${agentState === "waiting" && !isActive ? "bg-status-warn/10" : ""}`;
+}
+
+function PrBadge({ pending, provider }: { pending: number | undefined; provider?: "gitlab" }) {
+  if (prEventsBadgeText(pending) === null) return null;
+  return (
+    <span title={prEventsBadgeTitle(provider)} className="shrink-0 rounded-sm border border-accent-border px-[4px] text-[10px] font-semibold text-txt-secondary">
+      PR {prEventsBadgeText(pending)}
+    </span>
+  );
+}
+
+function CloseButton({ onClose }: { onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        onClose();
+      }}
+      title="Close instance"
+      className="w-0 shrink-0 overflow-hidden text-[12px] leading-none text-txt-dim opacity-0 transition-[width,opacity] hover:text-diff-removed group-hover:w-[12px] group-hover:opacity-100 focus-visible:w-[12px] focus-visible:opacity-100"
+    >
+      ✕
+    </button>
+  );
+}
+
+// Orchestrator and child rows: never draggable, so they select through a native button.
+function GroupRow({
+  isChild,
+  leading,
+  trailing,
+  closeButton,
+  name,
+  fullName,
+  isActive,
+  agentState,
+  isEditing,
+  draftLabel,
+  editInputRef,
+  onSelect,
+  onStartEditing,
+  onDraftLabelChange,
+  onCommitEditing,
+  onCancelEditing,
+}: {
+  isChild: boolean;
+  leading?: ReactNode;
+  trailing: ReactNode;
+  closeButton?: ReactNode;
+  name: string;
+  fullName: string;
+  isActive: boolean;
+  agentState: AgentState | undefined;
+  isEditing: boolean;
+  draftLabel: string;
+  editInputRef: RefObject<HTMLInputElement>;
+  onSelect: () => void;
+  onStartEditing: () => void;
+  onDraftLabelChange: (value: string) => void;
+  onCommitEditing: () => void;
+  onCancelEditing: () => void;
+}) {
+  return (
+    <div
+      data-rail-child={isChild ? "" : undefined}
+      className={`group flex w-full shrink-0 items-center rounded-[9px] border pr-[10px] ${
+        isChild ? "h-[32px] text-[12px]" : "h-[37px] pl-[3px] text-[13px]"
+      } ${rowTone(isActive, agentState)}`}
+    >
+      {leading}
+      {isEditing ? (
+        <input
+          ref={editInputRef}
+          value={draftLabel}
+          onChange={(event) => onDraftLabelChange(event.target.value)}
+          onBlur={onCommitEditing}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") onCommitEditing();
+            else if (event.key === "Escape") onCancelEditing();
           }}
-          title="Close instance"
-          className="w-0 shrink-0 overflow-hidden text-[12px] leading-none text-txt-dim opacity-0 transition-[width,opacity] hover:text-diff-removed group-hover:w-[12px] group-hover:opacity-100 focus-visible:w-[12px] focus-visible:opacity-100"
-        >
-          ✕
-        </button>
+          className="min-w-0 flex-1 bg-transparent outline-none"
+        />
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={onSelect}
+            onDoubleClick={onStartEditing}
+            className={`flex h-full min-w-0 flex-1 items-center gap-[6px] text-left ${isChild ? "pl-[27px]" : "pl-[6px]"}`}
+          >
+            <span className="min-w-0 flex-1 select-none truncate" title={fullName}>
+              {name}
+            </span>
+            {trailing}
+          </button>
+          {closeButton}
+        </>
       )}
+    </div>
+  );
+}
+
+function ChildStatus({ agentState }: { agentState: AgentState | undefined }) {
+  if (agentState !== undefined) {
+    return (
+      <span className="shrink-0 capitalize">
+        <StatusLabel kind={agentState} showDot />
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex shrink-0 items-center gap-[6px] text-[11px] font-semibold text-txt-dim">
+      <span data-dot="" aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
+      Unknown
+    </span>
+  );
+}
+
+function RailLabel({ children }: { children: ReactNode }) {
+  return (
+    <div className="shrink-0 px-[9px] pb-[7px] pt-[12px] text-[10px] font-bold uppercase tracking-[.08em] text-txt-secondary">
+      {children}
     </div>
   );
 }
@@ -274,12 +402,14 @@ export function InstanceRail({
     }
   };
 
+  // parentId too: a detach arriving mid-rename remounts the row, and the new input needs focus.
+  const editingParentId: string | undefined = instances.find((instance) => instance.id === editingInstanceId)?.parentId;
   useEffect(() => {
     if (editingInstanceId !== null) {
       editInputRef.current?.focus();
       editInputRef.current?.select();
     }
-  }, [editingInstanceId]);
+  }, [editingInstanceId, editingParentId]);
 
   useEffect(() => {
     onEditingChange(editingInstanceId !== null);
@@ -298,16 +428,104 @@ export function InstanceRail({
     setEditingInstanceId(null);
   };
 
+  const { groups, normal } = groupInstances(instances);
+  const normalIds: string[] = normal.map((instance) => instance.id);
+  const [collapsedIds, setCollapsedIds] = useState<string[]>(getHostCollapsedOrchestrators);
+
+  const toggleCollapsed = (orchestratorId: string): void => {
+    const next: string[] = collapsedIds.includes(orchestratorId)
+      ? collapsedIds.filter((id) => id !== orchestratorId)
+      : [...collapsedIds, orchestratorId];
+    setCollapsedIds(next);
+    setHostCollapsedOrchestrators(next);
+  };
+
   const handleDragEnd = (event: DragEndEvent): void => {
     const { active, over } = event;
-    if (over === null || active.id === over.id) {
-      return;
+    const nextIds: string[] | null = reorderNormal(
+      instances.map((instance) => instance.id),
+      normalIds,
+      String(active.id),
+      over === null ? null : String(over.id),
+    );
+    if (nextIds !== null) {
+      onReorder(nextIds);
     }
-    const ids: string[] = instances.map((instance) => instance.id);
-    const fromIndex: number = ids.indexOf(String(active.id));
-    const toIndex: number = ids.indexOf(String(over.id));
-    onReorder(arrayMove(ids, fromIndex, toIndex));
   };
+
+  const groupRowProps = (instance: Instance) => ({
+    isActive: instance.id === activeInstanceId,
+    agentState: agentStates[instance.id],
+    isEditing: editingInstanceId === instance.id,
+    draftLabel,
+    editInputRef,
+    onDraftLabelChange: setDraftLabel,
+    onCommitEditing: commitEditing,
+    onCancelEditing: () => setEditingInstanceId(null),
+    onSelect: () => onSelect(instance.id),
+    onStartEditing: () => startEditing(instance),
+  });
+
+  const prBadge = (instance: Instance) => (
+    <PrBadge pending={prEvents?.[instance.id]?.pending} provider={prEvents?.[instance.id]?.provider} />
+  );
+
+  const orchestratorRows = groups.map(({ orchestrator, children }) => {
+    const expanded: boolean = !collapsedIds.includes(orchestrator.id);
+    const waiting: number = children.filter((child) => agentStates[child.id] === "waiting").length;
+    return (
+      <Fragment key={orchestrator.id}>
+        <GroupRow
+          {...groupRowProps(orchestrator)}
+          isChild={false}
+          name={orchestrator.label}
+          fullName={renameTitle(orchestrator.label)}
+          leading={
+            <button
+              type="button"
+              onClick={() => toggleCollapsed(orchestrator.id)}
+              aria-expanded={expanded}
+              aria-label={`${expanded ? "Collapse" : "Expand"} ${orchestrator.label}`}
+              className="h-[30px] w-[22px] shrink-0 rounded-[6px] text-txt-secondary hover:text-txt-bright"
+            >
+              {expanded ? "⌄" : "›"}
+            </button>
+          }
+          trailing={
+            <>
+              {prBadge(orchestrator)}
+              <span title={`${children.length} child sessions`} className="shrink-0 text-[11px] font-semibold tabular-nums text-txt-secondary">
+                {children.length}
+              </span>
+              <span
+                title={`${waiting} waiting`}
+                className={`shrink-0 text-[11px] font-semibold tabular-nums ${waiting > 0 ? "text-status-warn" : "text-txt-dim"}`}
+              >
+                {waiting} waiting
+              </span>
+            </>
+          }
+        />
+        {expanded &&
+          sortByWaiting(children, agentStates).map((child) => (
+            <GroupRow
+              key={child.id}
+              {...groupRowProps(child)}
+              isChild
+              name={child.tag?.label ?? child.label}
+              fullName={renameTitle(child.tag === undefined ? child.label : `${child.tag.label} · ${child.label}`)}
+              trailing={
+                <>
+                  {prBadge(child)}
+                  <ChildStatus agentState={agentStates[child.id]} />
+                </>
+              }
+              closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}
+            />
+          ))}
+      </Fragment>
+    );
+  });
 
   return (
     <aside
@@ -335,18 +553,24 @@ export function InstanceRail({
         Multi-Instance
       </div>
 
-      <div className="px-[9px] pb-[7px] pt-[12px] text-[10px] font-bold uppercase tracking-[.08em] text-txt-secondary">
-        Instances
-      </div>
+      {/* One scroll for both sections; with no orchestrators the heading stays pinned above it. */}
+      {groups.length === 0 && <RailLabel>Instances</RailLabel>}
       <div className="rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {groups.length > 0 && (
+          <>
+            <RailLabel>Orchestrators</RailLabel>
+            {orchestratorRows}
+            <RailLabel>Instances</RailLabel>
+          </>
+        )}
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
           modifiers={[restrictToVerticalAxis]}
           onDragEnd={handleDragEnd}
         >
-          <SortableContext items={instances.map((instance) => instance.id)} strategy={verticalListSortingStrategy}>
-            {instances.map((instance) => (
+          <SortableContext items={normalIds} strategy={verticalListSortingStrategy}>
+            {normal.map((instance) => (
               <RailRow
                 key={instance.id}
                 instance={instance}

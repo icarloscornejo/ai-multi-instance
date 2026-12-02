@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Instance } from "../types";
+import type { AgentState, Instance } from "../types";
 import { EmptyState } from "./EmptyState";
 import { InstanceRail } from "./InstanceRail";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -23,13 +23,13 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: (): null => null, setItem: (): void => {} });
 });
 
-function renderRail(): string {
+function renderRail(instances: Instance[] = [INSTANCE], agentStates: Record<string, AgentState> = { "i-1": "waiting" }): string {
   const noop = (): void => {};
   return renderToStaticMarkup(
     <InstanceRail
-      instances={[INSTANCE]}
+      instances={instances}
       activeInstanceId="i-1"
-      agentStates={{ "i-1": "waiting" }}
+      agentStates={agentStates}
       updateStatus={null}
       updateRequired={false}
       countdownMs={0}
@@ -74,11 +74,48 @@ describe("InstanceRail shell", () => {
     expect(stateSpan).not.toContain("uppercase");
   });
 
-  it("shows no orchestration entries yet", () => {
+  it("shows no orchestration entries without an orchestrator", () => {
     const markup: string = renderRail();
     for (const unwanted of ["Needs you", "Orchestrators", "History"]) {
       expect(markup).not.toContain(unwanted);
     }
+  });
+});
+
+describe("InstanceRail orchestrator groups", () => {
+  const orchestrator: Instance = {
+    ...INSTANCE,
+    id: "o-1",
+    label: "kestra",
+    orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 7 } },
+  };
+  const child = (id: string, extra: Partial<Instance> = {}): Instance => ({ ...INSTANCE, id, label: id, parentId: "o-1", ...extra });
+  const children: Instance[] = [child("idle-child", { tag: { label: "MI-19" } }), child("silent-child"), child("waiting-child")];
+
+  it("puts Orchestrators above Instances with both counts", () => {
+    const markup: string = renderRail([INSTANCE, orchestrator, ...children], { "waiting-child": "waiting" });
+    expect(markup.indexOf(">Orchestrators<")).toBeGreaterThan(-1);
+    expect(markup.indexOf(">Orchestrators<")).toBeLessThan(markup.indexOf(">Instances<"));
+    expect(markup).toContain('title="3 child sessions"');
+    expect(markup).toContain('title="1 waiting"');
+  });
+
+  it("shows a zero waiting count", () => {
+    expect(renderRail([orchestrator], {})).toContain('title="0 waiting"');
+  });
+
+  it("lists waiting children first, by tag or label, with a state word and a dot", () => {
+    const markup: string = renderRail([orchestrator, ...children], { "idle-child": "idle", "waiting-child": "waiting" });
+    expect(markup.indexOf(">waiting-child<")).toBeLessThan(markup.indexOf(">MI-19<"));
+    expect(markup.indexOf(">MI-19<")).toBeLessThan(markup.indexOf(">silent-child<"));
+    expect(markup).toContain("h-[32px]");
+    expect(markup).toContain("capitalize");
+    expect(markup).toContain("data-dot");
+    expect(markup).toContain(">idle<");
+    expect(markup).toContain("></span>waiting</span>");
+    expect(markup).toContain('title="1 waiting"');
+    expect(markup).toContain("Unknown");
+    expect(markup).toContain('title="MI-19 · idle-child (double-click to rename)"');
   });
 });
 

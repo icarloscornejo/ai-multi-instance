@@ -47,3 +47,20 @@ export function getHostInspectorVisible(): boolean | null {
 export function setHostInspectorVisible(visible: boolean): void {
   localStorage.setItem(INSPECTOR_VISIBLE_STORAGE_KEY, visible ? "1" : "0");
 }
+
+// Orchestrator groups the person collapsed in the rail. Anything unexpected reads as none.
+const COLLAPSED_ORCHESTRATORS_STORAGE_KEY = "ccdash.collapsedOrchestrators";
+
+export function getHostCollapsedOrchestrators(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(COLLAPSED_ORCHESTRATORS_STORAGE_KEY) ?? "[]");
+    return Array.isArray(parsed) && parsed.every((id) => typeof id === "string") ? parsed : [];
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+}
+
+export function setHostCollapsedOrchestrators(instanceIds: string[]): void {
+  localStorage.setItem(COLLAPSED_ORCHESTRATORS_STORAGE_KEY, JSON.stringify(instanceIds));
+}

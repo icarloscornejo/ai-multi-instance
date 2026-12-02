@@ -15,6 +15,17 @@ export interface Instance {
   shellOnly?: boolean;
   worktree?: { sourcePath: string; branch: string; created: boolean };
   prEvents?: PrEventsSetting;
+  // Mirrors InstanceRecord in server/src/types.ts.
+  orchestrator?: { config: OrchestratorConfig };
+  parentId?: string;
+  tag?: { label: string; link?: string };
+}
+
+export interface OrchestratorConfig {
+  jiraProjects?: string[];
+  maxChildren?: number;
+  idleThresholdMinutes: number;
+  historyRetentionDays: number;
 }
 
 export interface PrEventsSetting {
