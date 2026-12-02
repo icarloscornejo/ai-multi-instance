@@ -126,8 +126,8 @@ describe("InstanceRail orchestrator groups", () => {
     expect(markup).toContain("h-[32px]");
     expect(markup).toContain("capitalize");
     expect(markup).toContain("data-dot");
-    expect(markup).toContain(">idle<");
-    expect(markup).toContain("></span>waiting</span>");
+    expect(markup).toContain(">Idle<");
+    expect(markup).toContain("></span>Waiting</span>");
     expect(markup).toContain('title="1 waiting"');
     expect(markup).toContain("Unknown");
     expect(markup).toContain('title="MI-19 · idle-child (double-click to rename)"');

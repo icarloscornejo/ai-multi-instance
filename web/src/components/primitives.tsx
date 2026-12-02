@@ -75,16 +75,19 @@ export function SegmentedControl<Value extends string>({
 
 // Word plus optional dot. Color only for waiting, stalled/failed/stopped and completed.
 export function StatusLabel({ kind, showDot = false }: { kind: StatusKind; showDot?: boolean }): ReactElement {
+  // V4: heavier for what asks for attention or finished; working is an ink dot, idle a hollow one.
+  const weight: string = ["waiting", "stalled", "failed", "completed"].includes(kind) ? "font-[750]" : "font-[650]";
+  const dot: string = kind === "working" ? "bg-ink" : kind === "idle" ? "border border-current" : "bg-current";
   return (
-    <span className={`inline-flex items-center gap-[6px] text-[11px] font-semibold ${statusTone(kind)}`}>
-      {showDot && <span data-dot="" aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />}
-      {kind}
+    <span className={`inline-flex items-center gap-[6px] text-[11px] leading-[normal] ${weight} ${statusTone(kind)}`}>
+      {showDot && <span data-dot="" aria-hidden="true" className={`h-[6px] w-[6px] rounded-full ${dot}`} />}
+      {kind.charAt(0).toUpperCase() + kind.slice(1)}
     </span>
   );
 }
 
 export function SectionHeader({ children }: { children: ReactNode }): ReactElement {
-  return <h3 className="text-[10px] font-semibold uppercase tracking-[.08em] text-txt-secondary">{children}</h3>;
+  return <h3 className="text-[10px] font-bold uppercase leading-[12px] tracking-[.09em] text-txt-secondary">{children}</h3>;
 }
 
 // meterFraction only drives the bar (clamped to 0..1, 0 is valid); `value` is what is displayed.
@@ -101,13 +104,13 @@ export function MetricRow({
     meterFraction === undefined ? null : Math.round(Math.min(1, Math.max(0, meterFraction)) * 100);
   return (
     <div className="flex flex-col gap-[5px]">
-      <div className="flex items-baseline justify-between text-[12px]">
+      <div className="flex items-baseline justify-between gap-[8px] text-[12px] leading-[15px]">
         <span className="text-txt-secondary">{label}</span>
-        <span className="font-mono text-txt-bright">{value}</span>
+        <span className="font-bold text-txt-bright">{value}</span>
       </div>
       {widthPercent !== null && (
-        <div data-meter="" className="h-[3px] overflow-hidden rounded-full bg-soft">
-          <div className="h-full bg-accent" style={{ width: `${widthPercent}%` }} />
+        <div data-meter="" className="h-[5px] overflow-hidden rounded-[6px] bg-panel3">
+          <div className="h-full rounded-[6px] bg-text2" style={{ width: `${widthPercent}%` }} />
         </div>
       )}
     </div>

@@ -155,6 +155,23 @@ textarea::placeholder {
   color: var(--color-txt-secondary);
 }
 
+/* V4 form controls. Unlayered on purpose: they win over the min-h of the shared classes. */
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--color-ink);
+}
+select {
+  min-height: 36px;
+}
+/* Toolbar selects (named by aria-label, not a visible label) are taller on mobile. */
+@media (max-width: 767px) {
+  select[aria-label] {
+    min-height: 42px;
+  }
+}
+
 /* Los campos de la sidebar son notas, no un formulario: sin cajas ni bordes */
 .note-field {
   background: transparent;

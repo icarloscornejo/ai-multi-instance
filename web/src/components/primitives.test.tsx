@@ -17,7 +17,7 @@ describe("StatusLabel", () => {
   it.each(Object.entries(TONE_BY_KIND))("renders %s with its color class and word", (kind, toneClassName) => {
     const markup: string = renderToStaticMarkup(<StatusLabel kind={kind as StatusKind} />);
     expect(markup).toContain(toneClassName);
-    expect(markup).toContain(kind);
+    expect(markup).toContain(kind.charAt(0).toUpperCase() + kind.slice(1));
   });
 
   it("renders the optional dot only when asked", () => {
