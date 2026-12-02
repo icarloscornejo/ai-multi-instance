@@ -14,6 +14,8 @@ import { prEventsHeading } from "../prEvents";
 import { restartBlockReason } from "../restartAction";
 import { PrEventsControl } from "./PrEventsControl";
 import { worktreeLabel } from "../worktreeLabel";
+import { draftFromConfig } from "../orchestratorConfig";
+import { OrchestratorSettings } from "./OrchestratorFields";
 
 // A deep path must not push its lines past the narrow phone sheet.
 const MAX_TREE_INDENT_DEPTH = 6;
@@ -195,6 +197,17 @@ export function InspectorContent({
           }
         />
       </Section>
+
+      {instance.orchestrator !== undefined && (
+        <Section>
+          <Eyebrow>Orchestrator</Eyebrow>
+          <OrchestratorSettings
+            key={`${instance.id}:${JSON.stringify(draftFromConfig(instance.orchestrator.config))}`}
+            config={instance.orchestrator.config}
+            onSave={(config) => onUpdate(instance.id, { orchestrator: { config } })}
+          />
+        </Section>
+      )}
 
       <Section>
         <Eyebrow>{prEventsHeading(prEventsInfo?.provider)}</Eyebrow>

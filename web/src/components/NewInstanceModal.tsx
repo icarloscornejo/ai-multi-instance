@@ -7,6 +7,8 @@ import { BranchSearchModal, type SourceSelection } from "./BranchSearchModal";
 import { ResumeSessionModal } from "./ResumeSessionModal";
 import { btnGhost, btnPrimary, errorTextClassName, fieldLabelClassName, hintTextClassName, inputClassName, inputErrorClassName } from "../ui";
 import { previewCommand, PROVIDER_OPTIONS } from "../providerOptions";
+import { draftFromConfig, parseOrchestratorDraft, type OrchestratorDraft } from "../orchestratorConfig";
+import { OrchestratorFields } from "./OrchestratorFields";
 
 const EFFORT_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Default" },
@@ -50,6 +52,11 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
   const [model, setModel] = useState<string>(initialProvider === "claude" ? "opusplan" : "");
   const [effort, setEffort] = useState<string>(initialProvider === "claude" ? "high" : "");
   const [shellOnly, setShellOnly] = useState<boolean>(false);
+  const [isOrchestrator, setIsOrchestrator] = useState<boolean>(false);
+  const [orchestratorDraft, setOrchestratorDraft] = useState<OrchestratorDraft>(() => draftFromConfig());
+  // A shell has no agent to orchestrate with, so the option and its values are ignored there.
+  const orchestrator = isOrchestrator && !shellOnly ? parseOrchestratorDraft(orchestratorDraft) : null;
+  const orchestratorInvalid: boolean = orchestrator !== null && "error" in orchestrator;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [launchSteps, setLaunchSteps] = useState<LaunchStepView[]>([]);
@@ -152,6 +159,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
           branchAction: branchAction ?? undefined,
           shellOnly: shellOnly || undefined,
           resumeSession,
+          orchestrator: orchestrator !== null && "config" in orchestrator ? orchestrator : undefined,
         },
         (event) => setLaunchSteps((previousSteps) => applyLaunchEvent(previousSteps, event))
       );
@@ -172,6 +180,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
       trimmedLabel === "" ||
       nameTaken ||
       submitting ||
+      orchestratorInvalid ||
       (!shellOnly && command.trim() === "")
     ) {
       return;
@@ -225,6 +234,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
                 nameTaken ||
                 submitting ||
                 noLocations ||
+                orchestratorInvalid ||
                 (!shellOnly && command.trim() === "")
               }
               title={noLocations ? "No locations configured" : undefined}
@@ -318,6 +328,17 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
           <input type="checkbox" checked={shellOnly} onChange={(event) => setShellOnly(event.target.checked)} />
           Open shell only
         </label>
+
+        <label className="flex items-center gap-[8px] text-[12px] text-txt-body">
+          <input type="checkbox" checked={isOrchestrator && !shellOnly} disabled={shellOnly} onChange={(event) => setIsOrchestrator(event.target.checked)} />
+          Orchestrator
+        </label>
+        {orchestrator !== null && (
+          <>
+            <OrchestratorFields draft={orchestratorDraft} onChange={setOrchestratorDraft} />
+            {"error" in orchestrator && <div className={errorTextClassName}>{orchestrator.error}</div>}
+          </>
+        )}
 
         {!shellOnly && (
           <div className="border-t border-border pt-[14px]">

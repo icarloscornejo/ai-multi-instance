@@ -637,17 +637,24 @@ export function App() {
     });
   }, [trackMutation]);
 
-  const confirmDelete = async (): Promise<{ warning?: string }> => {
+  const confirmDelete = async (children?: "close" | "detach"): Promise<{ warning?: string }> => {
     if (deleteRequest === null) {
       return {};
     }
     const targetInstance: Instance = deleteRequest;
-    const deleteResult: { warning?: string } = await trackMutation(() => api.deleteInstance(targetInstance.id));
+    let deleteResult: { warning?: string };
+    try {
+      deleteResult = await trackMutation(() => api.deleteInstance(targetInstance.id, children));
+    } catch (error) {
+      // A failed close may still have closed some children; the dialog shows the error.
+      if (children === "close") void refreshInstances();
+      throw error;
+    }
     setInstances((previousInstances) => {
-      const remainingInstances: Instance[] = previousInstances.filter(
-        (candidate) => candidate.id !== targetInstance.id
-      );
-      if (activeInstanceId === targetInstance.id) {
+      const remainingInstances: Instance[] = previousInstances
+        .filter((candidate) => candidate.id !== targetInstance.id && !(children === "close" && candidate.parentId === targetInstance.id))
+        .map((candidate) => (candidate.parentId === targetInstance.id ? { ...candidate, parentId: undefined } : candidate));
+      if (activeInstanceId !== null && !remainingInstances.some((candidate) => candidate.id === activeInstanceId)) {
         setActiveInstanceId(remainingInstances[0]?.id ?? null);
       }
       return remainingInstances;
@@ -929,6 +936,7 @@ export function App() {
       {deleteRequest !== null && (
         <DeleteConfirmModal
           instance={deleteRequest}
+          childCount={instances.filter((candidate) => candidate.parentId === deleteRequest.id).length}
           onConfirm={confirmDelete}
           onClose={() => setDeleteRequest(null)}
         />
@@ -964,5 +972,7 @@ function normalizePayload(instance: Instance, payload: UpdateInstancePayload): P
   if (payload.prEvents !== undefined) {
     normalized.prEvents = { enabled: false, paused: false, ...instance.prEvents, ...payload.prEvents };
   }
+  // Replaced, not merged: an omitted optional key means it was cleared.
+  if (payload.orchestrator !== undefined && instance.orchestrator !== undefined) normalized.orchestrator = payload.orchestrator;
   return normalized;
 }

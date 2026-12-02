@@ -346,6 +346,31 @@ describe("an orchestrator that is deleted", () => {
   });
 });
 
+describe("history after choosing what happens to the children", () => {
+  const remove = (query: string): Promise<Response> => fetch(`${baseUrl}/instances/orch0001${query}`, { method: "DELETE", headers: COOKIE });
+
+  beforeEach(() => {
+    stateHolder.current = baseState([makeBoss("secret", "orch0001", "boss"), makeKid("kid00001", "orch0001"), makeKid("kid00002", "orch0001")]);
+  });
+
+  it("records closed children under the orchestrator's name, as cancelled by the user", async () => {
+    expect((await remove("?children=close")).status).toBe(204);
+    const records = await historyStore.list({});
+    expect(records.find((record) => record.id === "orch0001")?.label).toBe("boss");
+    for (const id of ["kid00001", "kid00002"]) {
+      expect(records.find((record) => record.id === id)).toMatchObject({ parentName: "boss", result: { status: "cancelled", text: "Cancelled by user" } });
+    }
+  });
+
+  it("keeps the orchestrator's name on detach, in its own record and in children closed before", async () => {
+    await deleteInstance("kid00001");
+    expect((await remove("?children=detach")).status).toBe(204);
+    const records = await historyStore.list({});
+    expect(records.find((record) => record.id === "orch0001")?.label).toBe("boss");
+    expect(records.find((record) => record.id === "kid00001")?.parentName).toBe("boss");
+  });
+});
+
 describe("lifecycle activity", () => {
   it("logs created for a new instance, detached for an explicit detach and restarted after a good restart", async () => {
     initMock.mockImplementation(async (_instance, onSessionCreated) => {

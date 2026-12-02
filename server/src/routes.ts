@@ -1778,14 +1778,29 @@ apiRouter.patch(
       response.status(400).json({ error: "prEvents must be {enabled?, paused?, botLogins?} with booleans and up to 20 valid logins." });
       return;
     }
+    // Both required keys must be sent: the parser would otherwise reset them to the defaults.
+    let orchestratorUpdate: OrchestratorConfig | null = null;
+    if (payload.orchestrator !== undefined) {
+      const sent = payload.orchestrator?.config;
+      if (sent?.idleThresholdMinutes !== undefined && sent.historyRetentionDays !== undefined) {
+        orchestratorUpdate = parseOrchestratorConfig(payload.orchestrator);
+      }
+      if (orchestratorUpdate === null) {
+        response.status(400).json({ error: "Send a valid and complete orchestrator config." });
+        return;
+      }
+    }
     // Lookup, name-collision check and mutation all run inside updateState so they see the
     // latest committed instances (a concurrent delete/rename from another device included).
     const outcome = await updateState<
-      { instance: InstanceRecord } | { errorStatus: 404 | 409; error: string }
+      { instance: InstanceRecord } | { errorStatus: 400 | 404 | 409; error: string }
     >(async (draft) => {
       const instance = draft.instances.find((candidate) => candidate.id === request.params.id);
       if (instance === undefined) {
         return { result: { errorStatus: 404, error: "Instance not found." } };
+      }
+      if (orchestratorUpdate !== null && instance.orchestrator === undefined) {
+        return { result: { errorStatus: 400, error: "Only an instance created as an orchestrator has this config." } };
       }
       if (typeof payload.label === "string" && payload.label.trim() !== "") {
         const nextLabel: string = payload.label.trim();
@@ -1815,6 +1830,9 @@ apiRouter.patch(
       }
       if (prEventsUpdate !== null) {
         instance.prEvents = { enabled: false, paused: false, ...instance.prEvents, ...prEventsUpdate };
+      }
+      if (orchestratorUpdate !== null) {
+        instance.orchestrator = { config: orchestratorUpdate };
       }
       return { result: { instance }, nextState: draft };
     });
@@ -2211,10 +2229,49 @@ async function removeClosedWorktree(locationPath: string, worktree: NonNullable<
   }
 }
 
+// Closes an orchestrator's children first (each recorded under its name, cancelled by the user),
+// then the orchestrator itself. A child that cannot be stopped keeps the orchestrator.
+// ponytail: a child created while this runs is detached by the final save instead of closed.
+async function closeWithChildren(instanceId: string): Promise<CloseOutcome> {
+  const instances: InstanceRecord[] = (await loadState()).instances;
+  const parent: InstanceRecord | undefined = instances.find((candidate) => candidate.id === instanceId);
+  if (parent?.orchestrator === undefined) return closeInstance(instanceId);
+  const children: InstanceRecord[] = instances.filter((candidate) => candidate.parentId === instanceId);
+  const warnings: string[] = [];
+  let closedCount = 0;
+  // Once something was closed, closeInstance's "Nothing was deleted" would be false.
+  const partial = (killError: string): CloseOutcome => {
+    const reason: string = killError.replace(/^Could/, "could").replace(" Nothing was deleted; try again.", "");
+    return {
+      kind: "kill-failed",
+      error: [`Closed ${closedCount} of ${children.length} children; ${reason} The orchestrator was kept; try again.`, ...warnings].join(" "),
+    };
+  };
+  for (const child of children) {
+    const outcome: CloseOutcome = await closeInstance(child.id, instanceId);
+    if (outcome.kind === "kill-failed") return partial(outcome.error);
+    if (outcome.kind === "closed") {
+      closedCount += 1;
+      if (outcome.warning !== null) warnings.push(outcome.warning);
+    }
+  }
+  const own: CloseOutcome = await closeInstance(instanceId);
+  if (own.kind === "kill-failed") return closedCount === 0 ? own : partial(own.error);
+  if (own.kind !== "closed") return own;
+  if (own.warning !== null) warnings.push(own.warning);
+  return { kind: "closed", warning: warnings.length === 0 ? null : warnings.join(" ") };
+}
+
 apiRouter.delete(
   "/instances/:id",
   wrapAsync(async (request, response) => {
-    const outcome: CloseOutcome = await closeInstance(request.params.id);
+    // Without a choice the children are detached.
+    const choice: unknown = request.query.children;
+    if (choice !== undefined && choice !== "close" && choice !== "detach") {
+      response.status(400).json({ error: "children must be 'close' or 'detach'." });
+      return;
+    }
+    const outcome: CloseOutcome = choice === "close" ? await closeWithChildren(request.params.id) : await closeInstance(request.params.id);
     if (outcome.kind === "not-found") {
       response.status(404).json({ error: "Instance not found." });
     } else if (outcome.kind === "kill-failed") {

@@ -4,7 +4,7 @@ An orchestrator is an agent session that splits work into child sessions and fol
 
 ## Make one and use it
 
-1. Create the instance as an orchestrator: a Claude instance made with `{"orchestrator": {"config": {...}}}` in the `POST /api/instances` body (the web form does not offer it yet). Set `maxChildren` if you want a cap.
+1. Create the instance as an orchestrator: check Orchestrator in New instance, or send `{"orchestrator": {"config": {...}}}` in the `POST /api/instances` body. Set max children if you want a cap. The values can be edited later in the instance's settings.
 2. In its terminal, the agent already has `MI_URL`, `MI_TOKEN` and `MI_INSTANCE_ID`, the `mi` command and `MI_GUIDE`, the path of [the guide](orchestrator-guide.md) written for agents. Tell it to read that file, then ask it to split work: it creates, follows and closes children by itself.
 3. You can type `mi child list` yourself in that terminal at any time.
 
@@ -21,7 +21,7 @@ An instance created with an `orchestrator` object (`POST /api/instances`, body `
 - 32 random bytes, hex encoded. Only its sha256 is stored, in the instance record as `tokenHash`. The hash is never returned by `GET /api/instances`, `PATCH /api/instances/:id`, `PUT /api/instances/order` or the creation stream.
 - The token reaches the orchestrator's agent as three environment variables of its terminal: `MI_URL` (the API base, `http://127.0.0.1:<port>/api`), `MI_TOKEN` and `MI_INSTANCE_ID`. The launch script exports them in the pane shell and removes them from the tmux environment. They are never logged and never written to a repository.
 - The token is only available in the session that was launched with it. If tmux loses that session and an attach recreates it, the new session has no token (only the hash is kept). Create the orchestrator again in that case.
-- Deleting the orchestrator removes its record, so the token stops working. Its children are detached: they stay as normal instances with their session and worktree untouched.
+- Deleting the orchestrator removes its record, so the token stops working. Its children are detached by default (`DELETE /api/instances/:id`, or `?children=detach`): they stay as normal instances with their session and worktree untouched. `?children=close` closes them first, recorded as cancelled by the user. The web dialog asks which one. `PATCH /api/instances/:id` with a complete `orchestrator.config` replaces the config.
 
 ## Authentication
 

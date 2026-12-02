@@ -106,4 +106,6 @@ export interface UpdateInstancePayload {
   model?: string | null;
   effort?: string | null;
   prEvents?: Partial<PrEventsSetting>;
+  // Replaces the whole config of an existing orchestrator; it can never add or remove the mark.
+  orchestrator?: { config: OrchestratorConfig };
 }

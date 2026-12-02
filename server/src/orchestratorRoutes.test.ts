@@ -579,3 +579,79 @@ describe("child sessions", () => {
     });
   });
 });
+
+describe("editing an orchestrator config", () => {
+  const stored = { idleThresholdMinutes: 30, historyRetentionDays: 90, maxChildren: 4, jiraProjects: ["MI"] };
+
+  beforeEach(() => {
+    stateHolder.current = baseState([
+      { ...makeOrchestrator("secret", "orch0001", "boss"), orchestrator: { config: { ...stored } } },
+      makeInstance({ id: "bbbb2222", tmuxSession: "ccdash-bbbb2222", label: "plain" }),
+    ]);
+  });
+
+  const patch = (id: string, body: unknown): Promise<Response> =>
+    fetch(`${baseUrl}/instances/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", ...COOKIE }, body: JSON.stringify(body) });
+  const configOf = (id: string) => savedState().instances.find((instance) => instance.id === id)?.orchestrator?.config;
+
+  it("replaces the config, clearing the optional keys that are omitted", async () => {
+    const response = await patch("orch0001", { orchestrator: { config: { idleThresholdMinutes: 5, historyRetentionDays: 7 } } });
+    expect(response.status).toBe(200);
+    expect(configOf("orch0001")).toEqual({ idleThresholdMinutes: 5, historyRetentionDays: 7 });
+  });
+
+  it("answers 400 for a partial or out of range config and stores nothing", async () => {
+    for (const orchestrator of [null, {}, { config: { maxChildren: 5 } }, { config: { idleThresholdMinutes: 0, historyRetentionDays: 7 } }]) {
+      expect((await patch("orch0001", { orchestrator })).status, JSON.stringify(orchestrator)).toBe(400);
+    }
+    expect(configOf("orch0001")).toEqual(stored);
+  });
+
+  it("never turns a plain instance into an orchestrator", async () => {
+    const response = await patch("bbbb2222", { orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } } });
+    expect(response.status).toBe(400);
+    expect(configOf("bbbb2222")).toBeUndefined();
+  });
+});
+
+describe("deleting an orchestrator and choosing what happens to its children", () => {
+  const remove = (query: string): Promise<Response> => fetch(`${baseUrl}/instances/orch0001${query}`, { method: "DELETE", headers: COOKIE });
+
+  beforeEach(() => {
+    stateHolder.current = baseState([
+      makeOrchestrator("secret", "orch0001", "boss"),
+      makeInstance({ id: "cccc3333", tmuxSession: "ccdash-cccc3333", label: "kid-a", parentId: "orch0001" }),
+      makeInstance({ id: "dddd4444", tmuxSession: "ccdash-dddd4444", label: "kid-b", parentId: "orch0001" }),
+    ]);
+  });
+
+  it("closes every child, then the orchestrator", async () => {
+    expect((await remove("?children=close")).status).toBe(204);
+    expect(savedState().instances).toEqual([]);
+    expect(vi.mocked(killSession).mock.calls.map(([session]) => session)).toEqual(["ccdash-cccc3333", "ccdash-dddd4444", "ccdash-orch0001"]);
+  });
+
+  it("keeps the orchestrator and says what was closed when a child cannot be stopped", async () => {
+    vi.mocked(killSession).mockImplementation(async (session) => {
+      if (session === "ccdash-dddd4444") throw new Error("tmux wedged");
+    });
+    vi.mocked(getSessionPresence).mockResolvedValue("present");
+    const response = await remove("?children=close");
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/^Closed 1 of 2 children; could not confirm 'kid-b' stopped/);
+    expect(savedState().instances.map((instance) => instance.id)).toEqual(["orch0001", "dddd4444"]);
+  }, 10_000);
+
+  it("detaches them when asked to", async () => {
+    expect((await remove("?children=detach")).status).toBe(204);
+    expect(savedState().instances.map((instance) => instance.id)).toEqual(["cccc3333", "dddd4444"]);
+    expect(savedState().instances.every((instance) => instance.parentId === undefined)).toBe(true);
+    expect(killSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 400 for an unknown choice and touches nothing", async () => {
+    expect((await remove("?children=kill")).status).toBe(400);
+    expect(killSession).not.toHaveBeenCalled();
+    expect(savedState().instances).toHaveLength(3);
+  });
+});

@@ -66,6 +66,7 @@ export interface CreateInstancePayload {
   branchAction?: BranchAction;
   shellOnly?: boolean;
   resumeSession?: boolean;
+  orchestrator?: { config: OrchestratorConfig };
 }
 
 export interface LocationBranches {
@@ -151,6 +152,7 @@ export interface UpdateInstancePayload {
   model?: string | null;
   effort?: string | null;
   prEvents?: Partial<PrEventsSetting>;
+  orchestrator?: { config: OrchestratorConfig };
 }
 
 // Mirrors BranchUpstream in server/src/git.ts

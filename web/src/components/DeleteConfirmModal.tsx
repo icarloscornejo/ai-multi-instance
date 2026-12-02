@@ -6,11 +6,14 @@ import { btnDanger, btnGhost, errorTextClassName } from "../ui";
 
 interface DeleteConfirmModalProps {
   instance: Instance;
-  onConfirm: () => Promise<{ warning?: string }>;
+  // Live children of an orchestrator; the person has to say what happens to them.
+  childCount: number;
+  onConfirm: (children?: "close" | "detach") => Promise<{ warning?: string }>;
   onClose: () => void;
 }
 
-export function DeleteConfirmModal({ instance, onConfirm, onClose }: DeleteConfirmModalProps) {
+export function DeleteConfirmModal({ instance, childCount, onConfirm, onClose }: DeleteConfirmModalProps) {
+  const [choice, setChoice] = useState<"close" | "detach" | undefined>(undefined);
   const [deleting, setDeleting] = useState<boolean>(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null);
@@ -22,7 +25,7 @@ export function DeleteConfirmModal({ instance, onConfirm, onClose }: DeleteConfi
     setDeleting(true);
     setDeleteError(null);
     try {
-      const result: { warning?: string } = await onConfirm();
+      const result: { warning?: string } = await onConfirm(childCount > 0 ? choice : undefined);
       setDeleteWarning(result.warning ?? null);
     } catch (error) {
       // A 409 lands here when the server could not confirm the tmux session actually died
@@ -49,7 +52,7 @@ export function DeleteConfirmModal({ instance, onConfirm, onClose }: DeleteConfi
             <button type="button" onClick={onClose} className={btnGhost}>
               Cancel
             </button>
-            <button type="button" onClick={() => void handleConfirm()} disabled={deleting} className={btnDanger}>
+            <button type="button" onClick={() => void handleConfirm()} disabled={deleting || (childCount > 0 && choice === undefined)} className={btnDanger}>
               {deleting ? "Deleting..." : "Delete"}
             </button>
           </>
@@ -72,6 +75,20 @@ export function DeleteConfirmModal({ instance, onConfirm, onClose }: DeleteConfi
           The tmux session for <strong className="text-txt-bright">{instance.label}</strong> will be closed. The folder{" "}
           <span className="break-all font-mono">{instance.locationPath}</span> and its contents are untouched.
         </p>
+      )}
+
+      {deleteWarning === null && childCount > 0 && (
+        <fieldset className="flex flex-col gap-[8px] text-[12.5px] text-txt-body">
+          <legend className="mb-[8px]">
+            This orchestrator has {childCount} live {childCount === 1 ? "child" : "children"}. What should happen to them?
+          </legend>
+          {([["close", "Close them"], ["detach", "Detach them"]] as const).map(([value, label]) => (
+            <label key={value} className="flex items-center gap-[8px]">
+              <input type="radio" name="children" checked={choice === value} onChange={() => setChoice(value)} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
       )}
 
       {deleteError !== null && <div className={errorTextClassName}>{deleteError}</div>}

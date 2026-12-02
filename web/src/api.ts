@@ -159,8 +159,11 @@ export const api = {
     requestJson("/api/instances/order", { method: "PUT", body: JSON.stringify({ order }) }),
 
   // 204 means a plain delete; 200 carries a warning (a worktree that was kept).
-  deleteInstance: async (instanceId: string): Promise<{ warning?: string }> =>
-    (await requestJson<{ warning?: string } | undefined>(`/api/instances/${instanceId}`, { method: "DELETE" })) ?? {},
+  deleteInstance: async (instanceId: string, children?: "close" | "detach"): Promise<{ warning?: string }> =>
+    (await requestJson<{ warning?: string } | undefined>(
+      `/api/instances/${instanceId}${children === undefined ? "" : `?children=${children}`}`,
+      { method: "DELETE" }
+    )) ?? {},
 
   restartInstance: (instanceId: string): Promise<RestartResult> =>
     requestJson(`/api/instances/${instanceId}/restart`, { method: "POST" }),
