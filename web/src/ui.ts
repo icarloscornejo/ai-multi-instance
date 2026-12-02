@@ -21,8 +21,9 @@ export const errorTextClassName: string = "flex items-center gap-[5px] text-[13p
 
 export const hintTextClassName: string = "mt-[5px] text-[11px] text-txt-secondary";
 
+// Flex centers the label with its icon; an inline icon on the baseline pushed the text down.
 const btnBase: string =
-  "min-h-[34px] rounded-sm border px-[11px] py-[8px] text-[13px] font-normal leading-[normal] transition-colors disabled:cursor-not-allowed disabled:opacity-55";
+  "inline-flex items-center justify-center gap-[6px] min-h-[34px] rounded-sm border px-[11px] py-[8px] text-[13px] font-normal leading-[normal] transition-colors disabled:cursor-not-allowed disabled:opacity-55";
 
 // V4 secondary: panel fill, soft border. The V4 draws Cancel and Close this way too (its ghost is
 // for icon buttons only), so the older ghost and outline names are the same look.
@@ -35,8 +36,9 @@ export const btnOutline: string = btnSecondary;
 // Solid ink. The same color border keeps it as tall as the other buttons.
 export const btnPrimary: string = `${btnBase} border-accent bg-accent text-on-accent hover:brightness-[1.08]`;
 
-// V4 danger: the secondary button with red text, no red fill.
-export const btnDanger: string = `${btnBase} border-border-strong bg-surface text-diff-removed hover:bg-soft`;
+// V4 danger: the secondary button with red text, no red fill. Hover is the raised tone, not soft:
+// red on soft is 4.48:1 in dark.
+export const btnDanger: string = `${btnBase} border-border-strong bg-surface text-diff-removed hover:bg-raised`;
 
 export const iconBtnClassName: string =
   "flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-sm border border-border-strong bg-surface px-[11px] py-[8px] text-[13px] leading-[normal] text-txt-primary transition-colors hover:bg-soft disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-surface";
