@@ -189,17 +189,20 @@ export interface RestartResult {
 // needSince: waiting since, or when an idle child crossed its parent's threshold (stalled).
 export type AgentStatesResponse = Record<string, { state: AgentState; updatedAt: string; needSince?: string }>;
 
-// The fields of server/src/history.ts's HistoryRecord that the board reads.
+// The fields of server/src/history.ts's HistoryRecord that the board and the history view read.
 export interface HistoryRecord {
   recordId: string;
   id: string;
   label: string;
   tag: { label: string; link?: string } | null;
   repo: string;
+  branch: string | null;
   parentId: string | null;
+  parentName: string | null;
   parentCreatedAt: string | null;
-  result: { status: "completed" | "failed" | "cancelled" } | null;
+  result: { status: "completed" | "failed" | "cancelled"; text: string } | null;
   costUsd: number | null;
+  startedAt: string;
   endedAt: string;
 }
 

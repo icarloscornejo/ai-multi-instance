@@ -1,16 +1,6 @@
-// The part of the server's HistoryRecord (server/src/history.ts) the view reads.
-export interface HistoryRecord {
-  recordId: string;
-  label: string;
-  tag: { label: string } | null;
-  repo: string;
-  branch: string | null;
-  parentName: string | null;
-  result: { status: "completed" | "failed" | "cancelled"; text: string } | null;
-  costUsd: number | null;
-  startedAt: string;
-  endedAt: string;
-}
+import type { HistoryRecord } from "./types";
+
+export type { HistoryRecord };
 
 export type ResultKind = "completed" | "failed" | "cancelled" | "closed";
 export const RESULT_LABELS: Record<ResultKind, string> = {

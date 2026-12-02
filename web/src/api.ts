@@ -18,7 +18,7 @@ import type {
   SessionData,
 } from "./types";
 import { ApiError } from "./apiError";
-import { dayQuery, type DateFilter, type HistoryRecord } from "./history";
+import { dayQuery, type DateFilter } from "./history";
 import { consumeLaunchStream, type LaunchEvent } from "./launchSteps";
 
 export { ApiError } from "./apiError";

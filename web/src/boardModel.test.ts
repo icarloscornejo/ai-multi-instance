@@ -13,10 +13,13 @@ const record = (extra: Partial<HistoryRecord>): HistoryRecord => ({
   label: "old-child",
   tag: null,
   repo: "/work/legacy",
+  branch: null,
   parentId: "boss",
+  parentName: null,
   parentCreatedAt: BOSS.createdAt,
   result: null,
   costUsd: null,
+  startedAt: "2026-11-02T08:00:00Z",
   endedAt: "2026-11-02T09:00:00Z",
   ...extra,
 });
@@ -65,7 +68,7 @@ describe("buildCards", () => {
   it("adds closed records of this orchestrator only, matching its creation time", () => {
     const history = [
       record({}),
-      record({ recordId: "r2", label: "done", result: { status: "completed" }, costUsd: 2 }),
+      record({ recordId: "r2", label: "done", result: { status: "completed", text: "" }, costUsd: 2 }),
       record({ recordId: "r3", label: "reused-id", parentCreatedAt: "2020-01-01T00:00:00Z" }),
       record({ recordId: "r4", label: "other", parentId: "else" }),
     ];
