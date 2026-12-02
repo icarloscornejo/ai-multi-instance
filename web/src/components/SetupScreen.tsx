@@ -19,6 +19,7 @@ import QRCode from "qrcode";
 import { api, ApiError } from "../api";
 import { useModalEscapeStack } from "./Modal";
 import { copyText } from "./Sidebar";
+import { SegmentedControl } from "./primitives";
 import { PROVIDER_OPTIONS } from "../providerOptions";
 import {
   gitlabTokenEnvFromRows,
@@ -39,6 +40,10 @@ import {
   inputErrorClassName,
 } from "../ui";
 
+// Bordered list of rows shared by every section: padding on the rows, a divider between them.
+const PANEL_CLASS_NAME: string =
+  "flex flex-col overflow-hidden rounded-lg border border-border bg-surface [&>*]:px-[12px] [&>*]:py-[9px] [&>*+*]:border-t [&>*+*]:border-border";
+
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
@@ -52,11 +57,11 @@ interface SetupScreenProps {
   initialGitlabTokenEnv?: Record<string, string>;
   onConfigured: (config: DashboardConfig) => void;
   onClose?: () => void;
-  // Only the mobile Settings screen shows this (Decision D): the desktop toggle stays binary
+  // Settings only (never first-run setup); the rail's quick toggle stays binary on desktop
   showThemePicker?: boolean;
   themePreference?: ThemePreference;
   onThemePreferenceChange?: (preference: ThemePreference) => void;
-  // Same mobile-only gating as showThemePicker: desktop never renders this section
+  // Mobile only: desktop never renders this section
   showKeyBarPicker?: boolean;
   keyBarPrefs?: KeyBarPref[];
   onKeyBarPrefsChange?: (prefs: KeyBarPref[]) => void;
@@ -225,7 +230,7 @@ function LanAccessSection() {
 
   return (
     <div className="flex flex-col gap-[8px]">
-      <h2 className="text-[12.5px] font-semibold text-txt-bright">Same Wi-Fi network</h2>
+      <h3 className="text-[12.5px] font-semibold text-txt-bright">Same Wi-Fi network</h3>
       <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
         On the same Wi-Fi as this machine, skip the tunnel and scan this instead.
       </p>
@@ -364,7 +369,7 @@ function TunnelSection() {
   return (
     <div className="flex flex-col gap-[8px]">
       <div className="flex items-center gap-[8px]">
-        <h2 className="text-[12.5px] font-semibold text-txt-bright">Remote access</h2>
+        <h3 className="text-[12.5px] font-semibold text-txt-bright">Remote access</h3>
         {status !== null && (
           <span className="rounded-full border border-border-strong px-[8px] py-[1px] text-[10px] font-medium text-txt-secondary">
             {knownMode === "named" ? "Named Tunnel" : "Quick Tunnel"}
@@ -575,7 +580,7 @@ function SessionsSection() {
 
   return (
     <div className="flex flex-col gap-[8px]">
-      <h2 className="text-[12.5px] font-semibold text-txt-bright">Sign out other devices</h2>
+      <h3 className="text-[12.5px] font-semibold text-txt-bright">Sign out other devices</h3>
       <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
         Ends every session except this one, including open terminals. If a device was lost, also set a new
         password and revoke its Cloudflare Access session, or a saved password logs it back in.
@@ -778,12 +783,12 @@ export function SetupScreen({
     );
   }
 
-  // Above ~900px there's room to split into two columns (Locations/Agents/LAN on the left,
-  // Remote access on the right) instead of one long scrolling column; below that, or on
-  // mobile devices (which never render the LAN/Tunnel columns), stay single-column.
-  const contentLayoutClassName: string = isMobile
-    ? "flex flex-col gap-[18px]"
-    : "flex flex-col gap-[18px] min-[900px]:grid min-[900px]:grid-cols-2 min-[900px]:items-start min-[900px]:gap-x-[80px] min-[900px]:gap-y-0";
+  // From 768px (the useIsMobile cut) the intro sits beside the sections; below it stacks above.
+  const contentLayoutClassName: string =
+    "flex flex-col gap-[28px] min-[768px]:grid min-[768px]:grid-cols-[235px_minmax(0,1fr)] min-[768px]:items-start min-[768px]:gap-[44px]";
+  // Access exists only on the desktop host: the three sections each hide themselves elsewhere,
+  // so the parent needs the same test to avoid an empty heading and panel.
+  const showAccess: boolean = !isMobile && window.location.hostname === TUNNEL_SECTION_ALLOWED_HOSTNAME;
 
   return (
     // h-dvh-full (a hard viewport height), not min-h: with min-height the outer flex column
@@ -794,8 +799,8 @@ export function SetupScreen({
       {/* Full-page pagebar, replacing the old centered floating card: matches the approved
           05-settings.html composition. Cancel/Save live here instead of at the bottom of the
           form so they stay reachable without scrolling on a long Setup/Settings page. */}
-      <header className="flex h-[64px] shrink-0 items-center gap-[10px] border-b border-border bg-surface px-[20px] sm:px-[28px]">
-        <strong className="text-[15px] font-semibold text-txt-bright">{onClose !== undefined ? "Settings" : "Setup"}</strong>
+      <header className="flex h-[58px] shrink-0 items-center gap-[10px] border-b border-border bg-surface px-[14px] sm:px-[24px]">
+        <strong className="text-[15px] font-semibold text-txt-bright">{onClose !== undefined ? "Settings" : "Initial setup"}</strong>
         <div className="flex-1" />
         {errorCount > 0 && (
           <span className="hidden text-[11px] text-diff-removed sm:inline">
@@ -812,8 +817,8 @@ export function SetupScreen({
         </button>
       </header>
 
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1100px] px-[20px] py-[28px] sm:px-[34px] sm:py-[42px]">
+      <main className="flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[1040px] px-[16px] py-[24px] sm:px-[28px] sm:py-[42px]">
           {errorMessage !== null && <div className={`mb-[18px] ${errorTextClassName}`}>{errorMessage}</div>}
           {errorCount > 0 && (
             <div className="mb-[14px] text-[11px] text-diff-removed sm:hidden">
@@ -821,9 +826,21 @@ export function SetupScreen({
             </div>
           )}
         <div className={contentLayoutClassName}>
-          <div className="flex min-w-0 flex-col gap-[18px]">
+          <div className="flex flex-col gap-[10px] min-[768px]:sticky min-[768px]:top-[24px]">
+            <div className="text-[10px] font-semibold uppercase tracking-[.09em] text-txt-secondary">AI Multi-Instance</div>
+            <h1 className="text-[24px] font-semibold leading-[1.15] tracking-[-.03em] text-txt-bright">
+              {onClose !== undefined ? "Your workspace" : "Set up your workspace"}
+            </h1>
+            <p className="text-[12.5px] leading-[1.6] text-txt-secondary">
+              {onClose !== undefined
+                ? "Manage locations, agents, appearance and access."
+                : "Choose where sessions can open and which agents are available."}
+            </p>
+          </div>
+          <div className="flex min-w-0 flex-col gap-[32px]">
+            <section className="flex flex-col gap-[10px]">
             <div className="flex flex-col gap-[4px]">
-              <h1 className="text-[15px] font-bold text-txt-bright">Locations</h1>
+              <h2 className="text-[15px] font-semibold text-txt-bright">Locations</h2>
               <p className="text-[12.5px] leading-[1.55] text-txt-secondary">
                 Each location is a folder where terminals open. Open multiple instances in the same location at once.
                 There's no per-folder limit.
@@ -832,7 +849,7 @@ export function SetupScreen({
 
             <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={handleDragEnd}>
               <SortableContext items={locations.map((row) => row.id)} strategy={verticalListSortingStrategy}>
-                <div className="flex flex-col gap-[10px]">
+                <div className={PANEL_CLASS_NAME}>
                   {locations.map((row, index) => (
                     <SortableRow
                       key={row.id}
@@ -857,33 +874,19 @@ export function SetupScreen({
             >
               + Add location
             </button>
+            </section>
 
             {showThemePicker && themePreference !== undefined && onThemePreferenceChange !== undefined && (
-              <div className="flex flex-col gap-[8px] border-t border-border pt-[14px]">
-                <h2 className="text-[12.5px] font-semibold text-txt-bright">Appearance</h2>
-                <div className="flex gap-[4px] rounded-sm border border-border-strong bg-app p-[3px]">
-                  {THEME_OPTIONS.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => onThemePreferenceChange(option.value)}
-                      className={`flex-1 rounded-sm py-[7px] text-[12px] font-semibold ${
-                        themePreference === option.value
-                          ? "bg-raised-2 text-txt-bright"
-                          : "text-txt-secondary hover:text-txt-body"
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <section className="flex flex-col items-start gap-[10px]">
+                <h2 className="text-[15px] font-semibold text-txt-bright">Appearance</h2>
+                <SegmentedControl label="Appearance" options={THEME_OPTIONS} value={themePreference} onChange={onThemePreferenceChange} />
+              </section>
             )}
 
             {showKeyBarPicker && keyBarPrefs !== undefined && onKeyBarPrefsChange !== undefined && (
-              <div className="flex flex-col gap-[8px] border-t border-border pt-[14px]">
+              <section className="flex flex-col gap-[10px]">
                 <div className="flex flex-col gap-[4px]">
-                  <h2 className="text-[12.5px] font-semibold text-txt-bright">Helper keys</h2>
+                  <h2 className="text-[15px] font-semibold text-txt-bright">Helper keys</h2>
                   <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
                     Keys shown above the on-screen keyboard. At least one must stay enabled.
                   </p>
@@ -895,7 +898,7 @@ export function SetupScreen({
                   onDragEnd={handleKeyBarDragEnd}
                 >
                   <SortableContext items={keyBarPrefs.map((pref) => pref.id)} strategy={verticalListSortingStrategy}>
-                    <div className="flex flex-col gap-[8px]">
+                    <div className={PANEL_CLASS_NAME}>
                       {keyBarPrefs.map((pref) => {
                         const entry = KEY_BAR_CATALOG.find((catalogEntry) => catalogEntry.id === pref.id);
                         if (entry === undefined) {
@@ -915,50 +918,52 @@ export function SetupScreen({
                     </div>
                   </SortableContext>
                 </DndContext>
-              </div>
+              </section>
             )}
 
-            <div className="flex flex-col gap-[4px] border-t border-border pt-[14px]">
-              <h2 className="text-[12.5px] font-semibold text-txt-bright">Agents</h2>
+            <section className="flex flex-col gap-[10px]">
+            <div className="flex flex-col gap-[4px]">
+              <h2 className="text-[15px] font-semibold text-txt-bright">Agents</h2>
               <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
                 Agents shown when launching a new instance. At least one must stay enabled.
               </p>
             </div>
-            <div className="flex flex-col gap-[8px]">
+            <div className={PANEL_CLASS_NAME}>
               {PROVIDER_OPTIONS.map((option) => {
                 const checked: boolean = enabledProviders.includes(option.value);
                 const isLastEnabled: boolean = checked && enabledProviders.length === 1;
                 return (
                   <label
                     key={option.value}
-                    className={`flex items-center gap-[8px] text-[12px] text-txt-body ${isLastEnabled ? "opacity-50" : ""}`}
+                    className={`flex items-center justify-between gap-[8px] text-[12px] text-txt-body ${isLastEnabled ? "opacity-50" : ""}`}
                   >
+                    {option.label}
                     <input
                       type="checkbox"
                       checked={checked}
                       disabled={isLastEnabled}
                       onChange={() => toggleProvider(option.value)}
                     />
-                    {option.label}
                   </label>
                 );
               })}
             </div>
+            </section>
 
             {initialGitlabTokenEnv !== undefined && (
-              <>
-                <div className="flex flex-col gap-[4px] border-t border-border pt-[14px]">
-                  <h2 className="text-[12.5px] font-semibold text-txt-bright">GitLab tokens</h2>
+              <section className="flex flex-col gap-[10px]">
+                <div className="flex flex-col gap-[4px]">
+                  <h2 className="text-[15px] font-semibold text-txt-bright">GitLab tokens</h2>
                   <p className="text-[11.5px] leading-[1.5] text-txt-secondary">
                     For each self-hosted GitLab, the name of the environment variable that holds its token where the server
                     starts. Only the name is saved, never the token.
                   </p>
                 </div>
-                <div className="flex flex-col gap-[8px]">
+                <div className="flex flex-col gap-[10px]">
                   {gitlabRows.map((row, index) => {
                     const rowErrorText: string | null = gitlabValidation.errors[index];
                     return (
-                      <div key={index} className="flex flex-col gap-[5px]">
+                      <div key={index} className="flex flex-col gap-[5px] rounded-lg border border-border bg-surface px-[12px] py-[9px]">
                         <div className="flex items-center gap-[8px]">
                           <input
                             className={rowErrorText !== null ? inputErrorClassName : inputClassName}
@@ -996,30 +1001,25 @@ export function SetupScreen({
                     Add GitLab host
                   </button>
                 </div>
-              </>
+              </section>
             )}
 
+            {showAccess && (
+              <section className="flex flex-col gap-[10px]">
+                <h2 className="text-[15px] font-semibold text-txt-bright">Access</h2>
+                {/* Each block hides itself (LAN until its address loads), so the divider and
+                    padding live on the children, not on fixed slots. */}
+                <div className={PANEL_CLASS_NAME + " [&>*]:py-[14px]"}>
+                  <LanAccessSection />
+                  <TunnelSection />
+                  <SessionsSection />
+                </div>
+              </section>
+            )}
           </div>
-
-          {/* Border-top goes on whichever child actually renders first (LanAccessSection and
-              TunnelSection can each independently render null), and only when stacked below
-              900px where this column no longer sits beside Locations/Agents but under them. */}
-          {!isMobile && (
-            <div
-              className={
-                "flex min-w-0 flex-col gap-[18px] " +
-                "[&>*+*]:border-t [&>*+*]:border-border [&>*+*]:pt-[14px] " +
-                "max-[899px]:[&>*:first-child]:border-t max-[899px]:[&>*:first-child]:border-border max-[899px]:[&>*:first-child]:pt-[14px]"
-              }
-            >
-              <LanAccessSection />
-              <TunnelSection />
-              <SessionsSection />
-            </div>
-          )}
         </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

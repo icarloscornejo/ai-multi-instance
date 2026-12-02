@@ -54,21 +54,5 @@
   "new-instance:light:390": ["color-contrast","select-name"],
   "new-instance:light:400": ["color-contrast","select-name"],
   "new-instance:light:767": ["color-contrast","select-name"],
-  "new-instance:light:768": ["color-contrast","landmark-unique","nested-interactive","region","select-name"],
-  "settings:dark:1024": ["landmark-one-main","region"],
-  "settings:dark:1280": ["landmark-one-main","region"],
-  "settings:dark:1440": ["landmark-one-main","region"],
-  "settings:dark:375": ["landmark-one-main","region"],
-  "settings:dark:390": ["landmark-one-main","region"],
-  "settings:dark:400": ["landmark-one-main","region"],
-  "settings:dark:767": ["landmark-one-main","region"],
-  "settings:dark:768": ["landmark-one-main","region"],
-  "settings:light:1024": ["landmark-one-main","region"],
-  "settings:light:1280": ["landmark-one-main","region"],
-  "settings:light:1440": ["landmark-one-main","region"],
-  "settings:light:375": ["landmark-one-main","region"],
-  "settings:light:390": ["landmark-one-main","region"],
-  "settings:light:400": ["landmark-one-main","region"],
-  "settings:light:767": ["landmark-one-main","region"],
-  "settings:light:768": ["landmark-one-main","region"]
+  "new-instance:light:768": ["color-contrast","landmark-unique","nested-interactive","region","select-name"]
 }

@@ -16,7 +16,7 @@ import {
   type Theme,
 } from "./fixtures";
 
-type Screen = "login" | "main-desktop" | "mobile-home" | "mobile-terminal" | "settings" | "new-instance";
+type Screen = "login" | "main-desktop" | "mobile-home" | "mobile-terminal" | "setup" | "settings" | "new-instance";
 
 interface ScreenSpec {
   scenario: Scenario;
@@ -67,6 +67,17 @@ const SCREENS: Record<Screen, ScreenSpec> = {
       await expect.poll(() => stub.readyIds.has(target?.id ?? "")).toBe(true);
     },
   },
+  setup: {
+    scenario: "setup",
+    applies: () => true,
+    open: async (page) => {
+      await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Locations" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
+      // Appearance is a Settings-only section.
+      await expect(page.getByRole("group", { name: "Appearance" })).toHaveCount(0);
+    },
+  },
   settings: {
     scenario: "app",
     applies: () => true,
@@ -76,6 +87,16 @@ const SCREENS: Record<Screen, ScreenSpec> = {
         page.waitForResponse((response) => response.url().includes("/api/locations/exists")),
         settingsButton(page, width).click(),
       ]);
+      await expect(page.getByRole("heading", { name: "Your workspace" })).toBeVisible();
+      const appearance = page.getByRole("group", { name: "Appearance" });
+      await expect(appearance.getByRole("button", { name: "Light" })).toBeVisible();
+      await expect(appearance.getByRole("button", { name: "Dark" })).toBeVisible();
+      await expect(appearance.getByRole("button", { name: "System" })).toBeVisible();
+      // Guards that already hold before the restyle: helper keys are mobile-only, there is no
+      // Notifications section, and the ai.local-only Access section is absent on this host.
+      await expect(page.getByRole("heading", { name: "Helper keys" })).toHaveCount(isMobileWidth(width) ? 1 : 0);
+      await expect(page.getByText("Notifications")).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Access" })).toHaveCount(0);
     },
   },
   "new-instance": {
@@ -180,3 +201,35 @@ for (const [screenName, screen] of Object.entries(SCREENS) as [Screen, ScreenSpe
     }
   }
 }
+
+// Interactions live outside the screenshot matrix so they cannot change what a snapshot shows.
+async function openSettings(page: Page, width: number, theme: Theme): Promise<void> {
+  await page.setViewportSize({ width, height: 844 });
+  await page.addInitScript((storedTheme: Theme) => localStorage.setItem("ccdash.theme", storedTheme), theme);
+  await mockApi(page, "app");
+  await stubTerminalSocket(page);
+  await page.goto("/");
+  await waitForMainLoaded(page);
+  await settingsButton(page, width).click();
+  await expect(page.getByRole("heading", { name: "Your workspace" })).toBeVisible();
+}
+
+for (const width of [1280, 390]) {
+  test(`settings appearance choice applies and persists ${width}`, async ({ page }) => {
+    await openSettings(page, width, "light");
+    const appearance = page.getByRole("group", { name: "Appearance" });
+    await expect(appearance.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+    await appearance.getByRole("button", { name: "Dark" }).click();
+    await expect(appearance.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("html")).not.toHaveClass(/\blight\b/);
+    expect(await page.evaluate(() => localStorage.getItem("ccdash.theme"))).toBe("dark");
+  });
+}
+
+test("settings recovers from removing the last location", async ({ page }) => {
+  await openSettings(page, 1280, "light");
+  await page.getByTitle("Remove location").click();
+  await expect(page.getByText("No locations yet")).toBeVisible();
+  await page.getByRole("button", { name: "Add your first location" }).click();
+  await expect(page.getByRole("heading", { name: "Locations" })).toBeVisible();
+});

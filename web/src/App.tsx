@@ -713,7 +713,7 @@ export function App() {
         }}
         onClose={() => setSettingsOpen(false)}
         isMobile={isMobile}
-        showThemePicker={isMobile}
+        showThemePicker
         themePreference={themePreference}
         onThemePreferenceChange={setThemePreference}
         showKeyBarPicker={isMobile}

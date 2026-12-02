@@ -123,7 +123,8 @@ function liveStatusFor(instanceId: string): LiveStatus {
   return { ...common, provider: "claude", model: "claude-opus-4-5", effort: "high" };
 }
 
-export type Scenario = "app" | "login";
+// "setup" is first run: not configured and no instances yet.
+export type Scenario = "app" | "login" | "setup";
 
 // Paths the login scenario answers with 401 on purpose; their "Failed to load resource"
 // console lines are the only console errors a test may ignore.
@@ -148,9 +149,9 @@ export async function mockApi(page: Page, scenario: Scenario): Promise<string[]>
           return json(route, { error: "Unauthorized" }, 401);
         }
       } else if (key === "GET /api/config") {
-        return json(route, CONFIG);
+        return json(route, scenario === "setup" ? { locations: [], enabledProviders: CONFIG.enabledProviders, configured: false } : CONFIG);
       } else if (key === "GET /api/instances") {
-        return json(route, INSTANCES);
+        return json(route, scenario === "setup" ? [] : INSTANCES);
       } else if (key === "POST /api/update/check") {
         return json(route, UPDATE_STATUS);
       } else if (key === "GET /api/instances/agent-states") {
