@@ -92,6 +92,12 @@ describe("inspector sections", () => {
 });
 
 describe("provider status rows", () => {
+  it("treats a native cost of 0 as no cost", () => {
+    const markup: string = render("claude", { available: true, provider: "claude", sessionCostUsd: 0, updatedAt: NOW_ISO });
+    expect(markup).not.toContain("Session cost");
+    expect(markup).not.toContain("Provider status");
+  });
+
   it("shows session cost for a Claude status and no tokens row", () => {
     const markup: string = render("claude", claudeStatus);
     expect(markup).toContain("Session cost");

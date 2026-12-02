@@ -25,7 +25,8 @@ import type { Instance } from "../types";
 import type { Theme } from "../theme";
 
 export interface TerminalViewHandle {
-  sendInput: (data: string) => void;
+  // False when the socket is not open and nothing was sent.
+  sendInput: (data: string) => boolean;
 }
 
 // Mostly 1px steps; 14.9 is inserted between 14 and 15 because that jump felt too big.
@@ -479,9 +480,9 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     () => ({
       sendInput: (data: string) => {
         const socket = socketRef.current;
-        if (socket !== null && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: "input", data }));
-        }
+        if (socket === null || socket.readyState !== WebSocket.OPEN) return false;
+        socket.send(JSON.stringify({ type: "input", data }));
+        return true;
       },
     }),
     []

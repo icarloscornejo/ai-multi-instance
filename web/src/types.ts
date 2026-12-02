@@ -216,9 +216,26 @@ export interface HistoryRecord {
   endedAt: string;
 }
 
-// The fields of the external data snapshot that the board reads (docs/mi-2.0/contracts).
+// The external data snapshot (docs/mi-2.0/contracts), already validated by the server.
+export interface SessionQuestion {
+  text: string;
+  options?: { label: string; text: string }[];
+}
+
+export interface SessionSnapshot {
+  stages?: { names: string[]; current: number };
+  question?: SessionQuestion;
+  cost?: number;
+  budget?: number;
+}
+
 export interface SessionData {
-  snapshot: { stages?: { names: string[]; current: number }; cost?: number } | null;
+  snapshot: SessionSnapshot | null;
+  // The server always sends both; a missing `stale` is treated as stale before typing anything.
+  stale?: boolean;
+  updatedAt?: string | null;
+  // Set by the client: when this poll started, in nextTick() order.
+  readAt?: number;
 }
 
 export interface LiveStatus {

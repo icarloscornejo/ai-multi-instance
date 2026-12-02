@@ -1128,6 +1128,15 @@ describe("GET /instances/agent-states", () => {
     });
   });
 
+  it("probes the panes without the cache for a fresh read", async () => {
+    await writeStateFile("aaa111");
+    vi.mocked(findPaneAgent).mockResolvedValue(claudeAgentWithPid(100));
+
+    await fetch(`${baseUrl}/instances/agent-states?fresh=1`);
+
+    expect(findPaneAgent).toHaveBeenCalledWith("ccdash-aaa111", expect.any(Number), { bypassCache: true });
+  });
+
   it("serves the last conversation lines of the original pane", async () => {
     vi.mocked(getOriginalPaneId).mockResolvedValue("%7");
     vi.mocked(capturePane).mockResolvedValue("Do you want to proceed?\n\n");

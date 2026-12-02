@@ -1203,9 +1203,12 @@ apiRouter.get("/ticket-queue", wrapAsync(ticketQueueHandler(loadQueueFromEnviron
 // by the hook script straight to disk, so no route accepts it.
 apiRouter.get(
   "/instances/agent-states",
-  wrapAsync(async (_request, response) => {
+  wrapAsync(async (request, response) => {
     const state: DashboardState = await loadState();
-    response.json(await resolveAgentStates(state.instances, { readState: readAgentStateFile, findAgent: probePaneAgent }));
+    // ?fresh=1: the check before typing an answer must not trust a cached, maybe gone, agent.
+    const findAgent: typeof probePaneAgent =
+      request.query.fresh === "1" ? (instance) => probePaneAgent(instance, { bypassCache: true }) : probePaneAgent;
+    response.json(await resolveAgentStates(state.instances, { readState: readAgentStateFile, findAgent }));
   })
 );
 

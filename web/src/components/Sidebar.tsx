@@ -9,6 +9,8 @@ import {
 } from "../liveStatusFormatting";
 import type { AgentState, Instance, LiveStatus, PrEventsResponse, UpdateInstancePayload } from "../types";
 import { BranchGitLine } from "./BranchGitLine";
+import { ExternalData } from "./ExternalData";
+import { useSessionData } from "../hooks/useSessionData";
 import { prEventsHeading } from "../prEvents";
 import { restartBlockReason } from "../restartAction";
 import { PrEventsControl } from "./PrEventsControl";
@@ -149,6 +151,7 @@ export function InspectorContent({
   activeChildren = 0,
   showHeading = true,
 }: SidebarProps & { showHeading?: boolean }) {
+  const sessionData = useSessionData(instance.id);
   const maxChildren: number | undefined = instance.orchestrator?.config.maxChildren;
   const restartBlocked: string | null = restartBlockReason(agentState, restartPending);
   const [commandDraft, setCommandDraft] = useState<string>(instance.command);
@@ -179,7 +182,7 @@ export function InspectorContent({
     live !== null &&
     (hasContext ||
       hasTokens ||
-      live.sessionCostUsd !== undefined ||
+      (live.sessionCostUsd ?? 0) > 0 ||
       fiveHour !== null ||
       sevenDay !== null ||
       hasExtra ||
@@ -321,7 +324,7 @@ export function InspectorContent({
                   .join(" ")}
               />
             )}
-            {live.sessionCostUsd !== undefined && <MetricRow label="Session cost" value={`$${live.sessionCostUsd.toFixed(2)}`} />}
+            {(live.sessionCostUsd ?? 0) > 0 && <MetricRow label="Session cost" value={`$${(live.sessionCostUsd ?? 0).toFixed(2)}`} />}
             {(fiveHour !== null || sevenDay !== null) && (
               <div className={`flex flex-col gap-[10px]${limitsDimmed}`}>
                 {fiveHour !== null && (
@@ -359,6 +362,16 @@ export function InspectorContent({
           )}
         </Section>
       )}
+
+      <ExternalData
+        key={instance.id}
+        instanceId={instance.id}
+        data={sessionData.data}
+        unreachable={sessionData.unreachable}
+        state={agentState}
+        live={live ?? undefined}
+        className="border-t border-border pt-[12px]"
+      />
 
       <Section title="Actions" className="mt-auto">
         <button

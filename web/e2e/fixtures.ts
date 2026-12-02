@@ -236,6 +236,9 @@ export async function mockApi(page: Page, scenario: Scenario, options: MockOptio
         instances = instances.map((instance) => (instance.id === instanceId ? { ...instance, ...(body as object) } : instance));
         return json(route, instances.find((instance) => instance.id === instanceId));
       }
+      if (request.method() === "GET" && /^\/api\/instances\/[^/]+\/session-data$/.test(pathname)) {
+        return json(route, { snapshot: null, stale: false, updatedAt: null });
+      }
       const instanceMatch = /^\/api\/instances\/([^/]+)\/(live-status|git)$/.exec(pathname);
       if (scenario === "app" && request.method() === "GET" && instanceMatch !== null) {
         const [, instanceId, endpoint] = instanceMatch;

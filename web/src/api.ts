@@ -91,8 +91,9 @@ export const api = {
   getInstanceGit: (instanceId: string): Promise<{ cwd: string; branch?: string }> =>
     requestJson(`/api/instances/${instanceId}/git`),
 
-  getAgentStates: (signal?: AbortSignal): Promise<AgentStatesResponse> =>
-    requestJson("/api/instances/agent-states", { signal }),
+  // `fresh` skips the server's pane probe cache, for the check right before typing an answer.
+  getAgentStates: (signal?: AbortSignal, fresh = false): Promise<AgentStatesResponse> =>
+    requestJson(`/api/instances/agent-states${fresh ? "?fresh=1" : ""}`, { signal }),
 
   getTerminalTail: (instanceId: string, signal?: AbortSignal): Promise<{ lines: string[] }> =>
     requestJson(`/api/instances/${instanceId}/terminal-tail`, { signal }),

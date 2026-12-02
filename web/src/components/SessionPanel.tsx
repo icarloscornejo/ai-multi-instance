@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
 import { cardStatus, costText, STATUS_WORDS, type CardStatus } from "../boardModel";
 import { repoName } from "../history";
 import { useLiveStatus } from "../hooks/useLiveStatus";
+import { useSessionData } from "../hooks/useSessionData";
 import { restartBlockReason } from "../restartAction";
-import type { AgentStatesResponse, Instance, SessionData } from "../types";
+import type { AgentStatesResponse, Instance } from "../types";
 import { errorTextClassName, statusTone, type StatusKind } from "../ui";
+import { ExternalData } from "./ExternalData";
 import { Modal } from "./Modal";
 import { Button, IconButton } from "./primitives";
 
@@ -32,7 +33,7 @@ const clockTime = (iso: string): string => new Date(iso).toLocaleTimeString([], 
 export function SessionPanel(props: SessionPanelProps) {
   const { child, entry, restartPending, isMobile, onStep, onClose } = props;
   const { liveStatus, gitBranch } = useLiveStatus(child.id, true);
-  const [data, setData] = useState<SessionData | undefined>(undefined);
+  const { data, unreachable } = useSessionData(child.id);
   const [confirmDetach, setConfirmDetach] = useState<boolean>(false);
   const [detachError, setDetachError] = useState<string | null>(null);
   const [detaching, setDetaching] = useState<boolean>(false);
@@ -44,19 +45,6 @@ export function SessionPanel(props: SessionPanelProps) {
   useEffect(() => {
     titleRef.current?.focus();
   }, []);
-
-  useEffect(() => {
-    let cancelled: boolean = false;
-    api.getSessionData(child.id).then(
-      (value) => {
-        if (!cancelled) setData(value);
-      },
-      () => undefined,
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [child.id]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -89,12 +77,14 @@ export function SessionPanel(props: SessionPanelProps) {
     liveStatus?.model ?? child.model,
     `Started ${clockTime(child.createdAt)}`,
     since === undefined ? null : `Since ${clockTime(since)}`,
-    costText(liveStatus ?? undefined, data),
+    // An external amount shows once, labeled, in the external block below.
+    (liveStatus?.sessionCostUsd ?? 0) > 0 || data?.snapshot?.cost === undefined ? costText(liveStatus ?? undefined, data) : null,
   ];
   const title: string = child.tag?.label ?? child.label;
 
   return (
-    <div className="flex shrink-0 flex-col gap-[8px] border-b border-line bg-panel p-[14px]">
+    // Capped and scrolling as one block, so long external data never pushes the terminal away.
+    <div className="flex max-h-[55%] min-h-0 shrink-0 flex-col gap-[8px] overflow-y-auto border-b border-line bg-panel p-[14px] *:shrink-0">
       <div className="flex flex-wrap items-center gap-[8px]">
         {isMobile && <Button onClick={onClose}>Back</Button>}
         <h2
@@ -144,6 +134,7 @@ export function SessionPanel(props: SessionPanelProps) {
           Detach
         </Button>
       </div>
+      <ExternalData instanceId={child.id} data={data} unreachable={unreachable} state={entry?.state} live={liveStatus ?? undefined} />
       {confirmDetach && (
         <Modal
           title="Detach session"

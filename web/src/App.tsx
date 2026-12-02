@@ -29,6 +29,7 @@ import {
 import { ViewSwitch, WorkspaceHeader, type WorkspaceView } from "./components/WorkspaceHeader";
 import { Board } from "./components/Board";
 import { SessionPanel } from "./components/SessionPanel";
+import { SendInputContext } from "./components/ExternalData";
 import { adjacentChild } from "./boardModel";
 import { useLiveStatus } from "./hooks/useLiveStatus";
 import { useAgentStates } from "./hooks/useAgentStates";
@@ -203,7 +204,14 @@ export function App() {
     (candidate) => candidate.id === panelId && candidate.parentId !== undefined
   );
   useWakeLock(isMobile && (mobileScreen === "terminal" || panelChild !== undefined));
-  const sendKeyToPanel = (data: string): void => terminalHandlesRef.current.get(panelChild?.id ?? "")?.sendInput(data);
+  // Quick answers in the side panel and the inspector type into that session's own terminal.
+  const sendToTerminal = useCallback(
+    (instanceId: string, data: string): boolean => terminalHandlesRef.current.get(instanceId)?.sendInput(data) ?? false,
+    [],
+  );
+  const sendKeyToPanel = (data: string): void => {
+    sendToTerminal(panelChild?.id ?? "", data);
+  };
 
   // A hidden tab keeps polling only to notify, and never behind the password gate.
   const pollWhileHidden = useCallback((): boolean => !gateOpenRef.current && notificationsActive(), []);
@@ -925,6 +933,7 @@ export function App() {
   );
 
   return (
+    <SendInputContext.Provider value={sendToTerminal}>
     <div
       className="flex h-dvh-full flex-col"
       // dvh already tracks the native keyboard on Android (interactive-widget=resizes-content
@@ -1218,6 +1227,7 @@ export function App() {
         />
       )}
     </div>
+    </SendInputContext.Provider>
   );
 }
 
