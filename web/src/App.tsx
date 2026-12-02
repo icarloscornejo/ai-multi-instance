@@ -90,7 +90,10 @@ export function App() {
   const [instances, setInstances] = useState<Instance[]>([]);
   const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
   const [isNewInstanceModalOpen, setIsNewInstanceModalOpen] = useState<boolean>(false);
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  // On mobile Settings owns a history entry; read here to survive a reload.
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(() => window.history.state?.settings === true);
+  const settingsOpenRef = useRef<boolean>(false);
+  settingsOpenRef.current = settingsOpen;
   const [updateViewOpen, setUpdateViewOpen] = useState<boolean>(false);
   const [autoApplyOnOpen, setAutoApplyOnOpen] = useState<boolean>(false);
   const [deleteRequest, setDeleteRequest] = useState<Instance | null>(null);
@@ -224,6 +227,8 @@ export function App() {
   // The view covering the terminals. On mobile it owns a browser history entry, so Back closes it.
   // Read here to survive a reload.
   const [view, setView] = useState<"needs" | "history" | "workspace" | null>(() => window.history.state?.view ?? null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
   // The orchestrator whose Board opened History; undefined from the rail or the mobile home. Kept
   // as an id in the history entry too, so a reload keeps the scope.
   const [historyParentId, setHistoryParentId] = useState<string | undefined>(() => window.history.state?.historyParent);
@@ -598,8 +603,12 @@ export function App() {
     persistRestoreTargetToSession({ screen: mobileScreen, instanceId: activeInstanceId });
 
     const desiredHistoryState = mobileScreen === "terminal" ? { mobileScreen: "terminal", instanceId: activeInstanceId } : null;
-    const currentHistoryState = window.history.state as { mobileScreen?: unknown; instanceId?: unknown } | null;
-    if (desiredHistoryState === null) {
+    const currentHistoryState = window.history.state as
+      | { mobileScreen?: unknown; instanceId?: unknown; view?: unknown; settings?: unknown }
+      | null;
+    // A view's or Settings' entry sits on top of the terminal's: pushing over it (a reload on
+    // one) would leave a Back that changes nothing.
+    if (desiredHistoryState === null || currentHistoryState?.view !== undefined || currentHistoryState?.settings !== undefined) {
       return;
     }
     if (currentHistoryState?.mobileScreen !== "terminal") {
@@ -618,8 +627,20 @@ export function App() {
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
       const state = event.state as
-        | { mobileScreen?: unknown; instanceId?: unknown; view?: "needs" | "history"; historyParent?: string; panel?: string }
+        | { mobileScreen?: unknown; instanceId?: unknown; view?: "needs" | "history"; historyParent?: string; panel?: string; settings?: boolean }
         | null;
+      const leftSettings: boolean = settingsOpenRef.current && state?.settings !== true;
+      setSettingsOpen(state?.settings === true);
+      if (leftSettings) {
+        // Nothing underneath changed while Settings was up, except a session picked from a
+        // notification: keep it, and bring the terminal's entry in line with it.
+        if (viewRef.current === null && mobileScreenRef.current === "terminal") {
+          const entry = { mobileScreen: "terminal", instanceId: activeInstanceIdRef.current };
+          if (state?.mobileScreen === "terminal") window.history.replaceState({ ...state, ...entry }, "");
+          else window.history.pushState(entry, "");
+        }
+        return;
+      }
       setView(state?.view ?? null);
       setHistoryParentId(state?.historyParent);
       setPanelId(state?.panel ?? null);
@@ -686,7 +707,8 @@ export function App() {
       setDetailsId(null);
       if (isMobileRef.current) {
         // The view's or panel's entry becomes the terminal's, so Back skips what was left.
-        if (window.history.state?.view !== undefined || window.history.state?.panel !== undefined) {
+        // Not while Settings is up: its own entry stays until Settings is left.
+        if (!settingsOpenRef.current && (window.history.state?.view !== undefined || window.history.state?.panel !== undefined)) {
           window.history.replaceState({ mobileScreen: "terminal", instanceId }, "");
         }
         enterMobileTerminal(instanceId);
@@ -776,7 +798,19 @@ export function App() {
     },
   );
 
+  const openSettings = (): void => {
+    if (isMobile) window.history.pushState({ ...window.history.state, settings: true }, "");
+    setSettingsOpen(true);
+  };
+  // Consumes the entry Back would; popstate then closes Settings.
+  const closeSettings = (): void => {
+    if (window.history.state?.settings === true) window.history.back();
+    else setSettingsOpen(false);
+  };
+
   const openMobileView = (opened: "needs" | "history", parentId?: string): void => {
+    // The view's own top bar offers it again: a second entry would make Back look dead.
+    if (view === opened && historyParentId === parentId) return;
     window.history.pushState({ view: opened, historyParent: parentId }, "");
     setHistoryParentId(parentId);
     setView(opened);
@@ -952,9 +986,9 @@ export function App() {
         initialGitlabTokenEnv={config.gitlabTokenEnv ?? {}}
         onConfigured={(newConfig) => {
           setConfig(newConfig);
-          setSettingsOpen(false);
+          closeSettings();
         }}
-        onClose={() => setSettingsOpen(false)}
+        onClose={closeSettings}
         isMobile={isMobile}
         showKeyBarPicker={isMobile}
         keyBarPrefs={keyBarPrefs}
@@ -985,12 +1019,13 @@ export function App() {
           onOpenUpdateScreen={() => setUpdateViewOpen(true)}
         />
       )}
-      {isMobile && mobileScreen === "terminal" && activeInstance !== undefined && (
+      {/* A view brings its own top bar. */}
+      {isMobile && view === null && mobileScreen === "terminal" && activeInstance !== undefined && (
         <MobileTerminalChrome
           instance={activeInstance}
           instances={instances}
           onBack={closeMobileTerminal}
-          view={view === null ? workspaceView : undefined}
+          view={workspaceView}
           onViewChange={(next) => setWorkspaceView(activeInstance.id, next)}
           onUpdate={updateInstance}
           onCloseRequest={setDeleteRequest}
@@ -1000,7 +1035,7 @@ export function App() {
           prEventsInfo={prEvents[activeInstance.id]}
           needCount={needs.length}
           onNeedsClick={() => openMobileView("needs")}
-          onSettingsClick={() => setSettingsOpen(true)}
+          onSettingsClick={openSettings}
         />
       )}
 
@@ -1057,7 +1092,7 @@ export function App() {
             onAddClick={() => setIsNewInstanceModalOpen(true)}
             onUpdateClick={() => setUpdateViewOpen(true)}
             onApplyNow={openUpdateScreenAndApply}
-            onSettingsClick={() => setSettingsOpen(true)}
+            onSettingsClick={openSettings}
             onCloseRequest={setDeleteRequest}
             theme={theme}
             onToggleTheme={() => setThemePreference(theme === "dark" ? "light" : "dark")}
@@ -1074,15 +1109,30 @@ export function App() {
           {/* Covers the column; the terminals stay mounted underneath. Above MobileHome (z-10). */}
           {view !== null && (
             <main className="absolute inset-0 z-20 flex flex-col bg-app">
-              <ViewTopbar
-                title={view === "needs" ? "Needs you" : view === "history" ? (historyParent?.label ?? "History") : "Workspace"}
-                mobile={
-                  isMobile
-                    ? { onBack: closeView, needCount: needs.length, onNeedsClick: openNeedsView, onSettingsClick: () => setSettingsOpen(true) }
-                    : undefined
-                }
-                inspector={isMobile ? undefined : { open: inspectorOpen, onToggle: toggleInspector }}
-              />
+              {!isMobile && view === "history" && historyParent !== undefined ? (
+                // V4: an orchestrator's History keeps its header and switch; either option leaves History.
+                <WorkspaceHeader
+                  label={historyParent.label}
+                  agentState={agentStates[historyParent.id]}
+                  inspectorOpen={inspectorOpen}
+                  onToggleInspector={toggleInspector}
+                  view="board"
+                  onViewChange={(next) => {
+                    setWorkspaceView(historyParent.id, next);
+                    openSession(historyParent.id);
+                  }}
+                />
+              ) : (
+                <ViewTopbar
+                  title={view === "needs" ? "Needs you" : view === "history" ? (historyParent?.label ?? "History") : "Workspace"}
+                  mobile={
+                    isMobile
+                      ? { onBack: closeView, needCount: needs.length, onNeedsClick: openNeedsView, onSettingsClick: openSettings }
+                      : undefined
+                  }
+                  inspector={isMobile ? undefined : { open: inspectorOpen, onToggle: toggleInspector }}
+                />
+              )}
               <div className="min-h-0 flex-1">
                 {view === "needs" ? (
                   <NeedsYou needs={needs} onOpen={openPanel} onClose={closeView} />
@@ -1102,7 +1152,7 @@ export function App() {
                       openSession(instanceId);
                     }}
                     onNewInstance={() => setIsNewInstanceModalOpen(true)}
-                    onSettingsClick={() => setSettingsOpen(true)}
+                    onSettingsClick={openSettings}
                     onDeleteRequest={setDeleteRequest}
                     needs={needs}
                     needCount={needs.length}
@@ -1273,7 +1323,7 @@ export function App() {
                   prEvents={prEvents}
                   onOpenInstance={enterMobileTerminal}
                   onNewInstance={() => setIsNewInstanceModalOpen(true)}
-                  onSettingsClick={() => setSettingsOpen(true)}
+                  onSettingsClick={openSettings}
                   onDeleteRequest={setDeleteRequest}
                   needs={needs}
                   needCount={needs.length}
