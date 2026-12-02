@@ -336,9 +336,9 @@ interface UpdateStateSpec {
 }
 
 const UPDATE_STATE_SPECS: UpdateStateSpec[] = [
-  { name: "checking", statusText: /Comparing your version against the latest release/, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.current }) },
-  { name: "offline", statusText: /No connection\. Retry/, prepare: (table) => table.set(CHECK, { abort: true }) },
-  { name: "current", statusText: /You're on the latest version/, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.current }) },
+  { name: "checking", statusText: /Checking for updates…/, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.current }) },
+  { name: "offline", statusText: /Could not reach update server\./, prepare: (table) => table.set(CHECK, { abort: true }) },
+  { name: "current", statusText: /You are up to date\./, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.current }) },
   { name: "available", statusText: /3 commits behind/, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.available }) },
   {
     name: "applying",
@@ -350,7 +350,7 @@ const UPDATE_STATE_SPECS: UpdateStateSpec[] = [
     },
   },
   { name: "restart", statusText: /Update applied\. Restart pending\./, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.restart }) },
-  { name: "blocked", statusText: /Update blocked/, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.blocked }) },
+  { name: "blocked", statusText: /Local changes prevent updating\./, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.blocked }) },
   { name: "diverged", statusText: /Local commits have diverged\./, prepare: (table) => table.set(CHECK, { body: UPDATE_STATES.diverged }) },
 ];
 
@@ -405,16 +405,37 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
-test("an apply that comes back blocked keeps Apply and the changelog on screen", async ({ page }) => {
+const UPDATE_FOOTERS: Record<UpdateStateName, string[]> = {
+  checking: ["Close"],
+  offline: ["Close"],
+  current: ["Close"],
+  available: ["Close", "Apply update"],
+  applying: ["Close"],
+  restart: ["Close", "Restart"],
+  blocked: ["Close"],
+  diverged: ["Close", "Reset and update"],
+};
+
+for (const spec of UPDATE_STATE_SPECS) {
+  test(`update ${spec.name} shows only the V4 actions and sections`, async ({ page }) => {
+    const setup = await setupPage(page, { width: 1280, height: 800, theme: "light", base: "app" });
+    await openUpdateModal(page, setup, spec);
+    const dialog = updateDialog(page);
+    await expect(dialog.locator("[data-update-footer] button")).toHaveText(UPDATE_FOOTERS[spec.name]);
+    await expect(dialog.getByRole("button", { name: "Close", exact: true })).toBeEnabled();
+    await expect(dialog.getByRole("heading", { name: "What’s new" })).toHaveCount(spec.name === "available" ? 1 : 0);
+  });
+}
+
+test("an apply that comes back blocked shows the reason and no Apply", async ({ page }) => {
   const setup = await setupPage(page, { width: 1280, height: 800, theme: "light", base: "app" });
   const available = UPDATE_STATE_SPECS.find((spec) => spec.name === "available")!;
   await openUpdateModal(page, setup, available);
   setup.table.set(APPLY, { body: UPDATE_STATES.blocked });
   await page.getByRole("button", { name: "Apply update" }).click();
-  await expect(updateDialog(page).getByRole("status")).toHaveText(/Update blocked/);
-  await expect(page.getByRole("button", { name: "Apply update" })).toBeVisible();
-  await expect(updateDialog(page).getByText("Improve mobile terminal chrome")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Reset to origin/main" })).toHaveCount(0);
+  await expect(updateDialog(page).getByRole("status")).toHaveText(/Local changes prevent updating\./);
+  await expect(page.getByRole("button", { name: "Apply update" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reset and update" })).toHaveCount(0);
 });
 
 const RESET_SPEC = UPDATE_STATE_SPECS.find((spec) => spec.name === "diverged")!;
@@ -425,7 +446,7 @@ for (const viewport of VIEWPORTS) {
     test(`reset-confirm ${viewport.width}x${viewport.height} ${theme}`, async ({ page }) => {
       const setup = await setupPage(page, { ...viewport, theme, base: "app" });
       await openUpdateModal(page, setup, RESET_SPEC);
-      await page.getByRole("button", { name: "Reset to origin/main" }).click();
+      await page.getByRole("button", { name: "Reset and update" }).click();
       await expect(resetConfirmDialog(page)).toBeVisible();
       await finishVisualCheck(page, setup, "reset-confirm", viewport.width, theme, resetConfirmDialog(page), '[role="dialog"]');
     });
@@ -435,7 +456,7 @@ for (const viewport of VIEWPORTS) {
 test("reset confirm lists the local-only commits, Cancel resets nothing and the destructive button resets", async ({ page }) => {
   const setup = await setupPage(page, { width: 1280, height: 800, theme: "light", base: "app" });
   await openUpdateModal(page, setup, RESET_SPEC);
-  await page.getByRole("button", { name: "Reset to origin/main" }).click();
+  await page.getByRole("button", { name: "Reset and update" }).click();
   await expect(resetConfirmDialog(page).getByText("Local experiment")).toBeVisible();
   await expect(resetConfirmDialog(page).getByText("Draft of a new panel")).toBeVisible();
   await resetConfirmDialog(page).getByRole("button", { name: "Cancel" }).click();
@@ -443,7 +464,7 @@ test("reset confirm lists the local-only commits, Cancel resets nothing and the 
   expect(setup.table.calls(RESET)).toBe(0);
 
   setup.table.set(RESET, { body: UPDATE_STATES.current });
-  await page.getByRole("button", { name: "Reset to origin/main" }).click();
+  await page.getByRole("button", { name: "Reset and update" }).click();
   await resetConfirmDialog(page).getByRole("button", { name: "Discard and reset" }).click();
   await expect.poll(() => setup.table.calls(RESET)).toBe(1);
 });

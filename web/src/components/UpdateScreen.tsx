@@ -8,7 +8,7 @@ import { Button, IconButton } from "./primitives";
 import { ResetConfirmModal } from "./ResetConfirmModal";
 
 // ~250+500+1000+2000ms = up to 3.75s of silent retrying before falling back to the manual
-// "No connection. Retry" state - see runApply's own comment for what this covers.
+// offline state - see runApply's own comment for what this covers.
 const APPLY_RESTART_RETRY_ATTEMPTS = 4;
 
 interface UpdateScreenProps {
@@ -26,73 +26,38 @@ function SkeletonLine({ widthClassName }: { widthClassName: string }) {
   return <div className={`skel h-[11px] ${widthClassName}`} />;
 }
 
-// One status line per state. Color only where V4 allows it: the offline and diverged marks use
-// the error tone, the rest stays neutral.
+// One status line per state. V4 draws the three that stop an update in red, one size up.
 function StatusLine({
   state,
   changelogCount,
-  currentVersion,
-  onRetry,
+  blockedReason,
 }: {
   state: UpdateViewState;
   changelogCount: number;
-  currentVersion: string | null;
-  onRetry: () => void;
+  blockedReason: string | null;
 }) {
   const failed: boolean = state === "offline" || state === "blocked" || state === "diverged";
   return (
     <div
       role="status"
-      className={`flex items-center gap-[8px] text-[12px] ${failed ? "text-diff-removed" : "text-txt-secondary"}`}
+      className={`min-w-0 leading-[normal] ${failed ? "text-[13px] text-diff-removed" : "text-[12px] text-txt-secondary"}`}
     >
-      {(state === "checking" || state === "applying") && <span className="spinner" aria-hidden="true" />}
-      {state === "checking" && "Comparing your version against the latest release"}
+      {state === "checking" && "Checking for updates…"}
       {state === "applying" && "Applying update…"}
-      {state === "offline" && (
-        <>
-          No connection.{" "}
-          <button type="button" onClick={onRetry} className="font-semibold text-accent">
-            Retry
-          </button>
-        </>
-      )}
-      {state === "current" && `You're on the latest version${currentVersion !== null ? ` (${shortHash(currentVersion)})` : ""}`}
-      {state === "available" && (
-        <span className="font-semibold text-accent">
-          {changelogCount} {changelogCount === 1 ? "commit" : "commits"} behind
-        </span>
-      )}
+      {state === "offline" && "Could not reach update server."}
+      {state === "current" && "You are up to date."}
+      {state === "available" && `${changelogCount} ${changelogCount === 1 ? "commit" : "commits"} behind`}
       {state === "restart" && "Update applied. Restart pending."}
-      {state === "blocked" && "Update blocked"}
+      {state === "blocked" && blockedReason}
       {state === "diverged" && "Local commits have diverged."}
     </div>
   );
 }
 
-function CommitBlock({
-  label,
-  hash,
-  subject,
-  highlighted,
-}: {
-  label: string;
-  hash: string | null;
-  subject: string | null;
-  highlighted: boolean;
-}) {
+function CommitBlock({ label, hash, subject }: { label: string; hash: string | null; subject: string | null }) {
   return (
-    <div
-      className={`flex flex-col gap-[6px] rounded-md border p-[14px] ${
-        highlighted ? "border-accent-border bg-accent-dim" : "border-border bg-app"
-      }`}
-    >
-      <span
-        className={`w-fit rounded-full px-[9px] py-[2px] text-[10.5px] font-bold uppercase tracking-[.03em] ${
-          highlighted ? "bg-accent text-on-accent" : "bg-raised-2 text-txt-secondary"
-        }`}
-      >
-        {label}
-      </span>
+    <div className="flex flex-col gap-[9px] rounded-[13px] border border-border bg-surface p-[15px]">
+      <span className="text-[10px] font-bold uppercase leading-[12px] tracking-[.09em] text-txt-secondary">{label}</span>
       {hash === null ? (
         <>
           <SkeletonLine widthClassName="w-[70px]" />
@@ -100,8 +65,8 @@ function CommitBlock({
         </>
       ) : (
         <>
-          <span className="font-mono text-[13px] text-txt-bright">{shortHash(hash)}</span>
-          <span className="text-[11.5px] leading-[1.45] text-txt-secondary">{subject}</span>
+          <span className="text-[13px] leading-[normal] text-txt-bright [font-family:monospace]">{shortHash(hash)}</span>
+          <span className="text-[13px] leading-[normal] text-txt-primary">{subject}</span>
         </>
       )}
     </div>
@@ -200,59 +165,42 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
   const busy: boolean = phase === "checking" || phase === "applying";
   const checking: boolean = phase === "checking";
   const viewState: UpdateViewState = deriveUpdateState(phase, errorMessage, status);
+  // A restart can be pending while newer commits wait, so Apply stays reachable there.
+  const canApply: boolean =
+    (viewState === "available" || viewState === "restart") && status?.updateAvailable === true;
+  const canReset: boolean =
+    (viewState === "diverged" || viewState === "blocked") && status?.resetLosesWork === true;
+  // Reloading is the whole restart only for "auto" once the frontend is published; a "manual"
+  // restart needs the process relaunched, which no button here can do.
+  const canReload: boolean =
+    viewState === "restart" && !canApply && status?.restartKind === "auto" && !status.frontendPublishPending;
 
   return (
-    <Modal
-      title="Update"
-      onClose={onClose}
-      widthClassName="w-[540px]"
-      headerActions={
-        <IconButton label="Check again" onClick={runCheck} disabled={busy}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-[14px] w-[14px]">
-            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-            <path d="M21 3v6h-6" />
-          </svg>
-        </IconButton>
-      }
-    >
-        {/* Side by side from 768px, stacked at 767px and below, the app's own mobile breakpoint. */}
-        <div className="grid grid-cols-1 items-stretch gap-[8px] min-[768px]:grid-cols-[1fr_24px_1fr]">
-          <CommitBlock
-            label="Current"
-            hash={checking ? null : status?.currentCommit ?? null}
-            subject={status?.currentSubject ?? null}
-            highlighted={false}
+    // The V4 dialog is 2px narrower on phones than Modal's own cap.
+    <Modal title="Update" onClose={onClose} widthClassName="w-[540px] max-md:w-[calc(100vw-32px)]">
+      <div className="flex flex-col gap-[10px] text-[13px] leading-[normal] text-txt-primary">
+        <div className="flex items-center gap-[10px]">
+          <StatusLine
+            state={viewState}
+            changelogCount={status?.changelog.length ?? 0}
+            blockedReason={status?.blockedReason ?? null}
           />
-          <div aria-hidden="true" className="flex items-center justify-center text-[16px] text-txt-secondary rotate-90 min-[768px]:rotate-0">→</div>
-          <CommitBlock
-            label="Latest"
-            hash={checking ? null : status?.remoteCommit ?? null}
-            subject={status?.remoteSubject ?? null}
-            highlighted
-          />
+          {/* Never dimmed, as in the V4; a click while a request is running does nothing. */}
+          <IconButton label="Check again" onClick={busy ? undefined : runCheck} aria-disabled={busy} className="ml-auto">
+            ↻
+          </IconButton>
         </div>
 
-        <StatusLine
-          state={viewState}
-          changelogCount={status?.changelog.length ?? 0}
-          currentVersion={status?.currentCommit ?? null}
-          onRetry={runCheck}
-        />
+        {/* Side by side from 768px, stacked at 767px and below, the app's own mobile breakpoint. */}
+        <div className="grid grid-cols-1 items-stretch gap-[8px] min-[768px]:grid-cols-[1fr_24px_1fr]">
+          <CommitBlock label="Current" hash={status?.currentCommit ?? null} subject={status?.currentSubject ?? null} />
+          <div aria-hidden="true" className="self-center text-center text-[13px] leading-[normal] text-txt-secondary rotate-90 min-[768px]:rotate-0">→</div>
+          <CommitBlock label="Latest" hash={status?.remoteCommit ?? null} subject={status?.remoteSubject ?? null} />
+        </div>
 
-        {status !== null && !checking && status.lastError !== null && (
+        {status !== null && !checking && viewState !== "offline" && status.lastError !== null && (
           <div className="rounded-sm border border-diff-removed-border bg-diff-removed-dim px-[12px] py-[10px] text-[11.5px] text-txt-body">
             ⚠ {status.lastError}
-          </div>
-        )}
-
-        {status !== null && !checking && status.blockedReason !== null && (
-          <div className="flex flex-wrap items-center justify-between gap-[10px] text-[11.5px] text-txt-secondary">
-            <span>{status.blockedReason}</span>
-            {status.resetLosesWork && (
-              <Button variant="ghost" onClick={() => setShowResetConfirm(true)} className="shrink-0">
-                Reset to origin/main
-              </Button>
-            )}
           </div>
         )}
 
@@ -267,35 +215,20 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
           />
         )}
 
-        <div>
-          <div className="mb-[8px] text-[11px] font-bold uppercase tracking-[.03em] text-txt-secondary">What's new</div>
-          <div className="max-h-[170px] overflow-y-auto rounded-md border border-border">
-            {checking &&
-              [0, 1, 2].map((key) => (
-                <div key={key} className="flex items-center gap-[10px] border-b border-border px-[12px] py-[9px] last:border-b-0">
-                  <SkeletonLine widthClassName="w-[56px]" />
-                  <SkeletonLine widthClassName="w-[56px]" />
-                  <div className="flex-1">
-                    <SkeletonLine widthClassName="w-full" />
-                  </div>
+        {viewState === "available" && status !== null && (
+          <>
+            <h2 className="text-[16px] font-[650] leading-[normal] tracking-[-.02em] text-txt-primary">What’s new</h2>
+            {/* shrink-0: the modal body scrolls instead of squeezing the list. */}
+            <div className="max-h-[170px] shrink-0 overflow-y-auto rounded-[13px] border border-border bg-surface">
+              {status.changelog.map((entry) => (
+                <div key={entry.hash} className="flex min-h-[50px] items-center gap-[8px] border-t border-border px-[12px] py-[9px] text-[13px] leading-[normal] text-txt-primary first:border-t-0 max-md:gap-[4px] max-md:p-[8px]">
+                  <span className="shrink-0 [font-family:monospace]">{entry.shortHash}</span>
+                  <span className="min-w-0">{entry.subject}</span>
                 </div>
               ))}
-            {!checking && status !== null && status.updateAvailable && status.changelog.length > 0 && (
-              status.changelog.map((entry) => (
-                <div key={entry.hash} className="flex gap-[10px] items-baseline border-b border-border px-[12px] py-[9px] last:border-b-0">
-                  <span className="shrink-0 font-mono text-[11.5px] text-txt-secondary">{entry.shortHash}</span>
-                  <span className="shrink-0 text-[11px] text-txt-secondary">{entry.date}</span>
-                  <span className="text-[12px] text-txt-body">{entry.subject}</span>
-                </div>
-              ))
-            )}
-            {!checking && (status === null || !status.updateAvailable) && (
-              <div className="px-[12px] py-[9px] text-[12px] text-txt-secondary">
-                {status?.pendingRestart ? "Already applied, no newer commits yet." : "Up to date."}
-              </div>
-            )}
-          </div>
-        </div>
+            </div>
+          </>
+        )}
 
         {/* "auto" means no manual relaunch is needed, but for a frontend-affecting change that is
             no longer the same thing as "already live": the server/src side is already running
@@ -303,27 +236,33 @@ export function UpdateScreen({ initialStatus, autoApply = false, onStatusChange,
             updateTransaction.ts. frontendPublishPending distinguishes "still building" from
             "published, just needs a reload" - conflating them would tell the user to reload into
             a build that isn't there yet. */}
-        {status !== null && !checking && status.pendingRestart && status.restartKind === "auto" && (
+        {status !== null && !checking && status.pendingRestart && status.restartKind === "auto" && status.frontendPublishPending && (
           <div className="text-[11.5px] text-accent">
-            {status.frontendPublishPending
-              ? status.frontendPublishError !== null
-                ? `Publishing the updated frontend failed: ${status.frontendPublishError}`
-                : "Publishing the updated frontend…"
-              : "New frontend published. Reload this page to use it."}
+            {status.frontendPublishError !== null
+              ? `Publishing the updated frontend failed: ${status.frontendPublishError}`
+              : "Publishing the updated frontend…"}
           </div>
         )}
 
-        <div className="flex justify-end gap-[10px]">
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            Close
-          </Button>
-          {status !== null && status.updateAvailable && (
-            <Button variant="primary" onClick={runApply} disabled={busy} className="flex items-center gap-[7px]">
-              {phase === "applying" && <span className="spinner spinner-on-accent h-[12px] w-[12px]" />}
-              {phase === "applying" ? "Applying update..." : "Apply update"}
+        <div data-update-footer="" className="flex items-center justify-between gap-[10px]">
+          <Button onClick={onClose}>Close</Button>
+          {canApply && (
+            <Button variant="primary" onClick={runApply}>
+              Apply update
+            </Button>
+          )}
+          {canReload && (
+            <Button variant="primary" onClick={() => window.location.reload()}>
+              Restart
+            </Button>
+          )}
+          {canReset && (
+            <Button variant="danger" onClick={() => setShowResetConfirm(true)}>
+              Reset and update
             </Button>
           )}
         </div>
+      </div>
     </Modal>
   );
 }

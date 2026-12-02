@@ -12,7 +12,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIXED_ISO, THEMES, isMobileWidth, stubTerminalSocket, type Theme } from "./fixtures";
+import { FIXED_ISO, REQUIRED_BLOCKED, THEMES, UPDATE_STATES, isMobileWidth, stubTerminalSocket, type Theme } from "./fixtures";
 import { mockDemoApi } from "./v4-demo";
 
 const WIDTHS: Record<number, number> = { 1440: 900, 1280: 800, 390: 844 };
@@ -74,6 +74,73 @@ const SCREENS: Record<string, CompareScreen> = {
     ],
   },
 };
+
+// One screen per Update state. The required banner is the entry every width has, so the app loads
+// with a required update and the dialog's own check then gets the state under test.
+function updateScreen(state: string): CompareScreen {
+  const dialog: string = '[role="dialog"][aria-label="Update"]';
+  const reply = (body: unknown) => ({ contentType: "application/json", body: JSON.stringify(body) });
+  const fixture = state === "applying" ? UPDATE_STATES.available : UPDATE_STATES[state as keyof typeof UPDATE_STATES] ?? UPDATE_STATES.current;
+  // The commits the design draws, so the cards wrap the same way on both sides.
+  const current = { currentCommit: "8b34fd1", currentSubject: "Improve terminal reconnect handling" };
+  const latest =
+    state === "current"
+      ? { remoteCommit: current.currentCommit, remoteSubject: current.currentSubject }
+      : { remoteCommit: "c91aa20", remoteSubject: "Add provider status improvements" };
+  const checked = { ...fixture, ...current, ...latest };
+  return {
+    design: "mi-v4.html",
+    // The demo-only state picker is not part of the design.
+    v4: `go('terminal','m1');update('${state}');clearTimeout(updateTimer);document.querySelector('#modal details').remove()`,
+    app: async (page) => {
+      // The dialog shows what the app already knows while it re-checks, so the first reply carries
+      // the same commits.
+      await page.route("**/api/update/check", (route) => route.fulfill(reply({ ...REQUIRED_BLOCKED, ...current, ...latest })));
+      await page.reload();
+      const open = page.getByRole("button", { name: "Open update screen" });
+      await expect(open).toBeVisible();
+      await page.route("**/api/update/check", (route) => {
+        if (state === "checking") return;
+        return state === "offline" ? route.abort() : route.fulfill(reply(checked));
+      });
+      await open.click();
+      if (state === "applying") {
+        await page.route("**/api/update/apply", () => {});
+        await page.getByRole("button", { name: "Apply update" }).click();
+      }
+      await expect(page.locator(`${dialog} [role="status"]`)).toBeVisible();
+      if (state !== "checking") await expect(page.locator(`${dialog} [role="status"]`)).not.toHaveText("Checking for updates…");
+    },
+    pairs: [
+      ["dialog", "#modal", dialog],
+      ["refresh", '#modal [aria-label="Refresh update status"]', `${dialog} [aria-label="Check again"]`],
+      ["status", '#modal [role="status"]', `${dialog} [role="status"]`],
+      ["current card", "#modal .commit >> nth=0", `${dialog} .grid > div >> nth=0`],
+      ["latest card", "#modal .commit >> nth=1", `${dialog} .grid > div >> nth=2`],
+      ["current eyebrow", "#modal .commit .eyebrow", `${dialog} .grid > div > span >> nth=0`],
+      ["card hash", "#modal .commit code", `${dialog} .grid > div > span >> nth=1`],
+      ["card subject", "#modal .commit p", `${dialog} .grid > div > span >> nth=2`],
+      ["arrow", "#modal .compare-arrow", `${dialog} .grid > [aria-hidden]`],
+      ["close", "#modal .stack > .row:last-child button >> nth=0", `${dialog} [data-update-footer] button >> nth=0`],
+      ...(["available", "restart", "diverged"].includes(state)
+        ? [["action", "#modal .stack > .row:last-child button >> nth=1", `${dialog} [data-update-footer] button >> nth=1`] as Pair]
+        : []),
+      ...(state === "available"
+        ? ([
+            ["what's new", "#modal .stack h2", `${dialog} h2 >> nth=1`],
+            ["list", "#modal .stack > .panel", `${dialog} h2 + div`],
+            ["list row", "#modal .pref-row >> nth=0", `${dialog} h2 + div > div >> nth=0`],
+            ["row hash", "#modal .pref-row code >> nth=0", `${dialog} h2 + div span >> nth=0`],
+            ["row text", "#modal .pref-row span >> nth=0", `${dialog} h2 + div span >> nth=1`],
+          ] as Pair[])
+        : []),
+    ],
+  };
+}
+
+for (const state of ["checking", "offline", "current", "available", "applying", "restart", "blocked", "diverged"]) {
+  SCREENS[`update-${state}`] = updateScreen(state);
+}
 
 interface Measure {
   text: string;

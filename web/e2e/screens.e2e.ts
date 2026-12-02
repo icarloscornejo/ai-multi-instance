@@ -300,7 +300,7 @@ const MODAL_SCREENS: Partial<Record<Screen, ScreenSpec>> = {
     },
     open: async (page) => {
       await page.getByRole("button", { name: "Open update screen" }).click();
-      await page.getByRole("button", { name: "Reset to origin/main" }).click();
+      await page.getByRole("button", { name: "Reset and update" }).click();
       await expect(page.getByRole("dialog", { name: "Reset to origin/main" })).toBeVisible();
     },
   },

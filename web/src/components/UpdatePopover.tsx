@@ -38,10 +38,10 @@ export function UpdatePopover({ status, applying, onSeeWhatsNew, onLater, onUpda
         </button>
       </div>
       <div className="mt-[10px] flex justify-end gap-[8px]">
-        <Button variant="ghost" onClick={onLater} disabled={applying} className="px-[12px] py-[6px] text-[11.5px]">
+        <Button variant="ghost" onClick={onLater} disabled={applying}>
           Later
         </Button>
-        <Button variant="primary" onClick={onUpdateNow} disabled={applying} className="px-[12px] py-[6px] text-[11.5px]">
+        <Button variant="primary" onClick={onUpdateNow} disabled={applying}>
           {applying ? "Updating..." : "Update now"}
         </Button>
       </div>

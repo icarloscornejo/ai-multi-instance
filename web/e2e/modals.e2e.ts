@@ -222,7 +222,7 @@ test.describe("confirmations", () => {
     await page.getByRole("button", { name: "Open update screen" }).click();
     const update = page.getByRole("dialog", { name: "Update", exact: true });
     await expect(update).toBeVisible();
-    await page.getByRole("button", { name: "Reset to origin/main" }).click();
+    await page.getByRole("button", { name: "Reset and update" }).click();
     const reset = page.getByRole("dialog", { name: "Reset to origin/main" });
     await expect(reset).toBeVisible();
 

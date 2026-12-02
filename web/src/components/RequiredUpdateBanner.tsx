@@ -17,9 +17,9 @@ export function RequiredUpdateBanner({
   onOpenUpdateScreen,
 }: RequiredUpdateBannerProps) {
   return (
-    // The error color stays on the left bar and the action; the strip itself is neutral. It wraps
-    // so a long blocked reason never pushes the page wider than a phone.
-    <div className="flex shrink-0 flex-wrap items-center gap-x-[10px] gap-y-[6px] border-b border-border border-l-[3px] border-l-diff-removed bg-surface px-[14px] py-[8px] text-[12px] text-txt-body">
+    // V4's .notice: the error color stays on the left bar and the action. It wraps so a long
+    // blocked reason never pushes the page wider than a phone.
+    <div className="m-[8px] flex shrink-0 flex-wrap items-center gap-[12px] rounded-[10px] border border-border-strong border-l-[3px] border-l-diff-removed bg-surface p-[14px] text-[12px] text-txt-body max-md:items-start">
       {blockedReason !== null ? (
         <span className="min-w-0 flex-1 basis-[200px]">Required update is blocked: {blockedReason}</span>
       ) : (
@@ -32,7 +32,7 @@ export function RequiredUpdateBanner({
         variant="danger"
         onClick={blockedReason !== null ? onOpenUpdateScreen : onUpdateNow}
         disabled={applying}
-        className="ml-auto px-[12px] py-[5px] text-[11px]"
+        className="ml-auto"
       >
         {blockedReason !== null ? "Open update screen" : applying ? "Updating..." : "Update now"}
       </Button>
