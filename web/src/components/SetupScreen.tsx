@@ -794,9 +794,10 @@ export function SetupScreen({
     );
   }
 
-  // From 768px (the useIsMobile cut) the intro sits beside the sections; below it stacks above.
+  // From 768px (the useIsMobile cut) Locations (long, grows with every project) sits alone in the
+  // left column and the other sections stack in the right one, under a full-width intro; below it all stacks.
   const contentLayoutClassName: string =
-    "flex flex-col gap-[28px] min-[768px]:grid min-[768px]:grid-cols-[235px_minmax(0,1fr)] min-[768px]:items-start min-[768px]:gap-[44px]";
+    "flex flex-col gap-[28px] min-[768px]:grid min-[768px]:grid-cols-2 min-[768px]:items-start min-[768px]:gap-x-[44px] min-[768px]:gap-y-[28px]";
   // Access exists only on the desktop host: the three sections each hide themselves elsewhere,
   // so the parent needs the same test to avoid an empty heading and panel.
   const showAccess: boolean = !isMobile && window.location.hostname === TUNNEL_SECTION_ALLOWED_HOSTNAME;
@@ -837,7 +838,7 @@ export function SetupScreen({
             </div>
           )}
         <div className={contentLayoutClassName}>
-          <div className="flex flex-col gap-[10px] min-[768px]:sticky min-[768px]:top-[24px]">
+          <div className="flex flex-col gap-[10px] min-[768px]:col-span-2">
             <div className="text-[10px] font-semibold uppercase tracking-[.09em] text-txt-secondary">AI Multi-Instance</div>
             <h1 className="text-[24px] font-semibold leading-[1.15] tracking-[-.03em] text-txt-bright">
               {onClose !== undefined ? "Your workspace" : "Set up your workspace"}
@@ -848,8 +849,7 @@ export function SetupScreen({
                 : "Choose where sessions can open and which agents are available."}
             </p>
           </div>
-          <div className="flex min-w-0 flex-col gap-[32px]">
-            <section className="flex flex-col gap-[10px]">
+            <section className="flex min-w-0 flex-col gap-[10px]">
             <div className="flex flex-col gap-[4px]">
               <h2 className="text-[15px] font-semibold text-txt-bright">Locations</h2>
               <p className="text-[12.5px] leading-[1.55] text-txt-secondary">
@@ -887,6 +887,7 @@ export function SetupScreen({
             </button>
             </section>
 
+            <div className="mt-[4px] flex min-w-0 flex-col gap-[32px] min-[768px]:mt-0">
             {showThemePicker && themePreference !== undefined && onThemePreferenceChange !== undefined && (
               <section className="flex flex-col items-start gap-[10px]">
                 <h2 className="text-[15px] font-semibold text-txt-bright">Appearance</h2>
