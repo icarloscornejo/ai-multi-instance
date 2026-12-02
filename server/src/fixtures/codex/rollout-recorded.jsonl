@@ -1,0 +1,16 @@
+{"timestamp":"2026-12-02T12:25:24.969Z","type":"session_meta","payload":{"id":"01a236b7-6751-7c72-ad37-f41d9ad71f10","cwd":"/work/repo","source":"cli"}}
+{"timestamp":"2026-12-02T12:25:24.970Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-12-02T12:25:25.756Z","type":"turn_context","payload":{"approval_policy":"on-request"}}
+{"timestamp":"2026-12-02T12:25:32.264Z","type":"response_item","payload":{"type":"function_call","call_id":"call_fdc66b24ef2640cbbd0d4dc92de09dcd","name":"request_user_input"}}
+{"timestamp":"2026-12-02T12:25:54.509Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_fdc66b24ef2640cbbd0d4dc92de09dcd"}}
+{"timestamp":"2026-12-02T12:26:02.985Z","type":"event_msg","payload":{"type":"task_complete"}}
+{"timestamp":"2026-12-02T12:26:11.611Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-12-02T12:26:11.880Z","type":"turn_context","payload":{"approval_policy":"on-request"}}
+{"timestamp":"2026-12-02T12:26:19.876Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_97dda95aba604823971c87fffe30be09","name":"exec"}}
+{"timestamp":"2026-12-02T12:26:36.857Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_97dda95aba604823971c87fffe30be09"}}
+{"timestamp":"2026-12-02T12:26:45.233Z","type":"event_msg","payload":{"type":"task_complete"}}
+{"timestamp":"2026-12-02T12:26:53.942Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-12-02T12:26:54.213Z","type":"turn_context","payload":{"approval_policy":"on-request"}}
+{"timestamp":"2026-12-02T12:27:00.094Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_426d39c69d7145c3aa9ff5a5a7cd846b","name":"exec"}}
+{"timestamp":"2026-12-02T12:27:01.274Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_426d39c69d7145c3aa9ff5a5a7cd846b"}}
+{"timestamp":"2026-12-02T12:27:05.002Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}

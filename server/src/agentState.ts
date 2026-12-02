@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { readCodexState, type CodexSnapshot } from "./codexState";
 import { snapshotDirectory } from "./liveStatus";
 import { findPaneAgent, type PaneAgent } from "./paneAgent";
 import type { InstanceRecord } from "./types";
@@ -27,6 +28,8 @@ export interface AgentStateEntry {
 export interface AgentStateDeps {
   readState: (instanceId: string) => Promise<string | null>;
   findAgent: (instance: InstanceRecord) => Promise<PaneAgent>;
+  // Left out by callers that type into the pane, which must only ever see Claude's state.
+  readCodexSnapshot?: (instanceId: string) => Promise<CodexSnapshot | null>;
 }
 
 const AGENT_STATES: readonly string[] = ["waiting", "working", "idle"];
@@ -101,11 +104,15 @@ export async function resolveAgentStates(
   await Promise.all(
     instances.map(async (instance) => {
       const raw: string | null = await deps.readState(instance.id);
-      if (raw === null) return;
-      const parsed: ParsedAgentStateFile | null = parseAgentStateFile(raw);
-      if (parsed === null) return;
+      const claude: ParsedAgentStateFile | null = raw === null ? null : parseAgentStateFile(raw);
+      const codex: CodexSnapshot | null = (await deps.readCodexSnapshot?.(instance.id)) ?? null;
+      if (claude === null && codex === null) return;
       const agent: PaneAgent = await deps.findAgent(instance);
-      if (agent.kind !== "agent" || agent.provider !== "claude" || agent.paneJobPid !== parsed.paneJobPid) return;
+      if (agent.kind !== "agent") return;
+      let parsed: ParsedAgentStateFile | null = null;
+      if (agent.provider === "claude") parsed = claude;
+      else if (agent.provider === "codex" && codex !== null) parsed = await readCodexState(codex, agent.startedAtMs, nowMs);
+      if (parsed === null || agent.paneJobPid !== parsed.paneJobPid) return;
       const needSince: string | undefined = needSinceFor(instance, instances, parsed.state, parsed.since ?? parsed.updatedAt, nowMs);
       resolved[instance.id] = { state: parsed.state, updatedAt: parsed.updatedAt, ...(needSince !== undefined && { needSince }) };
     })

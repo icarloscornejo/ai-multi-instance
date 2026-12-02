@@ -153,7 +153,8 @@ export function InspectorContent({
 }: SidebarProps & { showHeading?: boolean }) {
   const sessionData = useSessionData(instance.id);
   const maxChildren: number | undefined = instance.orchestrator?.config.maxChildren;
-  const restartBlocked: string | null = restartBlockReason(agentState, restartPending);
+  // The pane's agent when known: it can differ from the one the instance was created with.
+  const restartBlocked: string | null = restartBlockReason(agentState, restartPending, liveStatus?.provider ?? instance.provider);
   const [commandDraft, setCommandDraft] = useState<string>(instance.command);
 
   // When switching tabs the sidebar shows a different instance: resync the draft

@@ -15,6 +15,10 @@ describe("restartBlockReason", () => {
     expect(reason).toMatch(/\S/);
   });
 
+  it.each(["codex", "cursor", "custom"] as const)("blocks an idle %s session, which the server cannot restart", (provider) => {
+    expect(restartBlockReason("idle", false, provider)).toMatch(/Only a Claude session/);
+  });
+
   it.each(["working", "waiting"] as const)("blocks a %s session so a turn is never cut off", (state) => {
     expect(restartBlockReason(state, false)).toMatch(/\S/);
   });

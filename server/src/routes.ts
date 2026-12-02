@@ -69,6 +69,7 @@ import {
 } from "./liveStatus";
 import type { PaneAgent } from "./paneAgent";
 import { probePaneAgent, readAgentStateFile, resolveAgentStates } from "./agentState";
+import { readCodexSnapshot } from "./codexState";
 import { getPrEventsStatus } from "./prEventsPoller";
 import { isValidGitlabHost, isValidTokenEnvName, normalizeGitlabHostKey } from "./prEventsGitlab";
 import { LaunchProgress } from "./launchProgress";
@@ -1208,7 +1209,7 @@ apiRouter.get(
     // ?fresh=1: the check before typing an answer must not trust a cached, maybe gone, agent.
     const findAgent: typeof probePaneAgent =
       request.query.fresh === "1" ? (instance) => probePaneAgent(instance, { bypassCache: true }) : probePaneAgent;
-    response.json(await resolveAgentStates(state.instances, { readState: readAgentStateFile, findAgent }));
+    response.json(await resolveAgentStates(state.instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent }));
   })
 );
 
@@ -2322,7 +2323,11 @@ apiRouter.get(
   wrapAsync(async (_request, response) => {
     const parent = response.locals.orchestrator as InstanceRecord;
     const children: InstanceRecord[] = (await loadState()).instances.filter((instance) => instance.parentId === parent.id);
-    const states = await resolveAgentStates(children, { readState: readAgentStateFile, findAgent: probePaneAgent });
+    const states = await resolveAgentStates(children, {
+      readState: readAgentStateFile,
+      readCodexSnapshot,
+      findAgent: probePaneAgent,
+    });
     response.json(
       await Promise.all(
         children.map(async (child) => ({

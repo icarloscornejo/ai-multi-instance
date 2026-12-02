@@ -68,7 +68,7 @@ export function SessionPanel(props: SessionPanelProps) {
 
   const status: CardStatus = cardStatus(entry);
   const tone: string = statusTone(STATUS_WORDS[status] as StatusKind);
-  const restartBlocked: string | null = restartBlockReason(entry?.state, restartPending);
+  const restartBlocked: string | null = restartBlockReason(entry?.state, restartPending, liveStatus?.provider ?? child.provider);
   const since: string | undefined = entry?.needSince ?? entry?.updatedAt;
   const facts: (string | null | undefined)[] = [
     repoName(child.worktree?.sourcePath ?? child.locationPath),
