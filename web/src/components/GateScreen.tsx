@@ -42,7 +42,7 @@ export function GateScreen({ onUnlocked }: GateScreenProps) {
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           placeholder="Password"
-          className="h-[44px] rounded-md border border-border-strong bg-surface px-[14px] text-[14px] text-txt-bright"
+          className="h-[44px] rounded-md border border-txt-dim bg-surface px-[14px] text-[14px] text-txt-bright"
         />
         {error !== null && (
           <div role="alert" className="text-[12px] text-diff-removed">

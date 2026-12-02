@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -49,6 +49,16 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "system", label: "System" },
+];
+
+const SHORTCUTS: [keys: string, action: string][] = [
+  ["Ctrl+Shift+.", "Leave the terminal"],
+  ["F2", "Rename the focused sidebar row"],
+  ["Alt+Up / Alt+Down", "Move the focused instance"],
+  ["N", "Open the oldest item that needs you"],
+  ["/", "Search the board"],
+  ["J / K", "Next or previous session in the side panel"],
+  ["Esc", "Close the side panel or dialog"],
 ];
 
 interface SetupScreenProps {
@@ -881,6 +891,22 @@ export function SetupScreen({
               <section className="flex flex-col items-start gap-[10px]">
                 <h2 className="text-[15px] font-semibold text-txt-bright">Appearance</h2>
                 <SegmentedControl label="Appearance" options={THEME_OPTIONS} value={themePreference} onChange={onThemePreferenceChange} />
+              </section>
+            )}
+
+            {!isMobile && onClose !== undefined && (
+              <section aria-labelledby="keyboard-shortcuts-title" className="flex flex-col gap-[10px]">
+                <h2 id="keyboard-shortcuts-title" className="text-[15px] font-semibold text-txt-bright">Keyboard shortcuts</h2>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-[14px] gap-y-[6px] text-[12px] text-txt-secondary">
+                  {SHORTCUTS.map(([keys, action]) => (
+                    <Fragment key={keys}>
+                      <dt>
+                        <kbd className="font-mono text-txt-bright">{keys}</kbd>
+                      </dt>
+                      <dd>{action}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
               </section>
             )}
 

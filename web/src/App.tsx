@@ -29,6 +29,7 @@ import {
 import { ViewSwitch, WorkspaceHeader, type WorkspaceView } from "./components/WorkspaceHeader";
 import { Board } from "./components/Board";
 import { SessionPanel } from "./components/SessionPanel";
+import { useFocusCycle } from "./focus";
 import { SendInputContext } from "./components/ExternalData";
 import { adjacentChild } from "./boardModel";
 import { useLiveStatus } from "./hooks/useLiveStatus";
@@ -204,6 +205,8 @@ export function App() {
     (candidate) => candidate.id === panelId && candidate.parentId !== undefined
   );
   useWakeLock(isMobile && (mobileScreen === "terminal" || panelChild !== undefined));
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusCycle(panelRef, panelChild !== undefined || deleteFromPanel);
   // Quick answers in the side panel and the inspector type into that session's own terminal.
   const sendToTerminal = useCallback(
     (instanceId: string, data: string): boolean => terminalHandlesRef.current.get(instanceId)?.sendInput(data) ?? false,
@@ -722,12 +725,15 @@ export function App() {
       return;
     }
     if (!panelWasOpenRef.current) return;
+    // A dialog that outlives the panel (a Cancel session warning) keeps the focus until it
+    // closes, which runs this again.
+    if (document.querySelector("[aria-modal]:not([data-session-panel])") !== null) return;
     panelWasOpenRef.current = false;
     const opener: HTMLElement | null = panelOpenerRef.current;
     const fallback = document.querySelector<HTMLElement>('[aria-label="Needs you"] h2, [aria-label="Board"] h2');
     // Safari does not focus a clicked button, so the opener can be the body.
     (opener?.isConnected && opener !== document.body ? opener : fallback)?.focus();
-  }, [panelId]);
+  }, [panelId, deleteRequest, restartRequest]);
 
   const detachPanelChild = async (): Promise<void> => {
     const childId: string | undefined = panelChild?.id;
@@ -1047,6 +1053,7 @@ export function App() {
             {/* The side panel is this same wrapper moved over the screen, never a second terminal. */}
             {panelChild !== undefined && <div aria-hidden="true" className="fixed inset-0 z-30 bg-overlay" onClick={closePanel} />}
             <div
+              ref={panelRef}
               {...(panelChild !== undefined && {
                 role: "dialog",
                 "aria-modal": true,

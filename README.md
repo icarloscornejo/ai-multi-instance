@@ -41,6 +41,10 @@ ID.
 cards, full-screen terminals, bottom sheets, and a row of helper keys above
 the keyboard that you can reorder.
 
+**Keyboard.** Tab belongs to the agent, so **Ctrl+Shift+.** is how you leave a
+terminal. In the sidebar, F2 renames the focused row and Alt+Up / Alt+Down move
+an instance. Settings lists every shortcut.
+
 **Reach it from anywhere.** A Cloudflare tunnel gives you a public URL, behind
 a password, with no port forwarding. Quick and temporary, or on your own
 domain.

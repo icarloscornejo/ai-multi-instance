@@ -5,10 +5,14 @@
 export const cardClassName: string =
   "flex flex-col gap-[18px] rounded-lg border border-border bg-surface p-[24px] shadow-modal";
 
-export const inputClassName: string =
-  "w-full rounded-sm border border-border-strong bg-app px-[11px] py-[9px] font-mono text-[12.5px] text-txt-body outline-none focus:border-accent-border disabled:opacity-50";
+// The field border uses txt-dim: the line tokens do not reach the 3:1 a control boundary needs.
+const inputShape: string =
+  "w-full rounded-sm border px-[11px] py-[9px] font-mono text-[12.5px] text-txt-body outline-none disabled:opacity-50";
 
-export const inputErrorClassName: string = `${inputClassName} border-diff-removed-border bg-diff-removed-dim`;
+export const inputClassName: string = `${inputShape} border-txt-dim bg-app focus:border-accent`;
+
+// No border color but the red one, focused or not: the global focus ring marks focus.
+export const inputErrorClassName: string = `${inputShape} border-diff-removed bg-diff-removed-dim`;
 
 export const fieldLabelClassName: string =
   "mb-[6px] block text-[11px] font-semibold uppercase tracking-[.02em] text-txt-bright";

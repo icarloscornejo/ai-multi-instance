@@ -252,7 +252,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
             type="button"
             onClick={() => setSourcePickerOpen(true)}
             disabled={locations === null || noLocations}
-            className="flex w-full flex-col gap-[2px] rounded-sm border border-border-strong bg-app px-[11px] py-[9px] text-left disabled:opacity-50"
+            className="flex w-full flex-col gap-[2px] rounded-sm border border-txt-dim bg-app px-[11px] py-[9px] text-left disabled:opacity-50"
           >
             <span className="flex items-center justify-between">
               <span className="font-mono text-[12.5px] font-semibold text-txt-bright">{sourceLabel}</span>

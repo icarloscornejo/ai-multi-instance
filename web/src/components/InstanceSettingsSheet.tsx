@@ -45,7 +45,7 @@ export function InstanceSettingsSheet({
           <div className="mb-[6px] text-[10px] font-bold uppercase tracking-[.06em] text-txt-secondary">Label</div>
           <input
             aria-label="Label"
-            className="w-full rounded-sm border border-border-strong bg-app px-[11px] py-[9px] text-[13px] text-txt-body outline-none focus:border-accent-border"
+            className="w-full rounded-sm border border-txt-dim bg-app px-[11px] py-[9px] text-[13px] text-txt-body outline-none focus:border-accent"
             value={labelDraft}
             onChange={(event) => setLabelDraft(event.target.value)}
             onBlur={() => {

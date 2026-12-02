@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -91,6 +92,14 @@ interface RailRowProps {
   onCommitEditing: () => void;
   onCancelEditing: () => void;
   onCloseRequest: (instance: Instance) => void;
+  keyboard: RowKeyboard;
+}
+
+interface RowKeyboard {
+  // Rename started with F2: Enter and Escape hand focus back to the row.
+  onRenameKey: (instance: Instance) => void;
+  onEditorKey: (event: ReactKeyboardEvent, commit: () => void) => void;
+  onMove: (instanceId: string, step: 1 | -1) => void;
 }
 
 function RailRow({
@@ -108,6 +117,7 @@ function RailRow({
   onCommitEditing,
   onCancelEditing,
   onCloseRequest,
+  keyboard,
 }: RailRowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: instance.id,
@@ -116,16 +126,31 @@ function RailRow({
   const labelSpanRef = useRef<HTMLSpanElement>(null);
   const [lockedWidth, setLockedWidth] = useState<number | null>(null);
 
-  const startEditing = (): void => {
+  const lockWidth = (): void => {
     // Lock the input to the label's actual rendered width (proportional fonts make a
     // character-count estimate unreliable) so the row's text never resizes on double-click
     setLockedWidth(labelSpanRef.current?.offsetWidth ?? null);
+  };
+  const startEditing = (): void => {
+    lockWidth();
     onStartEditing(instance);
+  };
+
+  const handleRowKey = (event: ReactKeyboardEvent): void => {
+    if (event.key === "F2") {
+      lockWidth();
+      keyboard.onRenameKey(instance);
+    } else if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      // Also keeps the rail from scrolling.
+      event.preventDefault();
+      keyboard.onMove(instance.id, event.key === "ArrowUp" ? -1 : 1);
+    }
   };
 
   return (
     <div
       ref={setNodeRef}
+      data-row-id={instance.id}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       // No dnd-kit attributes: they make the row a role=button around other buttons. Dragging is
       // pointer only; the keyboard selects through the button below, whose click bubbles here.
@@ -142,16 +167,24 @@ function RailRow({
           onBlur={onCommitEditing}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
-              onCommitEditing();
+              keyboard.onEditorKey(event, onCommitEditing);
             } else if (event.key === "Escape") {
-              onCancelEditing();
+              keyboard.onEditorKey(event, onCancelEditing);
             }
           }}
+          aria-label="Instance name"
           style={lockedWidth !== null ? { width: `${lockedWidth}px` } : undefined}
           className="min-w-0 bg-transparent text-[13px] outline-none"
         />
       ) : (
-        <button type="button" aria-current={isActive || undefined} className="flex h-full min-w-0 flex-1 items-center gap-[8px] text-left">
+        <button
+          type="button"
+          data-row-button=""
+          aria-current={isActive || undefined}
+          aria-keyshortcuts="F2 Alt+ArrowUp Alt+ArrowDown"
+          onKeyDown={handleRowKey}
+          className="flex h-full min-w-0 flex-1 items-center gap-[8px] text-left"
+        >
           <span
             ref={labelSpanRef}
             className="min-w-0 flex-1 truncate cursor-text select-none"
@@ -224,7 +257,13 @@ function GroupRow({
   onDraftLabelChange,
   onCommitEditing,
   onCancelEditing,
+  rowId,
+  onRenameKey,
+  onEditorKey,
 }: {
+  rowId: string;
+  onRenameKey: () => void;
+  onEditorKey: RowKeyboard["onEditorKey"];
   isChild: boolean;
   leading?: ReactNode;
   trailing: ReactNode;
@@ -244,6 +283,7 @@ function GroupRow({
 }) {
   return (
     <div
+      data-row-id={rowId}
       data-rail-child={isChild ? "" : undefined}
       className={`group flex w-full shrink-0 items-center rounded-[9px] border pr-[10px] ${
         isChild ? "h-[32px] text-[12px]" : "h-[37px] pl-[3px] text-[13px]"
@@ -257,9 +297,10 @@ function GroupRow({
           onChange={(event) => onDraftLabelChange(event.target.value)}
           onBlur={onCommitEditing}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onCommitEditing();
-            else if (event.key === "Escape") onCancelEditing();
+            if (event.key === "Enter") onEditorKey(event, onCommitEditing);
+            else if (event.key === "Escape") onEditorKey(event, onCancelEditing);
           }}
+          aria-label="Instance name"
           className="min-w-0 flex-1 bg-transparent outline-none"
         />
       ) : (
@@ -269,6 +310,11 @@ function GroupRow({
             aria-current={isActive || undefined}
             onClick={onSelect}
             onDoubleClick={onStartEditing}
+            data-row-button=""
+            aria-keyshortcuts="F2"
+            onKeyDown={(event) => {
+              if (event.key === "F2") onRenameKey();
+            }}
             className={`flex h-full min-w-0 flex-1 items-center gap-[6px] text-left ${isChild ? "pl-[27px]" : "pl-[6px]"}`}
           >
             <span className="min-w-0 flex-1 select-none truncate" title={fullName}>
@@ -430,7 +476,21 @@ export function InstanceRail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingInstanceId]);
 
+  // Keyboard rename and reorder: the row that gets focus back once it renders again.
+  const asideRef = useRef<HTMLElement>(null);
+  const renamedByKeyRef = useRef<boolean>(false);
+  const pendingFocusRef = useRef<string | null>(null);
+  const [moveAnnouncement, setMoveAnnouncement] = useState<string>("");
+  useEffect(() => {
+    if (pendingFocusRef.current === null || editingInstanceId !== null) return;
+    asideRef.current
+      ?.querySelector<HTMLElement>(`[data-row-id="${window.CSS.escape(pendingFocusRef.current)}"] [data-row-button]`)
+      ?.focus();
+    pendingFocusRef.current = null;
+  }, [editingInstanceId, instances]);
+
   const startEditing = (instance: Instance): void => {
+    renamedByKeyRef.current = false;
     setEditingInstanceId(instance.id);
     setDraftLabel(instance.label);
   };
@@ -452,6 +512,34 @@ export function InstanceRail({
       : [...collapsedIds, orchestratorId];
     setCollapsedIds(next);
     setHostCollapsedOrchestrators(next);
+  };
+
+  const keyboard: RowKeyboard = {
+    onRenameKey: (instance) => {
+      startEditing(instance);
+      renamedByKeyRef.current = true;
+    },
+    onEditorKey: (event, finish) => {
+      // Not for the update popover's Escape, nor a click on the row that gets focus next.
+      event.preventDefault();
+      event.stopPropagation();
+      if (renamedByKeyRef.current) pendingFocusRef.current = editingInstanceId;
+      finish();
+    },
+    onMove: (instanceId, step) => {
+      const target: number = normalIds.indexOf(instanceId) + step;
+      const nextIds: string[] | null = reorderNormal(
+        instances.map((instance) => instance.id),
+        normalIds,
+        instanceId,
+        normalIds[target] ?? null,
+      );
+      if (nextIds === null) return;
+      pendingFocusRef.current = instanceId;
+      const label: string = instances.find((instance) => instance.id === instanceId)?.label ?? "";
+      setMoveAnnouncement(`${label} moved to position ${target + 1} of ${normalIds.length}`);
+      onReorder(nextIds);
+    },
   };
 
   const handleDragEnd = (event: DragEndEvent): void => {
@@ -478,6 +566,9 @@ export function InstanceRail({
     onCancelEditing: () => setEditingInstanceId(null),
     onSelect: () => onSelect(instance.id),
     onStartEditing: () => startEditing(instance),
+    rowId: instance.id,
+    onRenameKey: () => keyboard.onRenameKey(instance),
+    onEditorKey: keyboard.onEditorKey,
   });
 
   const prBadge = (instance: Instance) => (
@@ -543,6 +634,7 @@ export function InstanceRail({
 
   return (
     <aside
+      ref={asideRef}
       aria-label="Instances"
       className="relative flex shrink-0 flex-col border-r border-border bg-surface p-[14px_12px]"
       style={{ width: `${width}px` }}
@@ -567,6 +659,7 @@ export function InstanceRail({
         </span>
         Multi-Instance
       </div>
+      <div data-move-announcer="" aria-live="polite" className="sr-only">{moveAnnouncement}</div>
 
       {/* Outside the scroll area, so neither scrolling nor a filter can hide it. */}
       <button
@@ -614,6 +707,7 @@ export function InstanceRail({
                 onCommitEditing={commitEditing}
                 onCancelEditing={() => setEditingInstanceId(null)}
                 onCloseRequest={onCloseRequest}
+                keyboard={keyboard}
               />
             ))}
           </SortableContext>

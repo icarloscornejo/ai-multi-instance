@@ -3,6 +3,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { api } from "../api";
+import { precedes, visibleFocusables } from "../focus";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useWakeRetry } from "../hooks/useWakeRetry";
 import { FONT_SIZE_CHANGE_EVENT, getHostFontSize, setHostFontSize } from "../hostPrefs";
@@ -845,8 +846,24 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
       }
     });
 
+    // Ctrl+Shift+. leaves the terminal (Tab belongs to the agent): to the closest control
+    // before it, staying inside the side panel when it is there.
+    const leaveTerminal = (): void => {
+      const target: HTMLElement | undefined = visibleFocusables(container.closest("[data-session-panel]") ?? document)
+        .filter((element) => !container.contains(element) && precedes(element, container))
+        .at(-1);
+      if (target === undefined) terminal.blur();
+      else target.focus();
+    };
+
     // Cmd/Ctrl +/- adjust zoom only when focus is inside the terminal
     terminal.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
+      if (event.type === "keydown" && event.code === "Period" && event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        leaveTerminal();
+        return false;
+      }
       if (event.type !== "keydown" || !(event.metaKey || event.ctrlKey)) {
         return true;
       }
@@ -1393,7 +1410,8 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   useEffect(() => {
     const wasSuppressing = wasSuppressingAutoFocusRef.current;
     wasSuppressingAutoFocusRef.current = suppressAutoFocus;
-    if (wasSuppressing && !suppressAutoFocus && visible && focusOnVisible) {
+    // Only a focus left on the body: a keyboard rename returns it to the rail row.
+    if (wasSuppressing && !suppressAutoFocus && visible && focusOnVisible && document.activeElement === document.body) {
       terminalRef.current?.focus();
     }
   }, [suppressAutoFocus, visible, focusOnVisible]);

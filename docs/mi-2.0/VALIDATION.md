@@ -28,10 +28,6 @@ Of the helper keys, Esc, Tab, Shift+Tab and Down were pressed with no page error
 
 ## Open items (ticket candidates)
 
-- No keyboard way out of the terminal: Tab belongs to the agent.
-- Rail rows cannot be renamed or reordered from the keyboard.
-- Focus in the session panel does not cycle: xterm cuts it, and no focus trap was added.
-- Form field borders are about 1.4:1.
 - Light amber `#9a6818` as text: 4.81:1 on white, 4.42 on `#f5f5f7`, 4.26 on `#f1f1f1`, 4.24 on `#f5f0e8` (AA is 4.5). Unchanged, pending a design decision.
 - axe still reports `region` on the required update banner and the reset confirmation.
 - `web/e2e/axe-baseline.json` has stale entries; the specs ignore them.
