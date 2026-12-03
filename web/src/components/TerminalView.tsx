@@ -1485,10 +1485,12 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     terminalRef.current?.scrollToBottom();
   }, []);
 
-  // The V4 terminal surface padding. In the main desktop view App already adds 10px on top.
+  // Terminal surface padding: only at the bottom, the terminal runs flush to the left, right and top edges.
   const surfacePaddingClassName: string = isMobile
-    ? "px-[13px] py-[19px]"
-    : `px-[26px] ${zoomScope === "panel" ? "py-[26px]" : "py-[16px]"}`;
+    ? "pb-[19px]"
+    : zoomScope === "panel"
+      ? "pb-[26px]"
+      : "pb-[16px]";
   // The V4 floating buttons (38x32).
   const floatingButtonClassName: string =
     "min-h-[32px] min-w-[38px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft";

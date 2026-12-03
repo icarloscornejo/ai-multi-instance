@@ -1190,7 +1190,7 @@ export function App() {
           {/* Exactly one main: this container, or the view above while it covers it. */}
           <div
             role={view === null ? "main" : undefined}
-            className={`relative flex min-h-0 flex-1 ${!isMobile && instances.length > 0 ? "bg-terminal pt-[10px]" : ""}`}
+            className={`relative flex min-h-0 flex-1 ${!isMobile && instances.length > 0 ? "bg-terminal" : ""}`}
           >
             <h1 className="sr-only">AI Multi-Instance</h1>
             {/* Always mounted, so a change is announced even when the count stays the same. */}
