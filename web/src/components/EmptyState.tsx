@@ -1,3 +1,4 @@
+import { GradientEffect } from "./GradientEffect";
 import { Button, MetricRow, SectionHeader } from "./primitives";
 
 interface EmptyStateProps {
@@ -12,9 +13,10 @@ const SECTIONS: { title: string; count?: number; empty: string }[] = [
 // Desktop home with nothing running: the V4 keeps the workspace and its inspector, all at zero.
 export function EmptyState({ onNewInstance }: EmptyStateProps) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 leading-[normal]">
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[1450px] flex-col gap-[25px] px-[22px] py-[24px] min-[1151px]:px-[28px] min-[1151px]:pb-[36px] min-[1151px]:pt-[28px]">
+    <div className="gradient-surface flex min-h-0 min-w-0 flex-1 leading-[normal]">
+      <GradientEffect />
+      <div className="gradient-frame min-w-0 flex-1 overflow-y-auto">
+        <div className="gradient-card mx-auto flex max-w-[1450px] flex-col gap-[25px] px-[22px] py-[24px] min-[1151px]:px-[28px] min-[1151px]:pb-[36px] min-[1151px]:pt-[28px]">
           <div className="flex flex-wrap items-end gap-[14px]">
             <div>
               <div className="text-[10px] font-bold uppercase tracking-[.09em] text-txt-secondary">Local workspace</div>

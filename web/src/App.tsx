@@ -46,6 +46,7 @@ import {
   applyThemePreference,
   getInitialTheme,
   getInitialThemePreference,
+  nextThemePreference,
   persistThemePreference,
   type Theme,
   type ThemePreference,
@@ -989,6 +990,8 @@ export function App() {
           closeSettings();
         }}
         onClose={closeSettings}
+        themePreference={themePreference}
+        onThemeChange={setThemePreference}
         isMobile={isMobile}
         showKeyBarPicker={isMobile}
         keyBarPrefs={keyBarPrefs}
@@ -1097,7 +1100,8 @@ export function App() {
             onSettingsClick={openSettings}
             onCloseRequest={setDeleteRequest}
             theme={theme}
-            onToggleTheme={() => setThemePreference(theme === "dark" ? "light" : "dark")}
+            themePreference={themePreference}
+            onToggleTheme={() => setThemePreference(nextThemePreference(themePreference))}
             onEditingChange={setRailEditingActive}
           />
         )}

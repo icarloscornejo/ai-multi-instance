@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { api, ApiError } from "../api";
 import { inputClassName } from "../ui";
+import { GradientEffect } from "./GradientEffect";
 import { Button } from "./primitives";
 
 interface GateScreenProps {
@@ -35,9 +36,10 @@ export function GateScreen({ onUnlocked }: GateScreenProps) {
   };
 
   return (
-    <main className="flex h-screen items-center justify-center bg-app p-[20px]">
+    <main className="gradient-surface flex h-screen items-center justify-center bg-app p-[20px]">
+      <GradientEffect />
       <h1 className="sr-only">AI Multi-Instance</h1>
-      <form onSubmit={handleSubmit} className="w-[min(340px,100%)]">
+      <form onSubmit={handleSubmit} className="gradient-card w-[min(340px,100%)]">
         <div className="flex gap-[8px]">
           <input
             ref={inputRef}

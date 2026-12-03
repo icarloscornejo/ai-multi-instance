@@ -26,7 +26,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { AgentState, Instance, PrEventsResponse, UpdateStatus } from "../types";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
 import { sortByWaiting } from "../agentState";
-import type { Theme } from "../theme";
+import { THEME_LABELS, nextThemePreference, type Theme, type ThemePreference } from "../theme";
 import {
   getHostCollapsedOrchestrators,
   getHostRailWidth,
@@ -65,6 +65,8 @@ interface InstanceRailProps {
   onSettingsClick: () => void;
   onCloseRequest: (instance: Instance) => void;
   theme: Theme;
+  // What was chosen; names the button. Defaults to the resolved mode.
+  themePreference?: ThemePreference;
   onToggleTheme: () => void;
   // Lets the shell suppress the terminal's own visibility-focus while a rename is open, so
   // selecting-then-double-clicking an inactive row doesn't lose the rename input to the
@@ -421,6 +423,7 @@ export function InstanceRail({
   onSettingsClick,
   onCloseRequest,
   theme,
+  themePreference = theme,
   onToggleTheme,
   onEditingChange,
   needCount,
@@ -775,12 +778,12 @@ export function InstanceRail({
         <button
           type="button"
           onClick={onToggleTheme}
-          title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          title={`Switch to ${THEME_LABELS[nextThemePreference(themePreference)]}`}
           className={`${NAV_ROW} border-transparent text-txt-bright hover:bg-soft`}
         >
           <Glyph>◐</Glyph>
           Appearance
-          <span className="ml-auto text-[11px] font-[650] text-txt-secondary">{theme === "dark" ? "Dark" : "Light"}</span>
+          <span className="ml-auto text-[11px] font-[650] text-txt-secondary">{THEME_LABELS[themePreference === "system" ? theme : themePreference]}</span>
         </button>
         <button
           type="button"

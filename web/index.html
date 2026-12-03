@@ -13,9 +13,16 @@
         var stored = localStorage.getItem("ccdash.theme");
         var isDark =
           stored === "dark" ||
+          stored === "moon-haze" ||
           (stored === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
         if (!isDark) {
           document.documentElement.classList.add("light");
+        }
+        if (stored === "moon-haze" || stored === "snow-country") {
+          document.documentElement.setAttribute("data-palette", stored);
+        }
+        if (localStorage.getItem("ccdash.monoFont") === "system") {
+          document.documentElement.setAttribute("data-mono", "system");
         }
       })();
     </script>

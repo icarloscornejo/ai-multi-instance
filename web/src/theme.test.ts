@@ -3,13 +3,18 @@ import {
   applyThemePreference,
   getInitialTheme,
   getInitialThemePreference,
+  getMonoFont,
+  nextThemePreference,
   persistThemePreference,
+  setMonoFont,
   type Theme,
 } from "./theme";
 
 type ChangeHandler = () => void;
 
 interface Environment {
+  attributes: Map<string, string>;
+  themeColorMeta: { content: string };
   storage: Map<string, string>;
   setSystemLight: (isLight: boolean) => void;
   fireChange: () => void;
@@ -47,11 +52,23 @@ function installEnvironment(systemIsLight: boolean): Environment {
       storage.set(key, value);
     },
   });
+  const attributes = new Map<string, string>();
+  const themeColorMeta = { content: "" };
   vi.stubGlobal("document", {
-    documentElement: { classList: { toggle: classToggle } },
-    querySelector: () => null,
+    documentElement: {
+      classList: { toggle: classToggle },
+      setAttribute: (name: string, value: string): void => {
+        attributes.set(name, value);
+      },
+      removeAttribute: (name: string): void => {
+        attributes.delete(name);
+      },
+    },
+    querySelector: () => themeColorMeta,
   });
   return {
+    attributes,
+    themeColorMeta,
     storage,
     setSystemLight: (isLight: boolean) => {
       state.systemIsLight = isLight;
@@ -62,6 +79,53 @@ function installEnvironment(systemIsLight: boolean): Environment {
     classToggle,
   };
 }
+
+describe("gradient themes and mono font", () => {
+  let environment: Environment;
+
+  beforeEach(() => {
+    environment = installEnvironment(false);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("restores a gradient theme and resolves it to its base mode", () => {
+    environment.storage.set("ccdash.theme", "moon-haze");
+    expect(getInitialThemePreference()).toBe("moon-haze");
+    expect(getInitialTheme()).toBe("dark");
+    environment.storage.set("ccdash.theme", "snow-country");
+    expect(getInitialTheme()).toBe("light");
+  });
+
+  it("marks the palette on the root and clears it for a plain theme", () => {
+    applyThemePreference("moon-haze");
+    expect(environment.attributes.get("data-palette")).toBe("moon-haze");
+    expect(environment.classToggle).toHaveBeenLastCalledWith("light", false);
+    expect(environment.themeColorMeta.content).toBe("#232836");
+    applyThemePreference("light");
+    expect(environment.attributes.has("data-palette")).toBe(false);
+    expect(environment.themeColorMeta.content).toBe("#f5f5f7");
+  });
+
+  it("cycles the four themes, and leaves system for the opposite mode first", () => {
+    expect(nextThemePreference("light")).toBe("dark");
+    expect(nextThemePreference("dark")).toBe("moon-haze");
+    expect(nextThemePreference("moon-haze")).toBe("snow-country");
+    expect(nextThemePreference("snow-country")).toBe("light");
+    expect(nextThemePreference("system")).toBe("light");
+  });
+
+  it("keeps JetBrains Mono by default and persists the system mono", () => {
+    expect(getMonoFont()).toBe("jetbrains");
+    setMonoFont("system");
+    expect(getMonoFont()).toBe("system");
+    expect(environment.attributes.get("data-mono")).toBe("system");
+    setMonoFont("jetbrains");
+    expect(environment.attributes.has("data-mono")).toBe(false);
+  });
+});
 
 describe("theme preference", () => {
   let environment: Environment;

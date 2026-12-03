@@ -113,6 +113,97 @@
 }
 
 :root {
+  --gradient-moon-haze: linear-gradient(180deg, #3a404e 0%, #a19d98 25%, #e2d8c7 50%, #747883 75%, #232836 100%);
+  --gradient-snow-country: linear-gradient(180deg, #d6dadf 0%, #c7cdd4 25%, #9ba2ac 50%, #59606b 75%, #252a32 100%);
+}
+
+/* Gradient themes. Moon haze builds on the dark base, Snow country on .light; the surfaces are
+   solid colors from each palette. The terminal tokens stay: xterm's colors are fixed. */
+:root[data-palette="moon-haze"] {
+  --color-app: #232836;
+  --color-surface: #2b303f;
+  --color-raised: #313747;
+  --color-raised-2: #3a404e;
+  --color-accent: #f2eee6;
+  --color-accent-dim: rgba(242, 238, 230, 0.08);
+  --color-accent-border: #a19d98;
+  --color-on-accent: #232836;
+  --color-txt-primary: #f2eee6;
+  --color-txt-bright: #f2eee6;
+  --color-txt-secondary: #cdc8bd;
+  --color-txt-body: #cdc8bd;
+  --color-txt-dim: #a19d98;
+  --color-txt-dimmer: #a19d98;
+  --color-txt-placeholder: #a19d98;
+  --color-diff-added: #8fd0a2;
+  --color-diff-removed: #ff9c9f;
+  --color-status-yellow: #e3bc70;
+  --color-status-warn: #e3bc70;
+  /* Film grain: grey noise at low opacity, about 5% lightness. */
+  --gradient-surface-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.1'/%3E%3C/svg%3E"), var(--gradient-moon-haze);
+}
+:root[data-palette="snow-country"] {
+  --color-app: #e8ebee;
+  --color-surface: #f6f7f9;
+  --color-raised: #eef0f3;
+  --color-raised-2: #d6dadf;
+  --color-accent: #252a32;
+  --color-accent-dim: rgba(37, 42, 50, 0.06);
+  --color-accent-border: #6b7280;
+  --color-on-accent: #ffffff;
+  --color-txt-primary: #1c2026;
+  --color-txt-bright: #1c2026;
+  --color-txt-secondary: #424852;
+  --color-txt-body: #424852;
+  --color-txt-dim: #6b7280;
+  --color-txt-dimmer: #6b7280;
+  --color-txt-placeholder: #6b7280;
+  --color-diff-added: #1f6034;
+  --color-diff-removed: #922429;
+  --color-status-yellow: #6b4709;
+  --color-status-warn: #6b4709;
+  --gradient-surface-image: var(--gradient-snow-country);
+}
+
+/* Where the gradient shows. Text never sits on it directly: it goes on a solid card. Without a
+   palette none of these classes do anything. */
+:root[data-palette] .gradient-surface {
+  position: relative;
+  isolation: isolate;
+  background: var(--gradient-surface-image);
+}
+:root[data-palette] .gradient-frame {
+  padding: 28px 16px;
+}
+:root[data-palette] .gradient-card {
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+/* A wrapper that adds no box in Light and Dark keeps its parent's column under a palette. */
+:root[data-palette] .gradient-card.contents {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+.gradient-effect {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+:root[data-palette="snow-country"] .gradient-effect {
+  display: block;
+}
+
+:root[data-mono="system"] {
+  --font-mono: "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+:root {
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);

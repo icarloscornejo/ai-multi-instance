@@ -6,6 +6,7 @@ import { formatWaited, type Need } from "../needsYou";
 import { queueStatus, type QueueRow, type QueueStatus } from "../ticketQueueModel";
 import type { AgentStatesResponse, Instance, LiveStatus } from "../types";
 import { inputClassName, type StatusKind } from "../ui";
+import { GradientEffect } from "./GradientEffect";
 import { NeedList } from "./NeedsYou";
 import { Button, SegmentedControl, StatusLabel } from "./primitives";
 
@@ -330,15 +331,21 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
 
   return shell(
     <>
-      {headline(
-        "Orchestration / Overview",
-        orchestrator.label,
-        `${children.length} active child sessions · ${stopped ? "Stopped" : "Live monitoring"}`,
-        <>
-          {onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>}
-          {jiraProjects.length > 0 && <Button onClick={() => setQueueShown(true)}>Queue</Button>}
-        </>,
-      )}
+      {/* The header band of a gradient theme; two plain wrappers otherwise. */}
+      <div className="gradient-surface gradient-frame rounded-lg">
+        <GradientEffect />
+        <div className="gradient-card">
+          {headline(
+            "Orchestration / Overview",
+            orchestrator.label,
+            `${children.length} active child sessions · ${stopped ? "Stopped" : "Live monitoring"}`,
+            <>
+              {onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>}
+              {jiraProjects.length > 0 && <Button onClick={() => setQueueShown(true)}>Queue</Button>}
+            </>,
+          )}
+        </div>
+      </div>
 
       {stopped && (
         <div

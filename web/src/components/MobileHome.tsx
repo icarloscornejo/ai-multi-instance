@@ -4,6 +4,7 @@ import { sortByWaiting } from "../agentState";
 import type { Need } from "../needsYou";
 import { btnGhost, btnPrimary } from "../ui";
 import { ActionSheet } from "./ActionSheet";
+import { GradientEffect } from "./GradientEffect";
 import { InstanceCard, LineIcon } from "./InstanceCard";
 import { NeedList } from "./NeedsYou";
 
@@ -83,8 +84,12 @@ export function MobileHome({
     />
   );
 
+  // Only the empty home is one of the places that show a gradient theme.
+  const isEmpty: boolean = instances.length === 0;
+
   return (
-    <div className="flex h-full flex-col">
+    <div className={`flex h-full flex-col ${isEmpty ? "gradient-surface" : ""}`}>
+      {isEmpty && <GradientEffect />}
       {/* Not a header element: it sits inside main, where a banner landmark is not allowed. */}
       {!embedded && (
         <div className="flex min-h-[58px] shrink-0 items-center gap-[6px] border-b border-border bg-surface px-[12px] py-[8px]">
@@ -102,12 +107,14 @@ export function MobileHome({
       )}
 
       <div
-        className={`flex flex-1 flex-col overflow-y-auto ${
+        className={`flex flex-1 flex-col overflow-y-auto ${isEmpty ? "gradient-frame" : ""} ${
           embedded
             ? "mx-auto w-full max-w-[1450px] gap-[25px] p-[28px_28px_36px] *:shrink-0 max-[1150px]:p-[24px_22px]"
             : "gap-[22px] px-[14px] pb-[28px] pt-[19px]"
         }`}
       >
+        {/* No box of its own outside a gradient theme. */}
+        <div className={`contents ${isEmpty ? "gradient-card *:shrink-0" : ""}`}>
         <div className={`flex flex-wrap gap-[14px] ${embedded ? "items-end" : "items-start"}`}>
           <div>
             <div className="text-[10px] font-bold uppercase leading-[normal] tracking-[.09em] text-txt-secondary">Local workspace</div>
@@ -169,6 +176,7 @@ export function MobileHome({
             History
           </button>
         )}
+        </div>
       </div>
 
       {longPressedInstance !== null && (

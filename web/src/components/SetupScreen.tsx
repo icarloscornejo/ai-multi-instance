@@ -3,6 +3,9 @@ import QRCode from "qrcode";
 import { api, ApiError } from "../api";
 import { useModalEscapeStack } from "./Modal";
 import { NotificationsSection } from "./NotificationsSection";
+import { AppearanceSection } from "./AppearanceSection";
+import { GradientEffect } from "./GradientEffect";
+import type { ThemePreference } from "../theme";
 import { copyText } from "./Sidebar";
 import { PROVIDER_OPTIONS } from "../providerOptions";
 import {
@@ -51,6 +54,9 @@ interface SetupScreenProps {
   onKeyBarPrefsChange?: (prefs: KeyBarPref[]) => void;
   // Gates the Remote access (tunnel) section: never on mobile, and desktop-only hostname below
   isMobile?: boolean;
+  // Settings only: first-run Setup has no Appearance section.
+  themePreference?: ThemePreference;
+  onThemeChange?: (preference: ThemePreference) => void;
 }
 
 interface LocationRow {
@@ -536,6 +542,8 @@ export function SetupScreen({
   keyBarPrefs,
   onKeyBarPrefsChange,
   isMobile = false,
+  themePreference,
+  onThemeChange,
 }: SetupScreenProps) {
   const [locations, setLocations] = useState<LocationRow[]>(() => rowsFromInitial(initialLocations));
   const [existsMap, setExistsMap] = useState<Record<string, boolean>>({});
@@ -549,6 +557,8 @@ export function SetupScreen({
   // No-op when onClose is absent (first-run setup, before any locations are configured):
   // Escape still needs a handler on the stack so it does not fall through to whatever is behind it.
   useModalEscapeStack(onClose ?? (() => undefined));
+  // Only first-run Setup shows a gradient theme; Settings stays on solid surfaces.
+  const firstRun: boolean = onClose === undefined;
 
   const toggleProvider = (value: AgentProvider): void => {
     setEnabledProviders((previous) =>
@@ -673,8 +683,9 @@ export function SetupScreen({
 
   if (locations.length === 0) {
     return (
-      <div className="flex h-screen items-center justify-center px-[16px]">
-        <div className="flex w-full max-w-[480px] flex-col items-center gap-[10px] rounded-lg border border-dashed border-border-strong p-[32px] text-center">
+      <div className={`flex h-screen items-center justify-center px-[16px] ${firstRun ? "gradient-surface" : ""}`}>
+        {firstRun && <GradientEffect />}
+        <div className={`${firstRun ? "gradient-card" : ""} flex w-full max-w-[480px] flex-col items-center gap-[10px] rounded-lg border border-dashed border-border-strong p-[32px] text-center`}>
           <div className="flex h-[36px] w-[36px] items-center justify-center rounded-sm border border-border-strong text-[16px] text-txt-secondary">
             +
           </div>
@@ -703,7 +714,8 @@ export function SetupScreen({
     // could grow taller than the viewport on a long form, and then the WHOLE page scrolls
     // (header included) instead of just the content below it. Capping the outer height and
     // keeping only the content div scrollable is what pins the pagebar in place.
-    <div className="flex h-dvh-full flex-col bg-app leading-[normal]">
+    <div className={`flex h-dvh-full flex-col bg-app leading-[normal] ${firstRun ? "gradient-surface" : ""}`}>
+      {firstRun && <GradientEffect />}
       {/* Full-page pagebar, replacing the old centered floating card: matches the approved
           05-settings.html composition. Cancel/Save live here instead of at the bottom of the
           form so they stay reachable without scrolling on a long Setup/Settings page. */}
@@ -725,8 +737,8 @@ export function SetupScreen({
         </button>
       </header>
 
-      <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1800px] px-[16px] py-[24px] sm:px-[28px] sm:py-[42px] lg:px-[48px]">
+      <main className={`flex-1 overflow-y-auto ${firstRun ? "gradient-frame" : ""}`}>
+        <div className={`${firstRun ? "gradient-card" : ""} mx-auto max-w-[1800px] px-[16px] py-[24px] sm:px-[28px] sm:py-[42px] lg:px-[48px]`}>
           {errorMessage !== null && <div className={`mb-[18px] ${errorTextClassName}`}>{errorMessage}</div>}
         <div className={contentLayoutClassName}>
           <div className="flex flex-col min-[768px]:col-span-2">
@@ -856,6 +868,10 @@ export function SetupScreen({
                   })}
                 </div>
               </section>
+            )}
+
+            {onClose !== undefined && themePreference !== undefined && onThemeChange !== undefined && (
+              <AppearanceSection themePreference={themePreference} onThemeChange={onThemeChange} panelClassName={PANEL_CLASS_NAME} />
             )}
 
             {onClose !== undefined && <NotificationsSection panelClassName={PANEL_CLASS_NAME} />}

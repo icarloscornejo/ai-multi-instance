@@ -130,8 +130,8 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
       await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Locations" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
-      // Notifications is a Settings-only section; Appearance lives in the footer, not here.
-      await expect(page.getByRole("group", { name: "Appearance" })).toHaveCount(0);
+      // Appearance and Notifications are Settings-only sections.
+      await expect(page.getByRole("heading", { name: "Appearance" })).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(0);
     },
   },
@@ -161,7 +161,9 @@ const SCREENS: Partial<Record<Screen, ScreenSpec>> = {
         settingsButton(page, width).click(),
       ]);
       await expect(page.getByRole("heading", { name: "Your workspace" })).toBeVisible();
-      await expect(page.getByRole("group", { name: "Appearance" })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Appearance" })).toHaveCount(1);
+      await expect(page.getByRole("group", { name: "Theme" })).toHaveCount(1);
+      await expect(page.getByRole("group", { name: "Mono font" })).toHaveCount(1);
       // Helper keys are mobile-only and the ai.local-only Access section is absent on this host.
       await expect(page.getByRole("heading", { name: "Helper keys" })).toHaveCount(isMobileWidth(width) ? 1 : 0);
       await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(1);
