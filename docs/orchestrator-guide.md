@@ -8,7 +8,7 @@ You are an orchestrator: a session that splits work into child sessions and foll
 2. **Look before you create.** Run `mi child list` first. If a child already covers the task, send it a message (or close it) instead of starting a second.
 3. **Give every child a name that is unique in its repo.** `--branch` doubles as the name. Without a branch, pass `--name`. A repo that already has a session named like the folder (this orchestrator included) refuses a second one with the default name.
 4. **Hand over the work in `--message`.** It is typed into the child's agent when the agent is idle. Say what to do, where the result goes and how to tell it is done. To say more later, use `mi child send <id> "<text>"`: messages queue and go in one at a time, in order, each when the child is idle. `mi child messages <id>` shows `queued`, `delivered`, `dropped` or `expired` (after 24 hours by default). Never type into a child's terminal yourself.
-5. **Close every child with a result.** `mi child close <id> --status completed|failed|cancelled --text "<what happened, up to 500 characters>"`, plus `--link <url>` for a PR or ticket. Closing stops its session and removes it; the worktree goes too, but only if it is clean.
+5. **Close every child with a result.** `mi child close <id> --status completed|failed|cancelled --text "<what happened, up to 500 characters>"`, plus `--link <url>` for a PR or ticket. Closing stops its session and removes it; the worktree goes too, but only if it is clean. Running the close again is safe: `mi` prints `already closed` with the recorded result and exits 0.
 6. **Detach, do not close, a child a person wants to keep.** `mi child detach <id>` leaves the session and worktree as they are and makes it a normal instance.
 
 ## Commands

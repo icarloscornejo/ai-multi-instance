@@ -346,6 +346,16 @@ describe("mi child close", () => {
     expect(JSON.parse(result.stdout)).toEqual(answer);
   });
 
+  it("says the child was already closed, with the recorded result when there is one", async () => {
+    reply = { status: 200, body: { id: "a1", closed: true, alreadyClosed: true } };
+    const bare = await runMi(["child", "close", "a1"]);
+    expect([bare.code, bare.stdout.trim()]).toEqual([0, "already closed a1"]);
+    const answer = { id: "a1", closed: true, alreadyClosed: true, result: { status: "completed", text: "merged" } };
+    reply = { status: 200, body: answer };
+    expect((await runMi(["child", "close", "a1"])).stdout.trim()).toBe("already closed a1 (completed: merged)");
+    expect(JSON.parse((await runMi(["child", "close", "a1", "--json"])).stdout)).toEqual(answer);
+  });
+
   it("shows the server text of a 409 and an unknown child as not found", async () => {
     reply = { status: 409, body: { error: "Could not confirm the session stopped." } };
     expect((await runMi(["child", "close", "a1"])).stderr.trim()).toBe("mi: conflict: Could not confirm the session stopped.");

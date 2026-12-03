@@ -770,14 +770,15 @@ describe("child sessions", () => {
       expect(savedState().instances).toHaveLength(5);
     });
 
-    it("answers a second and a concurrent close with the same body and kills once", async () => {
+    it("answers a concurrent and a later close with the first result and kills once", async () => {
       const result = { status: "failed", text: "tests red" };
       const [first, second] = await Promise.all([post("/kid00001/close", { result }), post("/kid00001/close", { result })]);
       const third = await post("/kid00001/close", { result });
       const bodies = await Promise.all([first, second, third].map((response) => response.json()));
       expect([first.status, second.status, third.status]).toEqual([200, 200, 200]);
-      expect(bodies[1]).toEqual(bodies[0]);
-      expect(bodies[2]).toEqual(bodies[0]);
+      // Which parallel request started the flight, or whether the other arrived after it, is timing.
+      for (const body of bodies) expect(body).toMatchObject({ id: "kid00001", closed: true, result });
+      expect(bodies[2].alreadyClosed).toBe(true);
       expect(killSession).toHaveBeenCalledTimes(1);
     });
 

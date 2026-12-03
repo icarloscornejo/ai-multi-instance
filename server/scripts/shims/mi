@@ -290,7 +290,8 @@ async function run(argv) {
     const answer = await request(connection, "POST", `/children/${encodeURIComponent(id)}/close`, body, {
       timeoutHint: "The close may still complete: run it again or check `mi child list`.",
     });
-    print(answer, `closed ${id}`);
+    const recorded = answer.result ? ` (${answer.result.status}: ${answer.result.text})` : "";
+    print(answer, answer.alreadyClosed ? `already closed ${id}${recorded}` : `closed ${id}`);
     if (answer.warning) process.stderr.write(`kept worktree: ${answer.warning}\n`);
   } else {
     const answer = await request(connection, "POST", `/children/${encodeURIComponent(id)}/detach`, undefined, {

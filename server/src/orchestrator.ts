@@ -254,9 +254,9 @@ export interface CloseAnswer {
   body: unknown;
 }
 
-// One close per "<parentId>:<childId>": a repeat (also a concurrent one) gets the first answer.
-// Successful answers stay for the life of the process (bounded by the children ever created); a
-// failed or non 200 flight is forgotten so a retry can run.
+// One close per "<parentId>:<parentCreatedAt>:<childId>": concurrent callers share the first answer,
+// later ones get it with alreadyClosed. Successful answers stay for the life of the process (bounded by
+// the children ever created); a failed or non 200 flight is forgotten so a retry can run.
 const closeAnswers = new Map<string, Promise<CloseAnswer>>();
 
 export function singleFlightClose(key: string, run: () => Promise<CloseAnswer>): Promise<CloseAnswer> {
@@ -268,7 +268,10 @@ export function singleFlightClose(key: string, run: () => Promise<CloseAnswer>):
   const forget = (): void => {
     if (closeAnswers.get(key) === flight) closeAnswers.delete(key);
   };
-  flight.then((answer) => (answer.status === 200 ? undefined : forget()), forget);
+  flight.then((answer) => {
+    if (answer.status !== 200) forget();
+    else if (closeAnswers.get(key) === flight) closeAnswers.set(key, Promise.resolve({ status: 200, body: { ...(answer.body as object), alreadyClosed: true } }));
+  }, forget);
   return flight;
 }
 

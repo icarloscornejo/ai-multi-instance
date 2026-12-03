@@ -521,3 +521,88 @@ describe("the history API", () => {
     expect(killSession).not.toHaveBeenCalled();
   });
 });
+
+describe("closing a child again", () => {
+  const result = { status: "completed", text: "merged", link: "https://example.com/pr/1" };
+
+  // What an MI restart loses: the answers kept in memory and the store object. The file stays.
+  const restartMi = (): HistoryStore => {
+    resetChildTracking();
+    const restarted: HistoryStore = createHistoryStore(path.join(temporaryDirectory, "history.json"));
+    _useHistoryStoreForTests(restarted);
+    return restarted;
+  };
+  const closeAgain = async (id: string, body?: unknown, token = "secret"): Promise<{ status: number; body: any }> => {
+    const response = await tokenClose(id, body, { authorization: `Bearer ${token}` });
+    return { status: response.status, body: await response.json() };
+  };
+
+  beforeEach(() => {
+    stateHolder.current = baseState([makeBoss("secret", "orch0001", "boss"), makeBoss("other", "orch0002", "other boss"), makeKid("kid00001", "orch0001")]);
+  });
+
+  it("answers alreadyClosed with the first result after a restart, without a second kill or record", async () => {
+    expect((await closeAgain("kid00001", { result })).status).toBe(200);
+    restartMi();
+
+    const again = await closeAgain("kid00001", { result: { status: "failed", text: "later" } });
+
+    expect(again).toEqual({ status: 200, body: { id: "kid00001", closed: true, alreadyClosed: true, result } });
+    expect(killSession).toHaveBeenCalledTimes(1);
+    expect(await historyStore.list({})).toHaveLength(1);
+  });
+
+  it("leaves result out when none was recorded", async () => {
+    await closeAgain("kid00001");
+    restartMi();
+    expect(await closeAgain("kid00001")).toEqual({ status: 200, body: { id: "kid00001", closed: true, alreadyClosed: true } });
+  });
+
+  it("counts a child the person closed, with the cancelled result", async () => {
+    await deleteInstance("kid00001");
+    restartMi();
+    expect((await closeAgain("kid00001")).body).toMatchObject({ alreadyClosed: true, result: { status: "cancelled", text: "Cancelled by user" } });
+  });
+
+  it("answers 404 for a child that never belonged to the caller", async () => {
+    await closeAgain("kid00001", { result });
+    restartMi();
+    expect((await closeAgain("kid00001", undefined, "other")).status).toBe(404);
+    expect((await closeAgain("missing1")).status).toBe(404);
+  });
+
+  it("answers 404 for a child detached and then closed", async () => {
+    await fetch(`${baseUrl}/instances/kid00001/detach`, { method: "POST", headers: COOKIE });
+    await deleteInstance("kid00001");
+    restartMi();
+    expect((await closeAgain("kid00001")).status).toBe(404);
+  });
+
+  it("does not hand a kept or recorded answer to a new orchestrator that reuses the parent id", async () => {
+    await closeAgain("kid00001", { result });
+    stateHolder.current = baseState([makeBoss("secret", "orch0001", "new boss", "2026-02-02T00:00:00.000Z")]);
+    expect((await closeAgain("kid00001")).status).toBe(404);
+  });
+
+  it("answers 404 when the id belongs to another live instance, also one that appears during the lookup", async () => {
+    await closeAgain("kid00001", { result });
+    const restarted: HistoryStore = restartMi();
+    const list = restarted.list;
+    vi.spyOn(restarted, "list").mockImplementation(async (filter) => {
+      savedState().instances.push(makeKid("kid00001", "orch0002"));
+      return list(filter);
+    });
+
+    expect((await closeAgain("kid00001")).status).toBe(404);
+    expect((await closeAgain("kid00001")).status).toBe(404);
+    expect(killSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not keep a history answer once its record is deleted", async () => {
+    await closeAgain("kid00001", { result });
+    restartMi();
+    expect((await closeAgain("kid00001")).status).toBe(200);
+    await historyStore.removeAll();
+    expect((await closeAgain("kid00001")).status).toBe(404);
+  });
+});

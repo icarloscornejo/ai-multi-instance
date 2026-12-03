@@ -2495,6 +2495,14 @@ apiRouter.get(
   })
 );
 
+// A retry after a restart: the history remembers what this orchestrator's child ended with. The
+// registry is looked at last, so an id now held by a live instance is never answered from history.
+async function recordedClose(parent: InstanceRecord, childId: string): Promise<CloseAnswer | null> {
+  const record = (await historyStore.list({ parentId: parent.id, parentCreatedAt: parent.createdAt })).find((candidate) => candidate.id === childId);
+  if (record === undefined || (await loadState()).instances.some((candidate) => candidate.id === childId)) return null;
+  return { status: 200, body: { id: childId, closed: true, alreadyClosed: true, ...(record.result === null ? {} : { result: record.result }) } };
+}
+
 apiRouter.post(
   "/orchestrator/children/:id/close",
   wrapAsync(async (request, response) => {
@@ -2507,7 +2515,8 @@ apiRouter.post(
       return;
     }
     const childId: string = request.params.id;
-    const answer: CloseAnswer = await singleFlightClose(`${parent.id}:${childId}`, async () => {
+    // The creation time too: a new orchestrator that reuses the id must not get a kept answer.
+    const answer: CloseAnswer = await singleFlightClose(`${parent.id}:${parent.createdAt}:${childId}`, async () => {
       // Parent session lock first, then the child's (closeInstance takes it), the order every
       // path uses. A parent that shares its session name with the child is only locked once.
       const closeChild = (): Promise<CloseOutcome> => closeInstance(childId, parent.id, result);
@@ -2526,7 +2535,10 @@ apiRouter.post(
         },
       };
     });
-    response.status(answer.status).json(answer.body);
+    // Outside the flight, so a history answer is never kept: it follows retention and deletion.
+    const recorded: CloseAnswer | null = answer.status === 404 ? await recordedClose(parent, childId) : null;
+    const { status, body: answerBody } = recorded ?? answer;
+    response.status(status).json(answerBody);
   })
 );
 

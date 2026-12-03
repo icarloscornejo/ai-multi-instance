@@ -325,11 +325,12 @@ describe("buildChildCreatePayload", () => {
 });
 
 describe("singleFlightClose", () => {
-  it("runs once for concurrent callers and returns the same answer to later ones", async () => {
+  it("runs once for concurrent callers and tells later ones it was already closed", async () => {
     const run = vi.fn(async () => ({ status: 200, body: { closed: true } }));
     const [first, second] = await Promise.all([singleFlightClose("p:c1", run), singleFlightClose("p:c1", run)]);
     expect(first).toBe(second);
-    expect(await singleFlightClose("p:c1", run)).toBe(first);
+    expect(await singleFlightClose("p:c1", run)).toEqual({ status: 200, body: { closed: true, alreadyClosed: true } });
+    expect(first.body).toEqual({ closed: true });
     expect(run).toHaveBeenCalledOnce();
   });
 
