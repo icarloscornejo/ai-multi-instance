@@ -190,6 +190,8 @@ test("the desktop terminal has only floating A- and A+, and the zoom persists", 
   const zoomIn: Locator = page.getByRole("button", { name: "Increase terminal font size" });
   await expect(zoomOut).toBeVisible();
   await expect(zoomIn).toBeVisible();
+  // The session actions live in the header on desktop, not in the floating bar.
+  await expect(zoomOut.locator("..").getByRole("button", { name: "Session actions" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^(Esc|Tab|Ctrl|\^C|Enter)/ })).toHaveCount(0);
 
   // The contextual button clears the floating pair and both sit in the terminal's bottom right.

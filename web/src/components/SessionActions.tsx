@@ -61,7 +61,7 @@ interface SessionActionsProps {
   onClose: () => void;
 }
 
-// The "Session actions" menu and the dialogs it opens, shared by the key bar, the terminal's ⋯
+// The "Session actions" menu and the dialogs it opens, shared by the key bar, the headers
 // and the side panel. Mounted only while one of them is open.
 export function SessionActions({ onClose, onCloseRequest, ...props }: SessionActionsProps) {
   const { instance, agentState, restartPending, onRestartRequest } = props;

@@ -1265,7 +1265,6 @@ export function App() {
                         ? instance.id === panelChild.id
                         : instance.id === activeInstanceId && view === null && !boardShown && !detailsShown
                     }
-                    onActions={() => setActionsId(instance.id)}
                     zoomScope={panelChild?.id === instance.id ? "panel" : "main"}
                     theme={theme}
                     focusOnVisible={!isMobile && panelChild === undefined}

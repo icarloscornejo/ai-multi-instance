@@ -174,8 +174,6 @@ const terminalThemesByMode: Record<Theme, ITheme> = {
 };
 
 interface TerminalViewProps {
-  // Opens the "Session actions" menu from the desktop's floating bar.
-  onActions?: () => void;
   instance: Instance;
   visible: boolean;
   // Which saved zoom this terminal follows: "panel" while it sits in the side panel.
@@ -371,7 +369,7 @@ function ReconnectIndicator({ reason }: { reason: string }) {
 }
 
 export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(function TerminalView(
-  { instance, visible, zoomScope = "main", theme, focusOnVisible = true, suppressAutoFocus = false, awaitingAgentReady = false, onActions },
+  { instance, visible, zoomScope = "main", theme, focusOnVisible = true, suppressAutoFocus = false, awaitingAgentReady = false },
   forwardedRef
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1490,7 +1488,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   // The V4 terminal surface padding. In the main desktop view App already adds 10px on top.
   const surfacePaddingClassName: string = isMobile
     ? "px-[13px] py-[19px]"
-    : `px-[26px] pb-[76px] ${zoomScope === "panel" ? "pt-[26px]" : "pt-[16px]"}`;
+    : `px-[26px] ${zoomScope === "panel" ? "py-[26px]" : "py-[16px]"}`;
   // The V4 floating buttons (38x32).
   const floatingButtonClassName: string =
     "min-h-[32px] min-w-[38px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft";
@@ -1560,11 +1558,6 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         {!isMobile && (
           <div className="absolute bottom-[16px] right-[18px] z-10 flex gap-[3px] rounded-[10px] border border-border-strong bg-surface p-[3px] shadow-[var(--shadow-1)]">
             <TerminalZoomButtons scope={activeScope} fallbackFontSize={instance.fontSize} className={floatingButtonClassName} />
-            {onActions !== undefined && (
-              <button type="button" aria-label="Session actions" title="Session actions" onClick={onActions} className={floatingButtonClassName}>
-                ⋯
-              </button>
-            )}
           </div>
         )}
       </div>
