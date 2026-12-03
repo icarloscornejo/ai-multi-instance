@@ -1485,12 +1485,13 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     terminalRef.current?.scrollToBottom();
   }, []);
 
-  // Terminal surface padding: only at the bottom, the terminal runs flush to the left, right and top edges.
+  // Terminal surface padding: the left and top gap matches what xterm's column fit leaves on the right
+  // (measured 16 to 18px on desktop at 1280 and 1440), so the right side has none of its own.
   const surfacePaddingClassName: string = isMobile
-    ? "pb-[19px]"
+    ? "pl-[8px] pt-[8px] pb-[19px]"
     : zoomScope === "panel"
-      ? "pb-[26px]"
-      : "pb-[16px]";
+      ? "pl-[16px] pt-[16px] pb-[26px]"
+      : "pl-[16px] pt-[16px] pb-[16px]";
   // The V4 floating buttons (38x32).
   const floatingButtonClassName: string =
     "min-h-[32px] min-w-[38px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft";
