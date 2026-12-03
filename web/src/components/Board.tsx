@@ -220,7 +220,7 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
   const activity = useActivity();
   const [search, setSearch] = useState<string>("");
   const [repo, setRepo] = useState<string>("All");
-  const [layout, setLayout] = useState<Layout>("list");
+  const [layout, setLayout] = useState<Layout>("board");
   const [group, setGroup] = useState<BoardFilter["group"]>("status");
   const [queueShown, setQueueShown] = useState<boolean>(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
