@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adjacentChild, buildCards, buildColumns, cardStatus, hasStages, type BoardCard, type BoardSources } from "./boardModel";
+import { adjacentChild, buildCards, buildColumns, cardStatus, hasStages, stageStep, type BoardCard, type BoardSources } from "./boardModel";
 import type { HistoryRecord, Instance, LiveStatus } from "./types";
 
 const instance = (id: string, extra: Partial<Instance> = {}): Instance =>
@@ -87,7 +87,8 @@ describe("buildCards", () => {
       }),
     );
     const pick = (title: string) => cards.filter((card) => card.title === title);
-    expect(pick("ABC-1")[0].subtitle).toBe("stalled-kid · shop · Code");
+    expect(pick("ABC-1")[0].subtitle).toBe("stalled-kid · shop");
+    expect(pick("ABC-1")[0].step).toBe(2);
     expect(pick("busy-kid")[0].subtitle).toBe("api");
     expect(pick("busy-kid")[0].at).toBe("2026-11-01T00:00:00Z");
     expect(pick("old-child").map((card) => [card.detail, card.at])).toEqual([
@@ -111,6 +112,58 @@ describe("buildCards", () => {
       }),
     );
     expect(cards.map((card) => card.cost)).toEqual(["$1.50", "$3.00", "1.5k tokens", null, null]);
+  });
+});
+
+describe("stage bar", () => {
+  const five = ["ac", "plan", "build", "verify", "wrapup"];
+
+  it("maps five names by position, whatever they are called", () => {
+    expect(stageStep({ names: five, current: 0 })).toBe(0);
+    expect(stageStep({ names: five, current: 4 })).toBe(4);
+    expect(stageStep({ names: ["a", "b", "c", "d", "e"], current: 3 })).toBe(3);
+  });
+
+  it("maps other counts by known names, ignoring case", () => {
+    expect(stageStep({ names: ["Intake", "PLAN"], current: 1 })).toBe(1);
+    expect(stageStep({ names: ["code", "Test", "commit"], current: 0 })).toBe(2);
+    expect(stageStep({ names: ["ac", "build", "verify", "wrapup"], current: 3 })).toBe(4);
+  });
+
+  it("gives no bar for anything it cannot read", () => {
+    const unreadable: unknown[] = [
+      undefined,
+      null,
+      {},
+      { names: "plan", current: 0 },
+      { names: [], current: 0 },
+      { names: ["", "plan"], current: 1 },
+      { names: five, current: "2" },
+      { names: five, current: 1.5 },
+      { names: five, current: -1 },
+      { names: five, current: 5 },
+      { names: ["Research", "Implement", "Validate"], current: 1 },
+      { names: ["plan", "mystery"], current: 0 },
+      { names: [1, 2, 3, 4, 5], current: 0 },
+    ];
+    for (const stages of unreadable) expect(stageStep(stages), JSON.stringify(stages)).toBeNull();
+  });
+
+  it("shows all steps done only for a completed record, and keeps the stage word without a bar", () => {
+    const cards = buildCards(
+      sources({
+        sessionData: { "busy-kid": { snapshot: { stages: { names: ["Research", "Implement"], current: 1 } } } },
+        history: [
+          record({ result: { status: "completed", text: "" } }),
+          record({ recordId: "r2", result: { status: "failed", text: "" } }),
+          record({ recordId: "r3", result: { status: "cancelled", text: "" } }),
+          record({ recordId: "r4" }),
+        ],
+      }),
+    );
+    expect(cards.filter((card) => card.instanceId === null).map((card) => card.step)).toEqual([5, null, null, null]);
+    const busy = cards.find((card) => card.key === "busy-kid");
+    expect([busy?.step, busy?.subtitle]).toEqual([null, "api · Implement"]);
   });
 });
 

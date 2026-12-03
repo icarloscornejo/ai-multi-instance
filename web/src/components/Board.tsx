@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { buildCards, buildColumns, hasStages, matchesFilter, type BoardCard, type BoardColumn, type BoardFilter } from "../boardModel";
+import {
+  buildCards,
+  buildColumns,
+  hasStages,
+  matchesFilter,
+  STEP_LABELS,
+  type BoardCard,
+  type BoardColumn,
+  type BoardFilter,
+  type CardStatus,
+} from "../boardModel";
 import { scopeRecords } from "../history";
 import { useBoardData, useTicketQueue } from "../hooks/useBoardData";
 import { formatWaited, type Need } from "../needsYou";
@@ -103,10 +113,36 @@ function CardShell({ link, name, layout, children }: { link: string | null; name
   );
 }
 
+// Always a full line of its own: under the title on a board column, last everywhere else.
+function StageBar({ step, status, layout }: { step: number; status: CardStatus; layout: Layout }) {
+  const current: string = status === "waiting" ? "bg-amber" : status === "stalled" ? "bg-red" : "bg-ink";
+  return (
+    <span
+      role="img"
+      aria-label={step === STEP_LABELS.length ? "All 5 stages done" : `Stage ${step + 1} of 5: ${STEP_LABELS[step]}`}
+      className={`@container block w-full ${layout === "board" ? "max-md:order-last" : "order-last md:col-span-full"}`}
+    >
+      {/* Columns as wide as their label and the type scaled to the card: five equal ones clip "Commit". */}
+      <span className="grid grid-cols-[repeat(5,auto)] gap-[2px] text-[length:min(10px,6.6cqw)]">
+        {STEP_LABELS.map((label, index) => {
+          const state: "done" | "current" | "pending" = index < step ? "done" : index === step ? "current" : "pending";
+          return (
+            <span key={label} aria-hidden="true" data-step={state} className="flex flex-col gap-[4px]">
+              <i className={`h-[3px] rounded-[2px] ${state === "done" ? "bg-text3" : state === "current" ? current : "bg-line2"}`} />
+              <span className={state === "current" ? "font-bold text-txt-primary" : "text-txt-secondary"}>{label}</span>
+            </span>
+          );
+        })}
+      </span>
+    </span>
+  );
+}
+
 function Row({ card, layout, onClick }: { card: BoardCard; layout: Layout; onClick?: () => void }) {
   const body = (
     <>
       <RowMain title={card.title} subtitle={card.subtitle} />
+      {card.step !== null && <StageBar step={card.step} status={card.status} layout={layout} />}
       <span className="flex md:min-w-0">
         <StatusLabel kind={card.word.toLowerCase() as StatusKind} showDot />
       </span>

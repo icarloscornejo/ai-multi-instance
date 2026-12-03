@@ -23,6 +23,8 @@ export interface BoardCard {
   stage: string | null;
   // Position of the stage in its pipeline, to order the stage columns.
   stageIndex?: number;
+  // Current step of the progress bar; STEP_LABELS.length means all done, null no bar.
+  step: number | null;
   // The session's issue, from its tag.
   link: string | null;
 }
@@ -87,6 +89,24 @@ export function costText(live: LiveStatus | undefined, data: SessionData | undef
   return tokens > 0 ? `${formatCompactNumber(tokens)} tokens` : null;
 }
 
+export const STEP_LABELS = ["Intake", "Plan", "Code", "Test", "Commit"] as const;
+
+const STEP_NAMES: readonly string[][] = [["ac", "intake"], ["plan"], ["build", "code"], ["verify", "test"], ["wrapup", "commit"]];
+
+/**
+ * Maps snapshot.stages to the current one of the 5 steps, or null for no bar.
+ * Five names map by position. Any other count needs every name to be known, so a
+ * foreign pipeline that merely contains "plan" does not draw a misleading bar.
+ */
+export function stageStep(stages: unknown): number | null {
+  const { names, current } = (stages ?? {}) as { names?: unknown; current?: unknown };
+  if (!Array.isArray(names) || !names.every((name) => typeof name === "string" && name.trim() !== "")) return null;
+  if (typeof current !== "number" || !Number.isInteger(current) || current < 0 || current >= names.length) return null;
+  if (names.length === STEP_LABELS.length) return current;
+  const steps: number[] = (names as string[]).map((name) => STEP_NAMES.findIndex((known) => known.includes(name.toLowerCase())));
+  return steps.includes(-1) ? null : steps[current];
+}
+
 export function buildCards({ orchestrator, instances, entries, history, sessionData, liveStatus }: BoardSources): BoardCard[] {
   const open: BoardCard[] = instances
     .filter((instance) => instance.parentId === orchestrator.id)
@@ -95,13 +115,14 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
       const stages = sessionData[child.id]?.snapshot?.stages;
       const repo: string = repoName(child.worktree?.sourcePath ?? child.locationPath);
       const stage: string | null = stages?.names[stages.current] ?? null;
+      const step: number | null = stageStep(stages);
       return {
         key: child.id,
         instanceId: child.id,
         title: child.tag?.label ?? child.label,
         name: child.label,
         repo,
-        subtitle: subtitle(child.tag ? child.label : null, repo, stage),
+        subtitle: subtitle(child.tag ? child.label : null, repo, step === null ? stage : null),
         detail: PROVIDER_LABELS[child.provider] ?? "",
         status,
         word: STATUS_WORDS[status],
@@ -109,6 +130,7 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
         cost: costText(liveStatus[child.id], sessionData[child.id]),
         stage,
         stageIndex: stages?.current,
+        step,
         link: issueLink(child.tag?.link),
       };
     });
@@ -128,6 +150,7 @@ export function buildCards({ orchestrator, instances, entries, history, sessionD
         at: record.endedAt,
         cost: formatUsage(record),
         stage: null,
+        step: record.result?.status === "completed" ? STEP_LABELS.length : null,
         link: issueLink(record.tag?.link),
       };
   });
