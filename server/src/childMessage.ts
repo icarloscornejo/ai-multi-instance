@@ -1,66 +1,291 @@
-import { onAgentReady } from "./agentReadiness";
-import { probePaneAgent, readAgentStateFile, resolveAgentStates } from "./agentState";
+import { randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { isAgentReady } from "./agentReadiness";
+import { parseAgentStateFile, probePaneAgent, readAgentStateFile, resolveAgentStates } from "./agentState";
 import { isRestartInProgress } from "./sessionRestart";
 import { withSessionLock } from "./sessionLock";
 import { loadState } from "./store";
 import { getOriginalPaneId, pasteToSession } from "./tmux";
 import type { InstanceRecord } from "./types";
 
-const DELIVERY_DEADLINE_MS = 90_000;
+// Messages an orchestrator queues for a child, pasted one at a time when its agent is idle. They
+// live in their own file so they survive a restart. The text is on disk only while queued.
 const POLL_INTERVAL_MS = 1000;
+// A paste that fires no hook (a slash command) would otherwise hold the queue until it expires.
+const SETTLE_FALLBACK_MS = 30_000;
+const DEFAULT_EXPIRY_HOURS = 24;
+const FINISHED_RETENTION_MS = 7 * 24 * 3_600_000;
+const MAX_QUEUED_PER_CHILD = 50;
 
-function wait(milliseconds: number): Promise<void> {
-  // unref: a pending wait must not keep the process alive.
-  return new Promise((resolve) => setTimeout(resolve, milliseconds).unref());
+export type ChildMessageStatus = "queued" | "delivered" | "dropped" | "expired";
+
+export interface ChildMessageView {
+  id: string;
+  status: ChildMessageStatus;
+  createdAt: string;
+  deliveredAt: string | null;
 }
 
-type Attempt = "pasted" | "wait" | "gone";
+// Ids can be reused after a delete, so both ends are told apart by their creation time.
+interface ChildMessageRecord extends ChildMessageView {
+  childId: string;
+  childCreatedAt: string;
+  parentId: string;
+  parentCreatedAt: string;
+  expiresAt: string;
+  finishedAt: string | null;
+  text?: string;
+}
+
+type Parent = Pick<InstanceRecord, "id" | "createdAt">;
+
+export class ChildQueueFullError extends Error {
+  constructor() {
+    super(`This child already has ${MAX_QUEUED_PER_CHILD} queued messages, the limit.`);
+  }
+}
+
+let filePath: string = path.resolve(import.meta.dirname, "../../data/child-messages.json");
+let storeTail: Promise<unknown> = Promise.resolve();
+// Spares a read per second while the queue is empty. Only changed inside the store chain.
+let mayHaveQueued = true;
+// Pasted but not yet saved as delivered: such a message is never pasted again.
+const pastedAt = new Map<string, number>();
+const busyChildren = new Set<string>();
+const reportedFailures = new Set<string>();
+
+const view = ({ id, status, createdAt, deliveredAt }: ChildMessageRecord): ChildMessageView => ({ id, status, createdAt, deliveredAt });
+
+// Only the error's code or name: a message can quote the file or the tmux arguments, which hold text.
+function errorLabel(error: unknown): string {
+  return (error as NodeJS.ErrnoException).code ?? (error as Error).name;
+}
+
+async function load(): Promise<ChildMessageRecord[]> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const messages: unknown = (parsed as { messages?: unknown } | null)?.messages;
+    if (Array.isArray(messages) && messages.every((entry) => typeof entry?.id === "string" && typeof entry?.childId === "string")) {
+      return messages as ChildMessageRecord[];
+    }
+  } catch {
+    // moved aside below; the parse error is not logged because it quotes the content
+  }
+  const aside = `${filePath}.corrupt-${Date.now()}`;
+  await fs.rename(filePath, aside);
+  console.error(`[server] the child message queue was unreadable and was moved to ${aside}`);
+  return [];
+}
+
+// Reads, lets `change` edit the records, and writes only when it says it did. One at a time.
+function transact<T>(change: (records: ChildMessageRecord[]) => { result: T; save: boolean }): Promise<T> {
+  const run: Promise<T> = storeTail.then(async () => {
+    const records: ChildMessageRecord[] = await load();
+    const now: number = Date.now();
+    const kept = records.filter((record) => record.finishedAt === null || now - Date.parse(record.finishedAt) < FINISHED_RETENTION_MS);
+    const { result, save } = change(kept);
+    if (save) {
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      const temporary = `${filePath}.${process.pid}.tmp`;
+      await fs.writeFile(temporary, JSON.stringify({ messages: kept }), { encoding: "utf8", mode: 0o600 });
+      await fs.rename(temporary, filePath);
+    }
+    mayHaveQueued = kept.some((record) => record.status === "queued");
+    return result;
+  });
+  storeTail = run.catch(() => undefined);
+  return run;
+}
+
+function expiryMs(): number {
+  const hours = Number(process.env.MI_CHILD_MESSAGE_EXPIRY_HOURS);
+  return (Number.isFinite(hours) && hours > 0 ? hours : DEFAULT_EXPIRY_HOURS) * 3_600_000;
+}
+
+// The caller has already checked the text and that the child is the parent's.
+export function enqueueChildMessage(child: InstanceRecord, parent: Parent, text: string): Promise<ChildMessageView> {
+  return transact((records) => {
+    const waiting = records.filter((record) => record.childId === child.id && record.status === "queued");
+    if (waiting.length >= MAX_QUEUED_PER_CHILD) throw new ChildQueueFullError();
+    const now: number = Date.now();
+    const record: ChildMessageRecord = {
+      id: randomUUID(),
+      childId: child.id,
+      childCreatedAt: child.createdAt,
+      parentId: parent.id,
+      parentCreatedAt: parent.createdAt,
+      status: "queued",
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + expiryMs()).toISOString(),
+      deliveredAt: null,
+      finishedAt: null,
+      text,
+    };
+    records.push(record);
+    return { result: view(record), save: true };
+  });
+}
+
+// Oldest first, never the text.
+export function listChildMessages(childId: string, parent: Parent): Promise<ChildMessageView[]> {
+  return transact((records) => ({
+    result: records
+      .filter((record) => record.childId === childId && record.parentId === parent.id && record.parentCreatedAt === parent.createdAt)
+      .map(view),
+    save: false,
+  }));
+}
+
+async function finish(id: string, status: ChildMessageStatus, deliveredAtMs?: number): Promise<void> {
+  await transact((records) => {
+    const record = records.find((candidate) => candidate.id === id && candidate.status === "queued");
+    if (record === undefined) return { result: undefined, save: false };
+    record.status = status;
+    record.finishedAt = new Date().toISOString();
+    if (deliveredAtMs !== undefined) record.deliveredAt = new Date(deliveredAtMs).toISOString();
+    delete record.text;
+    return { result: undefined, save: true };
+  });
+}
+
+// Right after a paste the agent can still read as idle: only an idle written since then counts.
+function isSettled(updatedAt: string, lastDeliveredMs: number | undefined): boolean {
+  return lastDeliveredMs === undefined || Date.parse(updatedAt) > lastDeliveredMs || Date.now() - lastDeliveredMs >= SETTLE_FALLBACK_MS;
+}
+
+type Attempt = { pastedAtMs: number } | "wait" | "gone" | "failed";
 
 // One look and, only when the agent is idle, one paste. The checks and the paste run inside the
 // parent's and the child's session locks (the same order a token close takes them), so a close,
 // a detach or a restart cannot slip in between "it is idle" and "the text went in".
-async function pasteIfIdle(child: InstanceRecord, parentId: string, text: string): Promise<Attempt> {
-  const parent: InstanceRecord | undefined = (await loadState()).instances.find((candidate) => candidate.id === parentId);
-  if (parent === undefined) return "gone";
+async function pasteIfIdle(child: InstanceRecord, parent: InstanceRecord, text: string, lastDeliveredMs: number | undefined): Promise<Attempt> {
   const attempt = (): Promise<Attempt> =>
-    withSessionLock(child.tmuxSession, async () => {
+    withSessionLock(child.tmuxSession, async (): Promise<Attempt> => {
       const current: InstanceRecord | undefined = (await loadState()).instances.find((candidate) => candidate.id === child.id);
-      if (current === undefined || current.parentId !== parentId) return "gone";
+      if (current === undefined || current.parentId !== parent.id) return "gone";
       if (isRestartInProgress(child.tmuxSession)) return "wait";
       const states = await resolveAgentStates([current], {
         readState: readAgentStateFile,
         findAgent: (instance) => probePaneAgent(instance, { bypassCache: true }),
       });
-      if (states[child.id]?.state !== "idle") return "wait";
+      const entry = states[child.id];
+      if (entry?.state !== "idle" || !isSettled(entry.updatedAt, lastDeliveredMs)) return "wait";
       // The agent's own pane, so a split holding a shell or another agent never gets the text.
-      const { submitted } = await pasteToSession(child.tmuxSession, text, await getOriginalPaneId(child.tmuxSession));
-      if (!submitted) console.error(`[server] child ${child.id}: initial message pasted but Enter could not be sent`);
-      return "pasted";
+      const pane: string = await getOriginalPaneId(child.tmuxSession);
+      const pastedAtMs: number = Date.now();
+      try {
+        const { submitted } = await pasteToSession(child.tmuxSession, text, pane);
+        if (!submitted) console.error(`[server] child ${child.id}: message pasted but Enter could not be sent`);
+      } catch (error) {
+        // tmux may have pasted before failing, so a retry could send the text twice.
+        console.error(`[server] child ${child.id}: message dropped, the paste failed (${errorLabel(error)})`);
+        return "failed";
+      }
+      return { pastedAtMs };
     });
   return parent.tmuxSession === child.tmuxSession ? attempt() : withSessionLock(parent.tmuxSession, attempt);
 }
 
-// Delivers the creator's first message once the agent has booted and sits idle. One deadline
-// covers boot and polling; on expiry the message is dropped. Never throws and never logs the text.
-export async function deliverInitialMessage(child: InstanceRecord, parentId: string, text: string): Promise<void> {
-  const deadline: number = Date.now() + DELIVERY_DEADLINE_MS;
-  let stopWaiting: () => void = () => undefined;
-  try {
-    const booted: boolean = await Promise.race([
-      new Promise<boolean>((resolve) => {
-        stopWaiting = onAgentReady(child.id, () => resolve(true));
-      }),
-      wait(DELIVERY_DEADLINE_MS).then(() => false),
-    ]);
-    stopWaiting();
-    while (booted && Date.now() < deadline) {
-      const outcome: Attempt = await pasteIfIdle(child, parentId, text);
-      if (outcome !== "wait") return;
-      await wait(POLL_INTERVAL_MS);
+// Everything due for one child: settle old messages, then at most one paste.
+// Must start right after `records` was read, with no I/O in between, or a pass that just finished
+// could leave this one with a stale snapshot.
+async function serveChild(records: ChildMessageRecord[], instances: InstanceRecord[]): Promise<void> {
+  const mine = records.filter((record) => record.status === "queued");
+  let head: ChildMessageRecord | undefined;
+  for (const record of mine) {
+    const pasted: number | undefined = pastedAt.get(record.id);
+    const parent = instances.find((candidate) => candidate.id === record.parentId && candidate.createdAt === record.parentCreatedAt);
+    const child = instances.find((candidate) => candidate.id === record.childId && candidate.createdAt === record.childCreatedAt);
+    if (pasted !== undefined) {
+      // At least once: a crash before this save repeats the message after the restart.
+      await finish(record.id, "delivered", pasted);
+      pastedAt.delete(record.id);
+      // `records` predates this save, so the next pass is the one that knows when the last paste was.
+      return;
+    } else if (Date.now() >= Date.parse(record.expiresAt)) {
+      await finish(record.id, "expired");
+    } else if (parent === undefined || child === undefined || child.parentId !== parent.id) {
+      await finish(record.id, "dropped");
+    } else {
+      head = record;
+      break;
     }
-    console.error(`[server] child ${child.id}: initial message not delivered (agent never became idle)`);
-  } catch (error) {
-    stopWaiting();
-    console.error(`[server] child ${child.id}: initial message not delivered (${(error as Error).name})`);
   }
+  if (head === undefined || head.text === undefined || !isAgentReady(head.childId)) return;
+
+  const deliveredTimes: number[] = records
+    .filter((record) => record.childCreatedAt === head.childCreatedAt && record.deliveredAt !== null)
+    .map((record) => Date.parse(record.deliveredAt as string));
+  const lastDeliveredMs: number | undefined = deliveredTimes.length === 0 ? undefined : Math.max(...deliveredTimes);
+  // A cheap look first: the locked one costs a tmux and a ps call, and a child can work for hours.
+  const raw: string | null = await readAgentStateFile(head.childId);
+  const published = raw === null ? null : parseAgentStateFile(raw);
+  if (published?.state !== "idle" || !isSettled(published.updatedAt, lastDeliveredMs)) return;
+
+  const child = instances.find((candidate) => candidate.id === head.childId) as InstanceRecord;
+  const parent = instances.find((candidate) => candidate.id === head.parentId) as InstanceRecord;
+  const outcome: Attempt = await pasteIfIdle(child, parent, head.text, lastDeliveredMs);
+  if (outcome === "wait") return;
+  if (outcome === "gone" || outcome === "failed") {
+    await finish(head.id, "dropped");
+    return;
+  }
+  pastedAt.set(head.id, outcome.pastedAtMs);
+  await finish(head.id, "delivered", outcome.pastedAtMs);
+  pastedAt.delete(head.id);
+}
+
+// One pass over the queue. Children are served side by side, so one that waits on a session lock
+// holds up nobody else, and a child still being served is skipped. Never throws.
+export async function deliverQueuedMessages(): Promise<void> {
+  if (!mayHaveQueued) return;
+  try {
+    const records: ChildMessageRecord[] = await transact((all) => ({ result: all, save: false }));
+    const instances: InstanceRecord[] = (await loadState()).instances;
+    const childIds = new Set(records.filter((record) => record.status === "queued").map((record) => record.childId));
+    await Promise.all(
+      [...childIds].map(async (childId) => {
+        if (busyChildren.has(childId)) return;
+        busyChildren.add(childId);
+        try {
+          await serveChild(records.filter((record) => record.childId === childId), instances);
+          reportedFailures.delete(childId);
+        } catch (error) {
+          // Retried on the next pass; logged once so a lasting fault does not fill the log.
+          if (!reportedFailures.has(childId)) console.error(`[server] child ${childId}: message delivery failed (${errorLabel(error)})`);
+          reportedFailures.add(childId);
+        } finally {
+          busyChildren.delete(childId);
+        }
+      })
+    );
+  } catch (error) {
+    console.error(`[server] could not read the child message queue (${errorLabel(error)})`);
+  }
+}
+
+// Called once at server start, which is what resumes the queue after a restart.
+export function startChildMessageDelivery(): void {
+  // unref: a pending message must not keep the process alive.
+  setInterval(() => void deliverQueuedMessages(), POLL_INTERVAL_MS).unref();
+}
+
+export function _useChildMessageFileForTests(testFilePath: string): void {
+  filePath = testFilePath;
+}
+
+export function _resetChildMessageDeliveryForTests(): void {
+  storeTail = Promise.resolve();
+  mayHaveQueued = true;
+  pastedAt.clear();
+  busyChildren.clear();
+  reportedFailures.clear();
 }

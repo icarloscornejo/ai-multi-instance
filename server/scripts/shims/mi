@@ -22,13 +22,15 @@ const GROUPS = {
     list: { ...BOOLEAN_JSON },
     close: { status: { type: "string" }, text: { type: "string" }, link: { type: "string" }, ...BOOLEAN_JSON },
     detach: { ...BOOLEAN_JSON },
+    send: { ...BOOLEAN_JSON },
+    messages: { ...BOOLEAN_JSON },
   },
   location: { add: { ...BOOLEAN_JSON } },
   token: { create: { scope: { type: "string" }, ...BOOLEAN_JSON }, revoke: { ...BOOLEAN_JSON } },
 };
 const DEFAULT_URL = "http://127.0.0.1:3001/api";
-// What the one positional argument of a subcommand is; the rest take none.
-const POSITIONALS = { close: "child id", detach: "child id", add: "folder path" };
+// What the positional arguments of a subcommand are; the rest take none.
+const POSITIONALS = { close: ["child id"], detach: ["child id"], add: ["folder path"], send: ["child id", "text"], messages: ["child id"] };
 
 const USAGE = `Usage:
   mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>]
@@ -37,6 +39,8 @@ const USAGE = `Usage:
   mi child list [--json]
   mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
   mi child detach <id> [--json]
+  mi child send <id> <text> [--json]
+  mi child messages <id> [--json]
   mi location add <path> [--json]
   mi token create --scope conductor [--json]
   mi token revoke [--json]
@@ -49,7 +53,7 @@ const USAGE = `Usage:
   --command  executable that starts the agent (a path, not a flag string), e.g. a wrapper script that
              execs it; the flags MI adds (--model, --effort, ...) are passed to it
   --model, --effort  model and reasoning effort the agent starts with
-  --text     result of the work, 1 to ${MAX_RESULT_TEXT} characters
+  send       queues a message, typed into the child's agent when it is idle; put -- before a\n             text that starts with a dash\n  --text     result of the work, 1 to ${MAX_RESULT_TEXT} characters
   token      a narrower token for a process outside this terminal; shown once, creating
              again replaces it
 Needs MI_TOKEN (set in an orchestrator's terminal) or MI_CONDUCTOR_TOKEN. MI_URL defaults to
@@ -86,11 +90,12 @@ function parseCommand(argv) {
   } catch (error) {
     throw new UsageError(error.message);
   }
-  const positional = POSITIONALS[subcommand];
-  if (parsed.positionals.length !== (positional ? 1 : 0)) {
-    throw new UsageError(positional ? `${subcommand} takes exactly one ${positional}.` : `${subcommand} takes no positional arguments.`);
+  const positionals = POSITIONALS[subcommand] ?? [];
+  if (parsed.positionals.length !== positionals.length) {
+    const wanted = positionals.length === 1 ? `exactly one ${positionals[0]}` : `a ${positionals.join(" and a ")}`;
+    throw new UsageError(positionals.length === 0 ? `${subcommand} takes no positional arguments.` : `${subcommand} takes ${wanted}.`);
   }
-  return { group, subcommand, flags: parsed.values, id: parsed.positionals[0] };
+  return { group, subcommand, flags: parsed.values, id: parsed.positionals[0], text: parsed.positionals[1] };
 }
 
 // A relative path means the caller's folder, not the server's; ~ is left for the server to expand.
@@ -212,22 +217,33 @@ async function readCreateStream(response) {
   throw new RuntimeError(NO_CONFIRMATION);
 }
 
-function table(children) {
-  const rows = [["ID", "LABEL", "BRANCH", "STATE", "STALLED", "DELIVERED", "SESSION", "TAG"]].concat(
-    children.map((child) => [child.id, child.label, child.branch ?? "-", child.state, child.stalled ? "yes" : "-", child.deliveredAt ?? "-", child.session, child.tag?.label ?? "-"])
-  );
+function table(rows) {
   const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => String(row[column]).length)));
   return rows.map((row) => row.map((cell, column) => String(cell).padEnd(widths[column])).join("  ").trimEnd()).join("\n");
+}
+
+function childTable(children) {
+  return table([["ID", "LABEL", "BRANCH", "STATE", "STALLED", "DELIVERED", "SESSION", "TAG"]].concat(
+    children.map((child) => [child.id, child.label, child.branch ?? "-", child.state, child.stalled ? "yes" : "-", child.deliveredAt ?? "-", child.session, child.tag?.label ?? "-"])
+  ));
+}
+
+function messageTable(messages) {
+  return table([["ID", "STATUS", "CREATED", "DELIVERED"]].concat(
+    messages.map((message) => [message.id, message.status, message.createdAt, message.deliveredAt ?? "-"])
+  ));
 }
 
 async function run(argv) {
   // A help word is only help when it is not the value of another flag (--message -h).
   const takesValue = new Set(Object.values(GROUPS).flatMap((group) => Object.values(group)).flatMap((options) => Object.keys(options).filter((name) => options[name].type === "string").map((name) => `--${name}`)));
-  if (argv.some((argument, index) => (argument === "--help" || argument === "-h") && !takesValue.has(argv[index - 1]))) {
+  // Nothing after -- is a flag.
+  const flagPart = argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv;
+  if (flagPart.some((argument, index) => (argument === "--help" || argument === "-h") && !takesValue.has(argv[index - 1]))) {
     console.log(USAGE);
     return;
   }
-  const { group, subcommand, flags, id } = parseCommand(argv);
+  const { group, subcommand, flags, id, text } = parseCommand(argv);
   const command = `${group} ${subcommand}`;
   if (command === "token create" && flags.scope !== "conductor") throw new UsageError("token create needs --scope conductor.");
   const body =
@@ -235,6 +251,7 @@ async function run(argv) {
     : command === "child close" ? buildCloseBody(flags)
     : command === "location add" ? buildLocationBody(id)
     : command === "token create" ? { scope: flags.scope }
+    : command === "child send" ? (requireText("<text>", text), { text })
     : undefined;
   const url = (process.env.MI_URL || DEFAULT_URL).replace(/\/+$/, "");
   const token = process.env.MI_TOKEN || process.env.MI_CONDUCTOR_TOKEN;
@@ -260,7 +277,15 @@ async function run(argv) {
     print(instance, `created ${instance.id}${branch ? ` (${branch})` : ""}`);
   } else if (subcommand === "list") {
     const children = await request(connection, "GET", "/children");
-    print(children, children.length === 0 ? "no children" : table(children));
+    print(children, children.length === 0 ? "no children" : childTable(children));
+  } else if (subcommand === "send") {
+    const answer = await request(connection, "POST", `/children/${encodeURIComponent(id)}/messages`, body, {
+      timeoutHint: "It may be queued: check `mi child messages` before sending it again.",
+    });
+    print(answer, `queued ${answer.id}`);
+  } else if (subcommand === "messages") {
+    const messages = await request(connection, "GET", `/children/${encodeURIComponent(id)}/messages`);
+    print(messages, messages.length === 0 ? "no messages" : messageTable(messages));
   } else if (subcommand === "close") {
     const answer = await request(connection, "POST", `/children/${encodeURIComponent(id)}/close`, body, {
       timeoutHint: "The close may still complete: run it again or check `mi child list`.",

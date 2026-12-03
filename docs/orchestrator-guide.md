@@ -5,9 +5,9 @@ You are an orchestrator: a session that splits work into child sessions and foll
 ## Rules
 
 1. **One child per task, each in its own worktree.** Create it with `--branch <new-branch>`: MI makes the branch from `--base` (default `main`) and always gives the child its own worktree, even when nobody else is in the repo, so the main checkout never changes branch. Never point two children at the same branch.
-2. **Look before you create.** Run `mi child list` first. If a child already covers the task, talk to that one (or close it) instead of starting a second.
+2. **Look before you create.** Run `mi child list` first. If a child already covers the task, send it a message (or close it) instead of starting a second.
 3. **Give every child a name that is unique in its repo.** `--branch` doubles as the name. Without a branch, pass `--name`. A repo that already has a session named like the folder (this orchestrator included) refuses a second one with the default name.
-4. **Hand over the work in `--message`.** It is typed into the child's agent once, when the agent is idle. Say what to do, where the result goes and how to tell it is done. If the agent is not idle within 90 seconds the message is dropped, so check with `mi child list` that the child is `working` or `waiting`.
+4. **Hand over the work in `--message`.** It is typed into the child's agent when the agent is idle. Say what to do, where the result goes and how to tell it is done. To say more later, use `mi child send <id> "<text>"`: messages queue and go in one at a time, in order, each when the child is idle. `mi child messages <id>` shows `queued`, `delivered`, `dropped` or `expired` (after 24 hours by default). Never type into a child's terminal yourself.
 5. **Close every child with a result.** `mi child close <id> --status completed|failed|cancelled --text "<what happened, up to 500 characters>"`, plus `--link <url>` for a PR or ticket. Closing stops its session and removes it; the worktree goes too, but only if it is clean.
 6. **Detach, do not close, a child a person wants to keep.** `mi child detach <id>` leaves the session and worktree as they are and makes it a normal instance.
 
@@ -20,6 +20,8 @@ mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>
 mi child list [--json]
 mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
 mi child detach <id> [--json]
+mi child send <id> <text> [--json]
+mi child messages <id> [--json]
 mi location add <path> [--json]
 mi token create --scope conductor [--json]
 mi token revoke [--json]

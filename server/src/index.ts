@@ -24,6 +24,7 @@ import {
 } from "./attachErrors";
 import { createAttachBuffer } from "./attachBuffer";
 import { registerHeartbeat, startHeartbeat } from "./heartbeat";
+import { startChildMessageDelivery } from "./childMessage";
 import { startPrEventsPoller } from "./prEventsPoller";
 import { historyStore, nextLocalMidnight } from "./history";
 import { countSystemDynamicPtys, getPtmxMax } from "./ptyCapacity";
@@ -360,6 +361,7 @@ httpServer.listen(serverPort, serverHost, () => {
     console.error(`[tunnel] protocol migration failed: ${describeError(error)}`);
   });
   startPrEventsPoller();
+  startChildMessageDelivery();
   scheduleHistoryPurge();
 });
 

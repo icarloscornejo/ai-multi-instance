@@ -58,7 +58,12 @@ vi.mock("./tmux", () => ({
   killSession: vi.fn(),
   pasteToSession: vi.fn(),
 }));
-vi.mock("./agentState", () => ({ probePaneAgent: vi.fn(), readAgentStateFile: vi.fn(), resolveAgentStates: vi.fn() }));
+vi.mock("./agentState", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./agentState")>()),
+  probePaneAgent: vi.fn(),
+  readAgentStateFile: vi.fn(),
+  resolveAgentStates: vi.fn(),
+}));
 vi.mock("./tunnel", () => ({ getTunnelStatus: vi.fn(), readTunnelLog: vi.fn(), startTunnel: vi.fn(), stopTunnel: vi.fn() }));
 vi.mock("./updater", () => ({ applyUpdate: vi.fn(), checkForUpdate: vi.fn(), getUpdateStatus: vi.fn(), resetToRemote: vi.fn() }));
 // A requireAuth that really refuses a request with no session cookie, so the tests can tell the
@@ -111,7 +116,8 @@ import * as storeModule from "./store";
 import { pathExists } from "./paths";
 import { initializeInstanceSession } from "./terminal";
 import { getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, pasteToSession } from "./tmux";
-import { resolveAgentStates } from "./agentState";
+import { readAgentStateFile, resolveAgentStates } from "./agentState";
+import { _resetChildMessageDeliveryForTests, _useChildMessageFileForTests, deliverQueuedMessages } from "./childMessage";
 import { currentBranch } from "./git";
 import { readSessionData } from "./sessionData";
 import { hashToken, resetChildTracking } from "./orchestrator";
@@ -185,6 +191,22 @@ function persistingInit(): void {
     await onSessionCreated?.();
   });
 }
+
+// The message queue of every test lives in a scratch folder, never in the real data/.
+let messageFolder: string;
+
+beforeEach(async () => {
+  messageFolder = await fs.mkdtemp(path.join(os.tmpdir(), "mi-route-messages-"));
+  _useChildMessageFileForTests(path.join(messageFolder, "child-messages.json"));
+  _resetChildMessageDeliveryForTests();
+  vi.mocked(readAgentStateFile)
+    .mockReset()
+    .mockResolvedValue(JSON.stringify({ state: "idle", paneJobPid: 1, updatedAt: "2026-01-01T00:00:00Z" }));
+});
+
+afterEach(async () => {
+  await fs.rm(messageFolder, { recursive: true, force: true });
+});
 
 beforeAll(async () => {
   const app = express();
@@ -584,9 +606,79 @@ describe("child sessions", () => {
         .mockImplementation(async (instances) => ({ [instances[0].id]: { state: "idle", updatedAt: "2026-01-01T00:00:00.000Z" } }) as never);
       const response = await childRequest({ locationPath: "/work/repo", label: "talker", message: "start on MI-9" });
       const done = (await readNdjson(response)).at(-1) as { instance: { id: string; tmuxSession: string } };
-      await vi.waitFor(() => expect(pasteToSession).toHaveBeenCalledTimes(1), { timeout: 5000 });
+      const listed = await fetch(`${baseUrl}/orchestrator/children/${done.instance.id}/messages`, { headers: bearerHeaders });
+      expect(await listed.json()).toEqual([expect.objectContaining({ status: "queued" })]);
+      await deliverQueuedMessages();
+      await deliverQueuedMessages();
+      expect(pasteToSession).toHaveBeenCalledTimes(1);
       expect(pasteToSession).toHaveBeenCalledWith(done.instance.tmuxSession, "start on MI-9", "%1");
       expect(vi.mocked(resolveAgentStates).mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  describe("messages", () => {
+    const send = (id: string, body: unknown, headers: Record<string, string> = bearerHeaders): Promise<Response> =>
+      fetch(`${baseUrl}/orchestrator/children/${id}/messages`, { method: "POST", headers, body: JSON.stringify(body) });
+    const list = (id: string, token = "secret"): Promise<Response> =>
+      fetch(`${baseUrl}/orchestrator/children/${id}/messages`, { headers: { authorization: `Bearer ${token}` } });
+
+    beforeEach(() => {
+      stateHolder.current = baseState([
+        boss(),
+        makeOrchestrator("other-secret", "orch0002", "other boss"),
+        kid("kid00001", "orch0001"),
+        kid("kid00002", "orch0002"),
+        kid("codex001", "orch0001", { provider: "codex" }),
+        kid("shell001", "orch0001", { shellOnly: true }),
+      ]);
+    });
+
+    it("queues a message, delivers it and lists it without the text, also after the child is closed", async () => {
+      vi.mocked(resolveAgentStates).mockResolvedValue({ kid00001: { state: "idle", updatedAt: "2026-01-01T00:00:00Z" } });
+      const response = await send("kid00001", { text: "next step" });
+      expect(response.status).toBe(201);
+      const queued = (await response.json()) as Record<string, unknown>;
+      expect(Object.keys(queued).sort()).toEqual(["createdAt", "deliveredAt", "id", "status"]);
+      expect(queued.status).toBe("queued");
+
+      await deliverQueuedMessages();
+      expect(pasteToSession).toHaveBeenCalledWith("ccdash-kid00001", "next step", "%1");
+      expect((await post("/kid00001/close")).status).toBe(200);
+      const listed = await list("kid00001");
+      expect(listed.status).toBe(200);
+      const body = await listed.text();
+      expect(JSON.parse(body)).toEqual([expect.objectContaining({ id: queued.id, status: "delivered" })]);
+      expect(body).not.toContain("next step");
+    });
+
+    it("answers 404 for a child that is not the caller's", async () => {
+      expect((await send("kid00002", { text: "hi" })).status).toBe(404);
+      expect((await send("nobody01", { text: "hi" })).status).toBe(404);
+      expect((await list("kid00002")).status).toBe(404);
+      expect((await send("kid00001", { text: "mine" })).status).toBe(201);
+      expect((await list("kid00001", "other-secret")).status).toBe(404);
+    });
+
+    it("refuses bad text and agents that report no idle state, queueing nothing", async () => {
+      for (const body of [{}, { text: 5 }, { text: "  " }, { text: "bad\u001b" }, { text: "a\0b" }, []]) {
+        expect((await send("kid00001", body)).status, JSON.stringify(body).slice(0, 40)).toBe(400);
+      }
+      expect((await send("codex001", { text: "hi" })).status).toBe(409);
+      expect((await send("shell001", { text: "hi" })).status).toBe(409);
+      expect(await (await list("kid00001")).json()).toEqual([]);
+    });
+
+    it("opens to the conductor token too", async () => {
+      const created = await fetch(`${baseUrl}/orchestrator/conductor-token`, {
+        method: "POST",
+        headers: bearerHeaders,
+        body: JSON.stringify({ scope: "conductor" }),
+      });
+      const { token } = (await created.json()) as { token: string };
+      const headers = { "Content-Type": "application/json", authorization: `Bearer ${token}` };
+      expect((await send("kid00001", { text: "from outside" }, headers)).status).toBe(201);
+      expect((await list("kid00001", token)).status).toBe(200);
+      expect((await send("kid00002", { text: "not mine" }, headers)).status).toBe(404);
     });
   });
 

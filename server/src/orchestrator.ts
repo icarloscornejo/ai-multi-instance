@@ -157,6 +157,18 @@ export interface ChildCreateRequest {
   message?: string;
 }
 
+// Why a text cannot be typed into a child's agent, or null. For the first message and every later one.
+export function messageTextError(text: unknown): string | null {
+  if (typeof text !== "string") return "The message must be text.";
+  if (text.trim() === "") return "The message cannot be empty.";
+  try {
+    assertPasteable(text);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return text.includes("\0") ? "The message cannot contain a NUL character." : null;
+}
+
 // Only these keys come from the caller. Identity (parentId, tag owner), shellOnly and
 // orchestrator are decided by the server, and a child never resumes an older conversation.
 // command is the executable the agent starts with (the orchestrator token holder already runs
@@ -183,12 +195,8 @@ export function buildChildCreatePayload(body: unknown): ChildCreateRequest | { e
     if (body.message.trim() !== "") {
       // Only Claude publishes the idle state the delivery waits for.
       if ((body.provider ?? "claude") !== "claude") return { error: "An initial message needs the claude agent." };
-      try {
-        assertPasteable(body.message);
-      } catch (error) {
-        return { error: (error as Error).message };
-      }
-      if (body.message.includes("\0")) return { error: "The message cannot contain a NUL character." };
+      const textError: string | null = messageTextError(body.message);
+      if (textError !== null) return { error: textError };
       built.message = body.message;
     }
   }

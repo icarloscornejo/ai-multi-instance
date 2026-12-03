@@ -25,6 +25,7 @@ import {
 import { clearAgentReadiness, getReadyChannel } from "./agentReadiness";
 import {
   buildChildCreatePayload,
+  messageTextError,
   createOrchestratorToken,
   isChildIdTaken,
   orchestratorBaseUrl,
@@ -38,7 +39,7 @@ import {
   type CloseAnswer,
   type CloseResult,
 } from "./orchestrator";
-import { deliverInitialMessage } from "./childMessage";
+import { ChildQueueFullError, enqueueChildMessage, listChildMessages, type ChildMessageView } from "./childMessage";
 import { DEFAULT_RETENTION_DAYS, historyStore, localCutoff, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter, type NewActivity } from "./history";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
@@ -1796,8 +1797,18 @@ apiRouter.post(
         );
       }
 
+      // Queued before the caller learns the id, so nothing it sends can get ahead of this one.
+      if (child?.message !== undefined) {
+        try {
+          const parent = (await loadState()).instances.find((candidate) => candidate.id === child.parentId);
+          if (parent === undefined) throw new Error("The orchestrator no longer exists");
+          await enqueueChildMessage(instance, parent, child.message);
+        } catch (error) {
+          console.error(`[server] child ${instance.id}: could not queue the first message (${(error as Error).name})`);
+          progress.stepWarning("launch-agent", "The first message could not be queued. Send it again with mi child send.");
+        }
+      }
       progress.done(publicInstance(instance));
-      if (child?.message !== undefined) void deliverInitialMessage(instance, child.parentId, child.message);
     } catch (error) {
       // A failure with no more specific handler (writeSessionSnapshot, an unexpected throw).
       // Never rethrow: headers are already sent.
@@ -2436,6 +2447,51 @@ apiRouter.get(
         }))
       )
     );
+  })
+);
+
+apiRouter.post(
+  "/orchestrator/children/:id/messages",
+  wrapAsync(async (request, response) => {
+    const parent = response.locals.orchestrator as InstanceRecord;
+    const child = (await loadState()).instances.find((candidate) => candidate.id === request.params.id && candidate.parentId === parent.id);
+    if (child === undefined) {
+      response.status(404).json({ error: "Child not found." });
+      return;
+    }
+    // Only Claude publishes the idle state the delivery waits for.
+    if (child.provider !== "claude" || child.shellOnly === true) {
+      response.status(409).json({ error: "Messages need a child with the claude agent." });
+      return;
+    }
+    const text: unknown = bodyObject(request)?.text;
+    const textError: string | null = messageTextError(text);
+    if (textError !== null) {
+      response.status(400).json({ error: textError });
+      return;
+    }
+    try {
+      response.status(201).json(await enqueueChildMessage(child, parent, text as string));
+    } catch (error) {
+      if (!(error instanceof ChildQueueFullError)) throw error;
+      response.status(409).json({ error: error.message });
+    }
+  })
+);
+
+apiRouter.get(
+  "/orchestrator/children/:id/messages",
+  wrapAsync(async (request, response) => {
+    const parent = response.locals.orchestrator as InstanceRecord;
+    const childId: string = String(request.params.id);
+    const messages: ChildMessageView[] = await listChildMessages(childId, parent);
+    // A closed child keeps its records, so what happened to its messages can still be read.
+    const isChild: boolean = (await loadState()).instances.some((candidate) => candidate.id === childId && candidate.parentId === parent.id);
+    if (!isChild && messages.length === 0) {
+      response.status(404).json({ error: "Child not found." });
+      return;
+    }
+    response.json(messages);
   })
 );
 

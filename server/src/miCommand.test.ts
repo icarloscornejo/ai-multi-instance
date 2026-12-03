@@ -249,6 +249,45 @@ describe("mi child create", () => {
   });
 });
 
+describe("mi child send and messages", () => {
+  const message = { id: "m1", status: "queued", createdAt: "2026-01-01T00:00:00.000Z", deliveredAt: null };
+
+  it("posts the text to the messages route", async () => {
+    reply = { status: 201, body: message };
+    const result = await runMi(["child", "send", "a1", "go on"]);
+    expect(result.code).toBe(0);
+    expect(result.stdout.trim()).toBe("queued m1");
+    expect(requests).toEqual([expect.objectContaining({ method: "POST", url: "/api/orchestrator/children/a1/messages", body: { text: "go on" } })]);
+  });
+
+  it("takes a text that starts with a dash after --, even --help", async () => {
+    reply = { status: 201, body: message };
+    const result = await runMi(["child", "send", "a1", "--", "--help"]);
+    expect(result.code).toBe(0);
+    expect(requests[0].body).toEqual({ text: "--help" });
+  });
+
+  it("lists the messages of a child, as a table or as JSON", async () => {
+    reply = { status: 200, body: [message] };
+    const table = await runMi(["child", "messages", "a1"]);
+    expect(table.stdout).toMatch(/ID\s+STATUS\s+CREATED\s+DELIVERED/);
+    expect(table.stdout).toMatch(/m1\s+queued\s+2026-01-01T00:00:00.000Z\s+-/);
+    expect(requests[0]).toMatchObject({ method: "GET", url: "/api/orchestrator/children/a1/messages" });
+    const json = await runMi(["child", "messages", "a1", "--json"]);
+    expect(JSON.parse(json.stdout)).toEqual([message]);
+  });
+
+  it.each([
+    ["send without a text", ["child", "send", "a1"]],
+    ["send with a blank text", ["child", "send", "a1", " "]],
+    ["send with two texts", ["child", "send", "a1", "x", "y"]],
+    ["messages without an id", ["child", "messages"]],
+  ])("is a usage error and sends nothing: %s", async (_name, args) => {
+    expect((await runMi(args)).code).toBe(2);
+    expect(requests).toHaveLength(0);
+  });
+});
+
 describe("mi child list", () => {
   const children = [
     { id: "a1", label: "MI-17", locationPath: "/r", branch: "MI-17-x", tag: { label: "MI-17", link: "https://e.com" }, createdAt: "t", session: "present", state: "stalled", needSince: "2026-01-01T00:10:00.000Z", stalled: true, deliveredAt: null },
