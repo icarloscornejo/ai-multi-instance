@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `mi`: how an orchestrator's agent manages its child sessions. It is a thin client of the
-// /orchestrator/children routes (docs/orchestrator-api.md), authenticated with the MI_URL and
+// /orchestrator routes (docs/orchestrator-api.md), authenticated with the MI_URL and
 // MI_TOKEN the dashboard puts in the orchestrator's terminal. Lives in shims/ so it is on PATH
 // in every dashboard pane; node built-ins only.
 import path from "node:path";
@@ -12,16 +12,21 @@ const CLOSE_STATUSES = ["completed", "failed", "cancelled"];
 const TIMEOUT_MS = Number(process.env.MI_TIMEOUT_MS) || 30_000;
 
 const BOOLEAN_JSON = { json: { type: "boolean" } };
-const SUBCOMMANDS = {
-  create: {
-    repo: { type: "string" }, branch: { type: "string" }, base: { type: "string" }, name: { type: "string" },
-    label: { type: "string" }, link: { type: "string" }, message: { type: "string" },
-    command: { type: "string" }, model: { type: "string" }, effort: { type: "string" }, ...BOOLEAN_JSON,
+const GROUPS = {
+  child: {
+    create: {
+      repo: { type: "string" }, branch: { type: "string" }, base: { type: "string" }, name: { type: "string" },
+      label: { type: "string" }, link: { type: "string" }, message: { type: "string" },
+      command: { type: "string" }, model: { type: "string" }, effort: { type: "string" }, ...BOOLEAN_JSON,
+    },
+    list: { ...BOOLEAN_JSON },
+    close: { status: { type: "string" }, text: { type: "string" }, link: { type: "string" }, ...BOOLEAN_JSON },
+    detach: { ...BOOLEAN_JSON },
   },
-  list: { ...BOOLEAN_JSON },
-  close: { status: { type: "string" }, text: { type: "string" }, link: { type: "string" }, ...BOOLEAN_JSON },
-  detach: { ...BOOLEAN_JSON },
+  location: { add: { ...BOOLEAN_JSON } },
 };
+// What the one positional argument of a subcommand is; the rest take none.
+const POSITIONALS = { close: "child id", detach: "child id", add: "folder path" };
 
 const USAGE = `Usage:
   mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>]
@@ -30,7 +35,9 @@ const USAGE = `Usage:
   mi child list [--json]
   mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
   mi child detach <id> [--json]
+  mi location add <path> [--json]
 
+  <path>     existing folder with a git repository, added to MI's locations
   --branch   new branch for the child (made from --base, default main); also its name
   --name     the child's name when there is no --branch
   --label    tag shown on the child (a ticket key); --link is the tag's URL
@@ -62,20 +69,28 @@ function requireHttpUrl(name, value) {
 
 function parseCommand(argv) {
   const [group, subcommand, ...rest] = argv;
-  if (group !== "child" || SUBCOMMANDS[subcommand] === undefined) {
+  const options = Object.hasOwn(GROUPS, group ?? "") && Object.hasOwn(GROUPS[group], subcommand ?? "") ? GROUPS[group][subcommand] : undefined;
+  if (options === undefined) {
     throw new UsageError(group === undefined ? "Missing command, try mi --help." : "Unknown command, try mi --help.");
   }
   let parsed;
   try {
-    parsed = parseArgs({ args: rest, options: SUBCOMMANDS[subcommand], allowPositionals: true, strict: true });
+    parsed = parseArgs({ args: rest, options, allowPositionals: true, strict: true });
   } catch (error) {
     throw new UsageError(error.message);
   }
-  const needsId = subcommand === "close" || subcommand === "detach";
-  if (parsed.positionals.length !== (needsId ? 1 : 0)) {
-    throw new UsageError(needsId ? `${subcommand} takes exactly one child id.` : `${subcommand} takes no positional arguments.`);
+  const positional = POSITIONALS[subcommand];
+  if (parsed.positionals.length !== (positional ? 1 : 0)) {
+    throw new UsageError(positional ? `${subcommand} takes exactly one ${positional}.` : `${subcommand} takes no positional arguments.`);
   }
   return { subcommand, flags: parsed.values, id: parsed.positionals[0] };
+}
+
+// A relative path means the caller's folder, not the server's; ~ is left for the server to expand.
+function buildLocationBody(rawPath) {
+  requireText("<path>", rawPath);
+  const folder = rawPath.trim();
+  return { path: folder === "~" || folder.startsWith("~/") ? folder : path.resolve(folder) };
 }
 
 function buildCreateBody(flags) {
@@ -133,7 +148,7 @@ function describeFailure(status, rawBody) {
 
 async function request(connection, method, route, body, { timeoutHint, stream = false } = {}) {
   try {
-    const response = await fetch(`${connection.url}/orchestrator/children${route}`, {
+    const response = await fetch(`${connection.url}/orchestrator${route}`, {
       method,
       headers: { Authorization: `Bearer ${connection.token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -199,13 +214,14 @@ function table(children) {
 
 async function run(argv) {
   // A help word is only help when it is not the value of another flag (--message -h).
-  const takesValue = new Set(Object.values(SUBCOMMANDS).flatMap((options) => Object.keys(options).filter((name) => options[name].type === "string").map((name) => `--${name}`)));
+  const takesValue = new Set(Object.values(GROUPS).flatMap((group) => Object.values(group)).flatMap((options) => Object.keys(options).filter((name) => options[name].type === "string").map((name) => `--${name}`)));
   if (argv.some((argument, index) => (argument === "--help" || argument === "-h") && !takesValue.has(argv[index - 1]))) {
     console.log(USAGE);
     return;
   }
   const { subcommand, flags, id } = parseCommand(argv);
-  const body = subcommand === "create" ? buildCreateBody(flags) : subcommand === "close" ? buildCloseBody(flags) : undefined;
+  const body =
+    subcommand === "create" ? buildCreateBody(flags) : subcommand === "close" ? buildCloseBody(flags) : subcommand === "add" ? buildLocationBody(id) : undefined;
   const url = process.env.MI_URL?.replace(/\/+$/, "");
   const token = process.env.MI_TOKEN;
   if (!url || !token) {
@@ -215,21 +231,24 @@ async function run(argv) {
   const connection = { url, token };
   const print = (value, humanLine) => console.log(flags.json ? JSON.stringify(value) : humanLine);
 
-  if (subcommand === "create") {
-    const instance = await readCreateStream(await request(connection, "POST", "", body, { stream: true }));
+  if (subcommand === "add") {
+    const answer = await request(connection, "POST", "/locations", body, { timeoutHint: "Running it again is safe." });
+    print(answer, `${answer.added ? "added" : "already configured"} ${answer.location}`);
+  } else if (subcommand === "create") {
+    const instance = await readCreateStream(await request(connection, "POST", "/children", body, { stream: true }));
     const branch = instance.worktree?.branch ?? flags.branch?.trim();
     print(instance, `created ${instance.id}${branch ? ` (${branch})` : ""}`);
   } else if (subcommand === "list") {
-    const children = await request(connection, "GET", "");
+    const children = await request(connection, "GET", "/children");
     print(children, children.length === 0 ? "no children" : table(children));
   } else if (subcommand === "close") {
-    const answer = await request(connection, "POST", `/${encodeURIComponent(id)}/close`, body, {
+    const answer = await request(connection, "POST", `/children/${encodeURIComponent(id)}/close`, body, {
       timeoutHint: "The close may still complete: run it again or check `mi child list`.",
     });
     print(answer, `closed ${id}`);
     if (answer.warning) process.stderr.write(`kept worktree: ${answer.warning}\n`);
   } else {
-    const answer = await request(connection, "POST", `/${encodeURIComponent(id)}/detach`, undefined, {
+    const answer = await request(connection, "POST", `/children/${encodeURIComponent(id)}/detach`, undefined, {
       timeoutHint: "The detach may have completed: a 404 on retry means it did.",
     });
     print(answer, `detached ${id}`);

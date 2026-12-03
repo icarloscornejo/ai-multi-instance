@@ -793,7 +793,7 @@ apiRouter.post(
 );
 
 // Only requests that passed requireOrchestratorToken (locals.orchestrator) skip the password.
-apiRouter.use("/orchestrator/children", requireOrchestratorToken);
+apiRouter.use(["/orchestrator/children", "/orchestrator/locations"], requireOrchestratorToken);
 apiRouter.use((request: Request, response: Response, next: NextFunction): void => {
   if (response.locals.orchestrator !== undefined) {
     next();
@@ -916,6 +916,53 @@ apiRouter.put(
       return { result: draft.config, nextState: draft };
     });
     response.json({ ...savedConfig, configured: true });
+  })
+);
+
+// The only config an orchestrator token can write, and append-only on purpose: nothing but
+// body.path is read, and no existing entry or other field is touched.
+apiRouter.post(
+  "/orchestrator/locations",
+  wrapAsync(async (request, response) => {
+    const rawPath: unknown = (request.body as { path?: unknown }).path;
+    // Checked before resolving: an empty path would resolve to the server's own folder.
+    if (typeof rawPath !== "string" || rawPath.trim() === "") {
+      response.status(400).json({ error: "Provide the folder path." });
+      return;
+    }
+    const location: string = resolveHomePath(rawPath);
+    let folder;
+    try {
+      folder = await fs.stat(location);
+    } catch (error) {
+      // A permission error must not read as a missing folder, or the caller goes looking elsewhere.
+      const code: string = (error as NodeJS.ErrnoException).code ?? "unknown error";
+      const missing: boolean = code === "ENOENT" || code === "ENOTDIR";
+      response.status(400).json({ error: `${missing ? "Folder does not exist" : `Cannot read the folder (${code})`}: ${location}` });
+      return;
+    }
+    if (!folder.isDirectory()) {
+      response.status(400).json({ error: `Not a folder: ${location}` });
+      return;
+    }
+    // A file counts too: that is what a linked worktree or a submodule has.
+    if (!(await pathExists(path.join(location, ".git")))) {
+      response.status(400).json({ error: `Not the top of a git repository: ${location}` });
+      return;
+    }
+    const caller = response.locals.orchestrator as InstanceRecord;
+    const added: boolean | null = await updateState<boolean | null>(async (draft) => {
+      // The orchestrator can be deleted while the folder is being checked.
+      if (!draft.instances.some((instance) => instance.id === caller.id)) return { result: null };
+      if (draft.config.locations.includes(location)) return { result: false };
+      draft.config.locations.push(location);
+      return { result: true, nextState: draft };
+    });
+    if (added === null) {
+      response.status(401).json({ error: "Invalid orchestrator token." });
+      return;
+    }
+    response.json({ location, added });
   })
 );
 

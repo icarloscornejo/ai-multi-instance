@@ -20,9 +20,11 @@ mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>
 mi child list [--json]
 mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
 mi child detach <id> [--json]
+mi location add <path> [--json]
 ```
 
 - `--repo` must be one of the folders MI has configured as a location.
+- `location add` registers an existing folder that has a git repository as a location. It only adds: it cannot remove or edit locations, and adding one that is already there changes nothing.
 - `--label` and `--link` put a tag on the child, usually the ticket key and its URL.
 - `--command` is an executable path, not a flag string: for example a wrapper script that sets env vars and execs the agent. The flags MI adds (`--model`, `--effort`, ...) are passed through to it. `--model` and `--effort` pick the child's model and effort.
 - With `--json`, stdout is only the JSON result (for `create`, the new instance; for `close`, the answer with its `warning` if any). Progress and warnings always go to stderr. Without `--json`, stdout is one short line.
@@ -36,7 +38,7 @@ Exit code 2 is a mistake in the command (nothing was sent), 1 is anything else, 
 |---|---|
 | `conflict: ... its limit` | This orchestrator is at its child cap. Close or detach one, or wait. |
 | `An instance named ... already running here` (with or without `conflict:` in front, or inside `Could not create the instance:`) | Pick another `--branch` or `--name`. |
-| `conflict: Configure locations first.` or `Location ... is not configured` | `--repo` is not one of MI's configured folders. Tell the person. |
+| `conflict: Configure locations first.` or `Location ... is not configured` | `--repo` is not one of MI's configured folders. Run `mi location add <path>` (an existing folder with a git repo), then create again. |
 | `not found: ... orchestrator no longer exists` | This orchestrator was deleted. Stop. |
 | `conflict:` on `close` | The session could not be confirmed stopped. Run the close again. |
 | `not authorized` | The token is wrong or this orchestrator was deleted. Do not retry; tell the person. |

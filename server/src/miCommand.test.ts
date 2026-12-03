@@ -391,8 +391,54 @@ describe("mi transport and authorization errors", () => {
   });
 });
 
+describe("mi location add", () => {
+  it("posts the resolved path with the token and prints one line", async () => {
+    reply = { status: 200, body: { location: "/repos/app", added: true } };
+    const result = await runMi(["location", "add", " some/dir "]);
+    expect(result.code).toBe(0);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ method: "POST", url: "/api/orchestrator/locations", authorization: `Bearer ${TOKEN}` });
+    expect(requests[0].body).toEqual({ path: path.resolve("some/dir") });
+    expect(result.stdout).toBe("added /repos/app\n");
+  });
+
+  it("leaves ~ for the server to expand and says when the location was already there", async () => {
+    reply = { status: 200, body: { location: "/home/me/app", added: false } };
+    const result = await runMi(["location", "add", " ~/app "]);
+    expect(requests[0].body).toEqual({ path: "~/app" });
+    expect(result.stdout).toBe("already configured /home/me/app\n");
+  });
+
+  it("prints only the answer with --json", async () => {
+    reply = { status: 200, body: { location: "/repos/app", added: true } };
+    const result = await runMi(["location", "add", "/repos/app", "--json"]);
+    expect(JSON.parse(result.stdout)).toEqual({ location: "/repos/app", added: true });
+  });
+
+  it.each([
+    [400, "Folder does not exist: /nope", "mi: Folder does not exist: /nope"],
+    [401, "Invalid orchestrator token.", "mi: not authorized"],
+  ])("exits 1 when the server answers %i", async (status, error, expected) => {
+    reply = { status, body: { error } };
+    const result = await runMi(["location", "add", "/nope"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(expected);
+    expect(result.stdout).toBe("");
+  });
+
+  it("is listed in --help", async () => {
+    expect((await runMi(["--help"])).stdout).toContain("mi location add");
+  });
+});
+
 describe("mi argument validation", () => {
   it.each([
+    ["location with no subcommand", ["location"]],
+    ["an unknown location subcommand", ["location", "remove", "/r"]],
+    ["location add without a path", ["location", "add"]],
+    ["location add with a blank path", ["location", "add", "  "]],
+    ["location add with two paths", ["location", "add", "/a", "/b"]],
+    ["location add with a child flag", ["location", "add", "/a", "--repo", "/b"]],
     ["no arguments", []],
     ["an unknown group", ["parent", "list"]],
     ["an unknown subcommand", ["child", "explode"]],

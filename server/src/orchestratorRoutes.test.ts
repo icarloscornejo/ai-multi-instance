@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
+import { promises as fs } from "node:fs";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import express from "express";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardState, InstanceRecord } from "./types";
@@ -358,6 +361,121 @@ describe("token authentication scope", () => {
       headers: { ...bearer("secret"), "cf-connecting-ip": "198.51.100.7" },
     });
     expect(response.status).toBe(403);
+  });
+});
+
+describe("adding a location", () => {
+  const bearer = (token: string): Record<string, string> => ({ authorization: `Bearer ${token}` });
+  const originalHome: string | undefined = process.env.HOME;
+  let root: string;
+  let repoFolder: string;
+
+  const addLocation = (body: unknown, headers: Record<string, string> = bearer("secret")): Promise<Response> =>
+    fetch(`${baseUrl}/orchestrator/locations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+
+  beforeAll(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "mi-location-"));
+    repoFolder = path.join(root, "repo");
+    await fs.mkdir(path.join(repoFolder, ".git"), { recursive: true });
+    await fs.mkdir(path.join(root, "worktree"));
+    await fs.writeFile(path.join(root, "worktree", ".git"), "gitdir: /elsewhere\n");
+    await fs.mkdir(path.join(root, "plain"));
+    await fs.writeFile(path.join(root, "file"), "x");
+  });
+
+  afterAll(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  beforeEach(async () => {
+    // The suite mocks ./paths; these tests need the real folders checked.
+    const actualPaths = await vi.importActual<typeof import("./paths")>("./paths");
+    vi.mocked(pathExists).mockImplementation(actualPaths.pathExists);
+    stateHolder.current = baseState([makeOrchestrator("secret", "orch0001", "boss")]);
+    stateHolder.current.config.gitlabTokenEnv = { "gitlab.example.com": "SOME_TOKEN" };
+  });
+
+  afterEach(() => {
+    process.env.HOME = originalHome;
+  });
+
+  it("appends a repository at the end and leaves the rest of the config alone, whatever the body carries", async () => {
+    const before = structuredClone(savedState().config);
+    const response = await addLocation({ path: repoFolder, locations: [], enabledProviders: ["codex"], gitlabTokenEnv: {} });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ location: repoFolder, added: true });
+    expect(savedState().config).toEqual({ ...before, locations: ["/work/repo", repoFolder] });
+  });
+
+  it("changes nothing for a location already configured, however it is spelled", async () => {
+    process.env.HOME = root;
+    expect(await (await addLocation({ path: "  ~/repo/ " })).json()).toEqual({ location: repoFolder, added: true });
+    vi.mocked(storeModule.saveState).mockClear();
+    const again = await addLocation({ path: repoFolder });
+    expect(await again.json()).toEqual({ location: repoFolder, added: false });
+    expect(savedState().config.locations).toEqual(["/work/repo", repoFolder]);
+    expect(storeModule.saveState).not.toHaveBeenCalled();
+  });
+
+  it("accepts a linked worktree, where .git is a file", async () => {
+    expect((await addLocation({ path: path.join(root, "worktree") })).status).toBe(200);
+  });
+
+  it("answers 400 and saves nothing for anything that is not the top of a repository", async () => {
+    const before = structuredClone(savedState().config);
+    for (const body of [
+      {},
+      { path: "" },
+      { path: "   " },
+      { path: 7 },
+      { path: path.join(root, "missing") },
+      { path: path.join(root, "file") },
+      { path: path.join(root, "plain") },
+    ]) {
+      const response = await addLocation(body);
+      expect(response.status, JSON.stringify(body)).toBe(400);
+      expect((await response.json()).error).toBeTruthy();
+    }
+    expect(savedState().config).toEqual(before);
+  });
+
+  it("does not call a folder it cannot read missing", async () => {
+    vi.spyOn(fs, "stat").mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EPERM" }));
+    const response = await addLocation({ path: repoFolder });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe(`Cannot read the folder (EPERM): ${repoFolder}`);
+  });
+
+  it("refuses a missing, wrong, deleted or password-only credential, and the public tunnel", async () => {
+    const body = { path: repoFolder };
+    expect((await addLocation(body, {})).status).toBe(401);
+    expect((await addLocation(body, bearer("wrong"))).status).toBe(401);
+    expect((await addLocation(body, COOKIE)).status).toBe(401);
+    expect((await addLocation(body, { ...bearer("secret"), "cf-connecting-ip": "198.51.100.7" })).status).toBe(403);
+    stateHolder.current = baseState();
+    expect((await addLocation(body)).status).toBe(401);
+    expect(savedState().config.locations).toEqual(["/work/repo"]);
+  });
+
+  it("saves nothing when the orchestrator is deleted while the request is in flight", async () => {
+    // The folder check runs after the token check and before the write.
+    vi.mocked(pathExists).mockImplementationOnce(async () => {
+      savedState().instances = [];
+      return true;
+    });
+    expect((await addLocation({ path: repoFolder })).status).toBe(401);
+    expect(savedState().config.locations).toEqual(["/work/repo"]);
+  });
+
+  it("does not open the owner routes to the token", async () => {
+    for (const [method, route] of [["GET", "/config"], ["PUT", "/config"], ["GET", "/locations"], ["GET", "/instances"]]) {
+      const response = await fetch(`${baseUrl}${route}`, { method, headers: bearer("secret") });
+      expect(response.status, `${method} ${route}`).toBe(401);
+    }
   });
 });
 

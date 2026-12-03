@@ -63,8 +63,9 @@ export function orchestratorBaseUrl(): string | null {
   return `http://${host.includes(":") ? `[${host}]` : host}:${port}/api`;
 }
 
-// Guards the child routes. Sets response.locals.orchestrator, which routes.ts reads to skip the
-// password check for exactly these paths; the token authenticates nothing else.
+// Guards the /orchestrator/children and /orchestrator/locations routes. Sets
+// response.locals.orchestrator, which routes.ts reads to skip the password check for exactly
+// these paths; the token authenticates nothing else.
 export async function requireOrchestratorToken(request: Request, response: Response, next: NextFunction): Promise<void> {
   // MI_URL is loopback, so a request that came through the public tunnel is never legitimate.
   if (!isLocalRequest(request)) {
