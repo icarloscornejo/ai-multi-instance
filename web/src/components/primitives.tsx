@@ -73,11 +73,11 @@ export function SegmentedControl<Value extends string>({
   );
 }
 
-// Word plus optional dot. Color only for waiting, stalled/failed/stopped and completed.
+// Word plus optional dot, colored by statusTone.
 export function StatusLabel({ kind, showDot = false }: { kind: StatusKind; showDot?: boolean }): ReactElement {
-  // V4: heavier for what asks for attention or finished; working is an ink dot, idle a hollow one.
-  const weight: string = ["waiting", "stalled", "failed", "completed"].includes(kind) ? "font-[750]" : "font-[650]";
-  const dot: string = kind === "working" ? "bg-ink" : kind === "idle" ? "border border-current" : "bg-current";
+  // V4: heavier for what asks for attention or finished; idle is a hollow dot.
+  const weight: string = ["waiting", "stalled", "failed", "completed", "delivered"].includes(kind) ? "font-[750]" : "font-[650]";
+  const dot: string = kind === "idle" ? "border border-current" : "bg-current";
   return (
     <span className={`inline-flex items-center gap-[6px] text-[11px] leading-[normal] ${weight} ${statusTone(kind)}`}>
       {showDot && <span data-dot="" aria-hidden="true" className={`h-[6px] w-[6px] rounded-full ${dot}`} />}

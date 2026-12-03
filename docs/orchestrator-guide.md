@@ -30,7 +30,24 @@ mi token revoke [--json]
 - `--label` and `--link` put a tag on the child, usually the ticket key and its URL.
 - `--command` is an executable path, not a flag string: for example a wrapper script that sets env vars and execs the agent. The flags MI adds (`--model`, `--effort`, ...) are passed through to it. `--model` and `--effort` pick the child's model and effort.
 - With `--json`, stdout is only the JSON result (for `create`, the new instance; for `close`, the answer with its `warning` if any). Progress and warnings always go to stderr. Without `--json`, stdout is one short line.
-- `list` shows `STATE` (`working`, `waiting`, `idle`, `unknown`; only Claude reports one), `STALLED` (`yes` when an idle child is past your idle threshold) and `SESSION` (`absent` means tmux lost it; close it).
+- `list` shows `STATE` (see [Child states](#child-states)), `STALLED` (`yes` for a stalled child), `DELIVERED` (when it delivered) and `SESSION` (`absent` means tmux lost it; close it).
+
+## Child states
+
+A child is in the first of these that applies:
+
+| State | Meaning |
+|---|---|
+| `waiting` | Asks for a permission or an answer. |
+| `working` | In a turn. |
+| `delivered` | Idle, and the current turn left a delivery marker. |
+| `background` | Idle, and the agent's footer shows a shell, monitor or background task still running. |
+| `stalled` | Idle for longer than your idle threshold. |
+| `idle` | Idle, under the threshold. |
+
+`unknown` means the agent reports no state. `delivered` and `background` children are not in "Needs you".
+
+The delivery marker is a whole line `DONE <KEY> <commit sha>` (for example `DONE MI-67 1a2b3c4`), either in the agent's last message or as the **last** line of `.doer/tickets/*/to-orchestrator.md` in the child's folder (the file is not read when two children share a folder). A new turn clears it. To change the line or the file, write `{"marker": "<regex>", "files": "<relative path, * allowed>"}` to `delivery.json` in `~/Library/Application Support/ai-multi-instance/`; the marker's last two words must still be the key and the sha.
 
 ## Conductor token
 

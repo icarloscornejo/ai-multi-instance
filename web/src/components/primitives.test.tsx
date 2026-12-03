@@ -9,7 +9,9 @@ const TONE_BY_KIND: Record<StatusKind, string> = {
   failed: "text-diff-removed",
   stopped: "text-diff-removed",
   completed: "text-diff-added",
-  working: "text-txt-secondary",
+  delivered: "text-diff-added",
+  working: "text-status-info",
+  background: "text-txt-secondary",
   idle: "text-txt-secondary",
 };
 

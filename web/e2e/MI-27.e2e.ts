@@ -50,7 +50,7 @@ async function openApp(page: Page, initial: Partial<World> = {}, width = 1440, h
     instances: [boss("boss"), ...childrenOf("boss", 3), session("manual")],
     states: {
       "boss-child-1": { state: "waiting", updatedAt: FIXED_ISO, needSince: FIXED_ISO },
-      "boss-child-2": { state: "idle", updatedAt: FIXED_ISO, needSince: FIXED_ISO },
+      "boss-child-2": { state: "idle", childState: "stalled", updatedAt: FIXED_ISO, needSince: FIXED_ISO },
       "boss-child-3": { state: "working", updatedAt: FIXED_ISO },
     },
     today: [closed("done-child", "completed")],

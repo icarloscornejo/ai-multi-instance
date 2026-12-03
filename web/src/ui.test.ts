@@ -10,8 +10,10 @@ describe("statusTone", () => {
     expect(statusTone("completed")).toBe("text-diff-added");
   });
 
-  it("keeps working and idle neutral", () => {
-    expect(statusTone("working")).toBe("text-txt-secondary");
+  it("colors working and delivered, and keeps background and idle neutral", () => {
+    expect(statusTone("working")).toBe("text-status-info");
+    expect(statusTone("delivered")).toBe("text-diff-added");
+    expect(statusTone("background")).toBe("text-txt-secondary");
     expect(statusTone("idle")).toBe("text-txt-secondary");
   });
 });

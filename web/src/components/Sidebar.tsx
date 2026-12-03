@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
+import { ShownStatesContext } from "../agentState";
 import {
   PROVIDER_DEFAULT_COMMANDS,
   PROVIDER_LABELS,
@@ -208,7 +209,8 @@ export function InspectorContent({
     }
   }
 
-  const statusKind: StatusKind | null = isStopped(liveStatus) ? "stopped" : (agentState ?? null);
+  const shownState: StatusKind | undefined = useContext(ShownStatesContext)[instance.id] ?? agentState;
+  const statusKind: StatusKind | null = isStopped(liveStatus) ? "stopped" : (shownState ?? null);
   const upstream = displayedBranch === null ? null : upstreamFor(liveStatus, displayedBranch);
   let remote: { text: string; colorClass: string } | null = null;
   if (upstream !== null) {

@@ -609,6 +609,19 @@ describe("child sessions", () => {
       expect(JSON.stringify(children)).not.toContain("tokenHash");
     });
 
+    it("reports the child state with the delivery time, resolved with the orchestrator in the list", async () => {
+      stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
+      const deliveredAt = "2026-01-01T00:00:00.000Z";
+      vi.mocked(resolveAgentStates).mockResolvedValue({
+        kid00001: { state: "idle", childState: "delivered", deliveredAt, updatedAt: deliveredAt },
+      } as never);
+      const children = (await (await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } })).json()) as Record<string, unknown>[];
+
+      expect(children[0]).toMatchObject({ state: "delivered", deliveredAt });
+      const [resolved] = vi.mocked(resolveAgentStates).mock.calls[0];
+      expect(resolved.map((instance) => instance.id).sort()).toEqual(["kid00001", "orch0001"]);
+    });
+
     it("reports state unknown when the agent publishes none, and still lists a child whose session is gone", async () => {
       stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
       vi.mocked(currentBranch).mockResolvedValue("main");

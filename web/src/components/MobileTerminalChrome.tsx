@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { useLiveStatus } from "../hooks/useLiveStatus";
-import type { AgentState, AgentStatesResponse, Instance, PrEventsResponse, UpdateInstancePayload } from "../types";
+import type { AgentState, AgentStatesResponse, ChildState,Instance, PrEventsResponse, UpdateInstancePayload } from "../types";
 import { Modal } from "./Modal";
 import { StatusLabel } from "./primitives";
 import { InspectorContent } from "./Sidebar";
@@ -101,7 +101,7 @@ export function SwitcherDialog({
   return (
     <Modal title="Switch instance" onClose={onClose}>
       {instances.map((candidate) => {
-        const state: AgentState | undefined = states[candidate.id]?.state;
+        const state: ChildState | undefined = states[candidate.id]?.childState ?? states[candidate.id]?.state;
         return (
           <button
             key={candidate.id}

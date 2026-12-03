@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { parseDelivery, type Delivery } from "./childDelivery";
 import { readCodexState, type CodexSnapshot } from "./codexState";
 import { snapshotDirectory } from "./liveStatus";
 import { findPaneAgent, type PaneAgent } from "./paneAgent";
@@ -15,16 +16,24 @@ export interface ParsedAgentStateFile {
   updatedAt: string;
   // When this state began. Files written before the hook recorded it fall back to updatedAt.
   since?: string;
+  turnStartedAt?: string;
+  // The marker the agent ended its last turn with.
+  delivery?: Delivery;
 }
+
+export type ChildState = "waiting" | "working" | "delivered" | "background" | "stalled" | "idle";
 
 export interface AgentStateEntry {
   state: AgentState;
   updatedAt: string;
-  // Present when the session needs the person: since when it waits, or when an idle child
-  // crossed its parent's threshold. An idle entry with it is stalled; the state stays idle.
+  // Present when the session needs the person: since when it waits, or when a stalled child
+  // crossed its parent's threshold. The raw state of a stalled child stays idle.
   needSince?: string;
   // Only ever true; left out otherwise.
   stalled?: true;
+  // Only for a child resolved together with its orchestrator.
+  childState?: ChildState;
+  deliveredAt?: string;
 }
 
 export interface AgentStateDeps {
@@ -32,6 +41,9 @@ export interface AgentStateDeps {
   findAgent: (instance: InstanceRecord) => Promise<PaneAgent>;
   // Left out by callers that type into the pane, which must only ever see Claude's state.
   readCodexSnapshot?: (instanceId: string) => Promise<CodexSnapshot | null>;
+  // Both only asked about idle children.
+  readPaneBackground?: (instance: InstanceRecord) => Promise<boolean>;
+  readDelivery?: (instance: InstanceRecord, sinceMs: number) => Promise<Delivery | null>;
 }
 
 const AGENT_STATES: readonly string[] = ["waiting", "working", "idle"];
@@ -46,7 +58,9 @@ export function parseAgentStateFile(raw: string): ParsedAgentStateFile | null {
     return null;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const { state, paneJobPid, updatedAt, sessionId, since } = parsed as Record<string, unknown>;
+  const { state, paneJobPid, updatedAt, sessionId, since, turnStartedAt, delivery } = parsed as Record<string, unknown>;
+  const { key, sha, deliveredAt } = (delivery ?? {}) as Record<string, unknown>;
+  const delivered: Delivery | null = parseDelivery(key, sha, deliveredAt);
   if (typeof state !== "string" || !AGENT_STATES.includes(state)) return null;
   if (typeof paneJobPid !== "number" || !Number.isFinite(paneJobPid)) return null;
   if (typeof updatedAt !== "string" || Number.isNaN(Date.parse(updatedAt))) return null;
@@ -56,23 +70,56 @@ export function parseAgentStateFile(raw: string): ParsedAgentStateFile | null {
     sessionId: typeof sessionId === "string" ? sessionId : null,
     updatedAt,
     since: typeof since === "string" && !Number.isNaN(Date.parse(since)) ? since : updatedAt,
+    ...(typeof turnStartedAt === "string" && !Number.isNaN(Date.parse(turnStartedAt)) && { turnStartedAt }),
+    ...(delivered !== null && { delivery: delivered }),
   };
 }
 
-// Only children go stalled, on their orchestrator's threshold.
-function needSinceFor(
+// A failed look says nothing: the child is then neither delivered nor in the background.
+async function look<T>(instance: InstanceRecord, read: (() => Promise<T>) | undefined, otherwise: T): Promise<T> {
+  try {
+    return (await read?.()) ?? otherwise;
+  } catch (error) {
+    console.error(`[server] could not check on ${instance.id}: ${(error as Error).name}`);
+    return otherwise;
+  }
+}
+
+// The one rule behind a child's state: waiting, working, delivered, background, stalled, else
+// idle. Only children have one; they go stalled on their orchestrator's threshold.
+async function describe(
   instance: InstanceRecord,
   instances: InstanceRecord[],
-  state: AgentState,
-  since: string,
+  parsed: ParsedAgentStateFile,
+  deps: AgentStateDeps,
   nowMs: number
-): string | undefined {
-  if (state === "waiting") return since;
-  if (state !== "idle") return undefined;
+): Promise<AgentStateEntry> {
+  const entry: AgentStateEntry = { state: parsed.state, updatedAt: parsed.updatedAt };
+  const since: string = parsed.since ?? parsed.updatedAt;
   const config = instances.find((candidate) => candidate.id === instance.parentId)?.orchestrator?.config;
-  if (config === undefined) return undefined;
+  const asChild = (childState: ChildState): Partial<AgentStateEntry> => (config === undefined ? {} : { childState });
+  if (parsed.state === "waiting") return { ...entry, ...asChild("waiting"), needSince: since };
+  if (config === undefined || parsed.state === "working") return { ...entry, ...asChild("working") };
+
+  const turnStartMs: number = Date.parse(parsed.turnStartedAt ?? instance.createdAt);
+  // In a folder shared with another child, a file says nothing about who wrote it.
+  const sharesFolder: boolean = instances.some(
+    (other) => other.id !== instance.id && other.parentId !== undefined && other.locationPath === instance.locationPath
+  );
+  const readFile = sharesFolder ? undefined : deps.readDelivery;
+  const delivery: Delivery | null =
+    parsed.delivery ?? (await look(instance, readFile && (() => readFile(instance, turnStartMs)), null));
+  if (delivery !== null) return { ...entry, childState: "delivered", deliveredAt: delivery.deliveredAt };
+  const background: boolean = await look(
+    instance,
+    deps.readPaneBackground && (() => deps.readPaneBackground!(instance)),
+    false
+  );
+  if (background) return { ...entry, childState: "background" };
+  // Counted from the start of the idle stretch, time spent in the background included.
   const crossedMs: number = Date.parse(since) + config.idleThresholdMinutes * 60_000;
-  return nowMs > crossedMs ? new Date(crossedMs).toISOString() : undefined;
+  if (nowMs <= crossedMs) return { ...entry, childState: "idle" };
+  return { ...entry, childState: "stalled", stalled: true, needSince: new Date(crossedMs).toISOString() };
 }
 
 // A missing file is the normal "no state yet"; anything else is a real fault worth a log line.
@@ -115,13 +162,7 @@ export async function resolveAgentStates(
       if (agent.provider === "claude") parsed = claude;
       else if (agent.provider === "codex" && codex !== null) parsed = await readCodexState(codex, agent.startedAtMs, nowMs);
       if (parsed === null || agent.paneJobPid !== parsed.paneJobPid) return;
-      const needSince: string | undefined = needSinceFor(instance, instances, parsed.state, parsed.since ?? parsed.updatedAt, nowMs);
-      resolved[instance.id] = {
-        state: parsed.state,
-        updatedAt: parsed.updatedAt,
-        ...(needSince !== undefined && { needSince }),
-        ...(needSince !== undefined && parsed.state === "idle" && { stalled: true as const }),
-      };
+      resolved[instance.id] = await describe(instance, instances, parsed, deps, nowMs);
     })
   );
   return resolved;

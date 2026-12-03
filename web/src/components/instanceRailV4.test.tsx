@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Instance } from "../types";
+import type { ChildState, Instance } from "../types";
 import { InstanceRail } from "./InstanceRail";
 
 const BASE: Instance = {
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: (): null => null, setItem: (): void => {} });
 });
 
-function render(extra: { stalledIds?: ReadonlySet<string>; onWorkspaceClick?: () => void } = {}): string {
+function render(extra: { agentStates?: Record<string, ChildState>; onWorkspaceClick?: () => void } = {}): string {
   const noop = (): void => {};
   return renderToStaticMarkup(
     <InstanceRail
@@ -61,10 +61,17 @@ function render(extra: { stalledIds?: ReadonlySet<string>; onWorkspaceClick?: ()
 
 describe("InstanceRail V4", () => {
   it("shows a stalled session as Stalled on a red tint", () => {
-    const markup: string = render({ stalledIds: new Set(["c-1"]) });
+    const markup: string = render({ agentStates: { "c-1": "stalled" } });
     expect(markup).toContain(">Stalled<");
     expect(markup).not.toContain(">Idle<");
     expect(markup).toContain("var(--color-red)_7%");
+  });
+
+  it.each([
+    ["background", "Background"],
+    ["delivered", "Delivered"],
+  ] as const)("shows a %s child by that name", (state, name) => {
+    expect(render({ agentStates: { "c-1": state } })).toContain(`>${name}<`);
   });
 
   it("offers the Workspace row only when it can open something", () => {

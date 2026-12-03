@@ -43,7 +43,7 @@ describe.each(Object.keys(PALETTES) as (keyof typeof PALETTES)[])("%s palette", 
   it("reaches AA for text on every solid surface", () => {
     const block: string = paletteBlock(name);
     const surfaces: string[] = [...["app", "surface", "raised", "raised-2"].map((key) => token(block, key)), TERMINAL[name]];
-    for (const text of ["txt-primary", "txt-bright", "txt-secondary", "txt-body", "diff-added", "diff-removed", "status-warn"]) {
+    for (const text of ["txt-primary", "txt-bright", "txt-secondary", "txt-body", "diff-added", "diff-removed", "status-warn", "status-info"]) {
       for (const surface of surfaces) {
         // Status colors never sit on the terminal.
         if (surface === TERMINAL[name] && !text.startsWith("txt")) continue;
@@ -66,6 +66,22 @@ describe.each(Object.keys(PALETTES) as (keyof typeof PALETTES)[])("%s palette", 
 });
 
 describe("Light and Dark", () => {
+  const blocks: [string, RegExp][] = [
+    ["dark", /@theme static \{([^}]*)\}/],
+    ["light", /:root\.light \{([^}]*)\}/],
+  ];
+
+  it.each(blocks)("keeps every state color AA in %s", (_name, pattern) => {
+    const block: string = css.match(pattern)![1];
+    for (const text of ["txt-secondary", "diff-added", "diff-removed", "status-warn", "status-info"]) {
+      for (const surface of ["app", "surface", "raised", "raised-2"]) {
+        // Light's red and green predate this check and never sit on the column panel.
+        if (surface === "raised-2" && (text === "diff-added" || text === "diff-removed")) continue;
+        expect(contrast(token(block, text), token(block, surface)), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   it("never get a gradient: the surface and card classes only exist under a palette", () => {
     const selectors: string[] = css.split("\n").filter((line) => /\.gradient-(surface|card)/.test(line) && /[{,]\s*$/.test(line));
     expect(selectors.length).toBeGreaterThan(0);

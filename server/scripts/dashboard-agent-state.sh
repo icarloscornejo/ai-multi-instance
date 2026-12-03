@@ -75,24 +75,58 @@ fi
 session_id=$(printf '%s' "$input" | jq -r '(.session_id // "") | if type == "string" then . else "" end' 2>/dev/null)
 tmp_file=$(mktemp "$cache_dir/.state.XXXXXX") || { log_failure "$event_name" "mktemp failed"; tmp_file=""; exit 0; }
 
-# updatedAt moves on every event; since stays while the same session repeats the same state, so
-# it dates when a wait or an idle stretch began.
-previous_since=$(jq -r \
-  --arg state "$action" \
+# What the same session wrote last, or null.
+previous=$(jq -c \
   --arg sessionId "$session_id" \
   --arg paneJobPid "$AI_PANE_JOB_PID" \
-  'if .state == $state and .sessionId == $sessionId and .paneJobPid == ($paneJobPid | tonumber? // null)
-   then .since // "" else "" end' "$state_file" 2>/dev/null)
+  'if .sessionId == $sessionId and .paneJobPid == ($paneJobPid | tonumber? // null) then . else null end' \
+  "$state_file" 2>/dev/null)
+[ -n "$previous" ] || previous=null
+updated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
+# Delivery marker: a whole line of the last message. Only its last two words (key and sha) leave
+# this block. Same default and delivery.json as server/src/childDelivery.ts.
+default_marker='^DONE [A-Z][A-Z0-9]+-[0-9]+ [0-9a-f]{7,40}$'
+delivered_key=""
+delivered_sha=""
+find_marker() {
+  printf '%s' "$input" | jq -r --arg marker "$1" \
+    '(.last_assistant_message // "") | if type != "string" then "" else
+       ([split("\n")[] | sub("\\s+$"; "") | select(test($marker))] | last // "") end' 2>/dev/null
+}
+if [ "$event_name" = "Stop" ]; then
+  marker=$(jq -r '.marker | strings' "$cache_dir/delivery.json" 2>/dev/null)
+  # A broken configured marker makes jq fail: fall back to the default.
+  line=$(find_marker "${marker:-$default_marker}") || line=$(find_marker "$default_marker")
+  read -r -a words <<< "$line"
+  count=${#words[@]}
+  if [ "$count" -ge 2 ] && [[ "${words[count-2]}" =~ ^[A-Z][A-Z0-9]+-[0-9]+$ ]] && [[ "${words[count-1]}" =~ ^[0-9a-f]{7,40}$ ]]; then
+    delivered_key="${words[count-2]}"
+    delivered_sha="${words[count-1]}"
+  fi
+fi
+
+# updatedAt moves on every event; since stays while the same session repeats the same state, so
+# it dates when a wait or an idle stretch began. A turn starts on a prompt or when work begins
+# from idle, never on the answer to a permission; a new turn drops the delivery.
 if jq -n \
   --arg state "$action" \
   --arg sessionId "$session_id" \
   --arg paneJobPid "$AI_PANE_JOB_PID" \
   --arg event "$event_name" \
-  --arg updatedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --arg since "$previous_since" \
-  '{state: $state, sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event, updatedAt: $updatedAt,
-    since: (if $since == "" then $updatedAt else $since end)}' > "$tmp_file" \
+  --arg updatedAt "$updated_at" \
+  --arg key "$delivered_key" \
+  --arg sha "$delivered_sha" \
+  --argjson previous "$previous" \
+  '($event == "UserPromptSubmit" or ($state == "working" and ($previous.state // "idle") == "idle")) as $newTurn
+   | (if $newTurn then $updatedAt else $previous.turnStartedAt end) as $turnStartedAt
+   | (if $key != "" then {key: $key, sha: $sha, deliveredAt: $updatedAt}
+      elif $state == "working" or $event == "SessionStart" then null
+      else $previous.delivery end) as $delivery
+   | {state: $state, sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event, updatedAt: $updatedAt,
+      since: (if $previous.state == $state then $previous.since // $updatedAt else $updatedAt end)}
+     + (if $turnStartedAt then {turnStartedAt: $turnStartedAt} else {} end)
+     + (if $delivery then {delivery: $delivery} else {} end)' > "$tmp_file" \
   && mv "$tmp_file" "$state_file"; then
   tmp_file=""
 else

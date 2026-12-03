@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { AgentState, Instance, PrEventsResponse } from "../types";
+import type { ChildState, Instance, PrEventsResponse } from "../types";
 import { sortByWaiting } from "../agentState";
 import type { Need } from "../needsYou";
 import { btnGhost, btnPrimary } from "../ui";
@@ -10,7 +10,7 @@ import { NeedList } from "./NeedsYou";
 
 interface MobileHomeProps {
   instances: Instance[];
-  agentStates: Record<string, AgentState>;
+  agentStates: Record<string, ChildState>;
   prEvents?: PrEventsResponse;
   onOpenInstance: (instanceId: string) => void;
   onNewInstance: () => void;
@@ -20,7 +20,6 @@ interface MobileHomeProps {
   needCount: number;
   onNeedsClick: () => void;
   onHistoryClick: () => void;
-  stalledIds?: ReadonlySet<string>;
   // The desktop Workspace view: App draws its top bar, and the rail already has History.
   embedded?: boolean;
 }
@@ -55,7 +54,6 @@ export function MobileHome({
   needCount,
   onNeedsClick,
   onHistoryClick,
-  stalledIds,
   embedded = false,
 }: MobileHomeProps) {
   const [longPressedInstance, setLongPressedInstance] = useState<Instance | null>(null);
@@ -76,7 +74,6 @@ export function MobileHome({
       instance={instance}
       subtitle={subtitle}
       agentState={agentStates[instance.id]}
-      stalled={stalledIds?.has(instance.id)}
       prEventsPending={prEvents?.[instance.id]?.pending}
       prEventsProvider={prEvents?.[instance.id]?.provider}
       onOpen={() => onOpenInstance(instance.id)}

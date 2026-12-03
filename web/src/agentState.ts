@@ -1,4 +1,8 @@
-import type { AgentState } from "./types";
+import { createContext } from "react";
+import type { AgentState, ChildState } from "./types";
+
+// The state every chip shows: the server's child state, else the hook's.
+export const ShownStatesContext = createContext<Record<string, ChildState>>({});
 
 const LABELS: Record<AgentState, string> = {
   waiting: "Waiting",
@@ -24,7 +28,7 @@ export function agentStateTone(state: AgentState): string {
 
 // Display order only: callers keep the stored order and never write this result back.
 // Array.prototype.sort is stable, so each group keeps its stored order.
-export function sortByWaiting<T extends { id: string }>(items: T[], states: Record<string, AgentState>): T[] {
+export function sortByWaiting<T extends { id: string }>(items: T[], states: Record<string, ChildState>): T[] {
   const rank = (item: T): number => (states[item.id] === "waiting" ? 0 : 1);
   return [...items].sort((first, second) => rank(first) - rank(second));
 }

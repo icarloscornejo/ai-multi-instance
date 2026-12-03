@@ -13,7 +13,7 @@ const LIST: Instance[] = [BOSS, ...CHILD_IDS.map((id) => instance(id, { parentId
 const STATES: AgentStatesResponse = {
   "working-kid": { state: "working", updatedAt: minutesAgo(1) },
   "waiting-kid": { state: "waiting", updatedAt: minutesAgo(2), needSince: minutesAgo(2) },
-  "stalled-kid": { state: "idle", updatedAt: minutesAgo(20), needSince: minutesAgo(15) },
+  "stalled-kid": { state: "idle", childState: "stalled", updatedAt: minutesAgo(20), needSince: minutesAgo(15) },
   "unknown-kid": { state: "working", updatedAt: minutesAgo(1) },
 };
 const DOER: string[] = ["ac", "plan", "build", "verify", "wrapup"];

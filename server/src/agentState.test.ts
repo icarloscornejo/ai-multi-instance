@@ -202,3 +202,132 @@ describe("resolveAgentStates", () => {
     expect(await resolveAgentStates([], { readState: async () => null, findAgent: async () => ({ kind: "none" }) })).toEqual({});
   });
 });
+
+describe("child states", () => {
+  const SINCE = "2026-11-02T10:00:00Z";
+  const SINCE_MS: number = Date.parse(SINCE);
+  const boss: InstanceRecord = instance("boss0000", {
+    orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 7 } },
+  });
+  const child: InstanceRecord = instance("child111", { parentId: "boss0000" });
+  const delivery = { key: "MI-67", sha: "abc1234", deliveredAt: "2026-11-02T09:59:00.000Z" };
+
+  interface Scene {
+    file?: Record<string, unknown>;
+    background?: boolean;
+    delivered?: boolean;
+    minutes?: number;
+  }
+
+  async function childEntry({ file = {}, background = false, delivered = false, minutes = 1 }: Scene = {}) {
+    const result = await resolveAgentStates(
+      [boss, child],
+      {
+        readState: async (id) => (id === child.id ? stateFile({ state: "idle", since: SINCE, updatedAt: SINCE, ...file }) : null),
+        findAgent: async () => agentOf(4242),
+        readPaneBackground: async () => background,
+        readDelivery: async () => (delivered ? delivery : null),
+      },
+      SINCE_MS + minutes * 60_000
+    );
+    return result[child.id];
+  }
+
+  it.each<[string, Scene, string]>([
+    ["working", { file: { state: "working" } }, "working"],
+    ["waiting", { file: { state: "waiting" } }, "waiting"],
+    ["waiting over everything else", { file: { state: "waiting" }, background: true, delivered: true }, "waiting"],
+    ["working over a delivery and a shell", { file: { state: "working" }, background: true, delivered: true }, "working"],
+    ["delivered over a shell", { background: true, delivered: true, minutes: 60 }, "delivered"],
+    ["idle with a shell", { background: true }, "background"],
+    ["a shell past the threshold", { background: true, minutes: 60 }, "background"],
+    ["idle under the threshold", { minutes: 9 }, "idle"],
+    ["idle past the threshold", { minutes: 11 }, "stalled"],
+    ["delivery recorded by the hook", { file: { delivery }, minutes: 60 }, "delivered"],
+  ])("reports %s", async (_name, scene, expected) => {
+    expect((await childEntry(scene))?.childState).toBe(expected);
+  });
+
+  it("gives a delivered child its delivery time and nothing that asks for the person", async () => {
+    const entry = await childEntry({ delivered: true, minutes: 60 });
+    expect(entry).toMatchObject({ state: "idle", deliveredAt: delivery.deliveredAt });
+    expect(entry?.needSince).toBeUndefined();
+  });
+
+  it("asks for the person only when waiting or stalled", async () => {
+    expect((await childEntry({ background: true, minutes: 60 }))?.needSince).toBeUndefined();
+    expect((await childEntry({ minutes: 11 }))?.needSince).toBe("2026-11-02T10:10:00.000Z");
+    expect((await childEntry({ file: { state: "waiting" } }))?.needSince).toBe(SINCE);
+  });
+
+  it("only looks at the pane and the delivery of an idle child", async () => {
+    const readPaneBackground = vi.fn(async () => false);
+    const readDelivery = vi.fn(async () => null);
+    await resolveAgentStates([boss, child], {
+      readState: async (id) => (id === child.id ? stateFile({ state: "working" }) : null),
+      findAgent: async () => agentOf(4242),
+      readPaneBackground,
+      readDelivery,
+    });
+    expect(readPaneBackground).not.toHaveBeenCalled();
+    expect(readDelivery).not.toHaveBeenCalled();
+  });
+
+  it("looks for a delivery file written since the turn began", async () => {
+    const readDelivery = vi.fn(async (_instance: InstanceRecord, _sinceMs: number) => null);
+    await resolveAgentStates([boss, child], {
+      readState: async (id) => (id === child.id ? stateFile({ state: "idle", turnStartedAt: SINCE }) : null),
+      findAgent: async () => agentOf(4242),
+      readDelivery,
+    });
+    expect(readDelivery).toHaveBeenCalledWith(expect.objectContaining({ id: child.id }), SINCE_MS);
+  });
+
+  it("keeps the others when one pane or file read fails", async () => {
+    const failing = async (): Promise<never> => {
+      throw new Error("gone");
+    };
+    const result = await resolveAgentStates(
+      [boss, child],
+      {
+        readState: async (id) => (id === child.id ? stateFile({ state: "idle", since: SINCE }) : null),
+        findAgent: async () => agentOf(4242),
+        readPaneBackground: failing,
+        readDelivery: failing,
+      },
+      SINCE_MS + 60_000
+    );
+    expect(result[child.id]?.childState).toBe("idle");
+  });
+
+  it("reads no delivery file in a folder two children share", async () => {
+    const readDelivery = vi.fn(async () => delivery);
+    const result = await resolveAgentStates([boss, child, instance("child222", { parentId: boss.id })], {
+      readState: async (id) => (id === child.id ? stateFile({ state: "idle" }) : null),
+      findAgent: async () => agentOf(4242),
+      readDelivery,
+    });
+    expect(result[child.id]?.deliveredAt).toBeUndefined();
+    expect(readDelivery).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a bad sha", { delivery: { ...delivery, sha: "rm -rf" } }],
+    ["a bad key", { delivery: { ...delivery, key: "x" } }],
+    ["a non-object", { delivery: "DONE" }],
+    ["a bad turn start", { turnStartedAt: "soon" }],
+  ])("drops %s from the state file", (_name, extra) => {
+    const parsed = parseAgentStateFile(stateFile(extra));
+    expect(parsed).not.toBeNull();
+    expect(parsed).not.toHaveProperty("delivery");
+    expect(parsed).not.toHaveProperty("turnStartedAt");
+  });
+
+  it("gives no child state to a session without its orchestrator in the list", async () => {
+    const result = await resolveAgentStates([instance("aaaa1111")], {
+      readState: async () => stateFile(),
+      findAgent: async () => agentOf(4242),
+    });
+    expect(result.aaaa1111.childState).toBeUndefined();
+  });
+});

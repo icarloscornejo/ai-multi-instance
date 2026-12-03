@@ -251,8 +251,8 @@ describe("mi child create", () => {
 
 describe("mi child list", () => {
   const children = [
-    { id: "a1", label: "MI-17", locationPath: "/r", branch: "MI-17-x", tag: { label: "MI-17", link: "https://e.com" }, createdAt: "t", session: "present", state: "idle", needSince: "2026-01-01T00:10:00.000Z", stalled: true },
-    { id: "b2", label: "other", locationPath: "/r", branch: null, tag: null, createdAt: "t", session: "absent", state: "unknown", needSince: null, stalled: false },
+    { id: "a1", label: "MI-17", locationPath: "/r", branch: "MI-17-x", tag: { label: "MI-17", link: "https://e.com" }, createdAt: "t", session: "present", state: "stalled", needSince: "2026-01-01T00:10:00.000Z", stalled: true, deliveredAt: null },
+    { id: "b2", label: "other", locationPath: "/r", branch: null, tag: null, createdAt: "t", session: "absent", state: "delivered", needSince: null, stalled: false, deliveredAt: "2026-01-01T00:20:00.000Z" },
   ];
 
   it("prints aligned columns with a dash for a missing branch or tag", async () => {
@@ -260,9 +260,9 @@ describe("mi child list", () => {
     const result = await runMi(["child", "list"]);
     expect(requests[0]).toMatchObject({ method: "GET", url: "/api/orchestrator/children", authorization: `Bearer ${TOKEN}` });
     const lines: string[] = result.stdout.trim().split("\n");
-    expect(lines[0].split(/\s+/)).toEqual(["ID", "LABEL", "BRANCH", "STATE", "STALLED", "SESSION", "TAG"]);
-    expect(lines[1].split(/\s+/)).toEqual(["a1", "MI-17", "MI-17-x", "idle", "yes", "present", "MI-17"]);
-    expect(lines[2].split(/\s+/)).toEqual(["b2", "other", "-", "unknown", "-", "absent", "-"]);
+    expect(lines[0].split(/\s+/)).toEqual(["ID", "LABEL", "BRANCH", "STATE", "STALLED", "DELIVERED", "SESSION", "TAG"]);
+    expect(lines[1].split(/\s+/)).toEqual(["a1", "MI-17", "MI-17-x", "stalled", "yes", "-", "present", "MI-17"]);
+    expect(lines[2].split(/\s+/)).toEqual(["b2", "other", "-", "delivered", "-", "2026-01-01T00:20:00.000Z", "absent", "-"]);
   });
 
   it("prints the raw array with --json", async () => {

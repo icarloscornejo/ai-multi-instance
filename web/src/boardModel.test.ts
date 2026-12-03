@@ -39,7 +39,7 @@ const sources = (extra: Partial<BoardSources> = {}): BoardSources => ({
   ],
   entries: {
     "idle-kid": { state: "idle", updatedAt: "2026-11-02T10:00:00Z" },
-    "stalled-kid": { state: "idle", updatedAt: "2026-11-02T09:00:00Z", needSince: "2026-11-02T09:10:00Z" },
+    "stalled-kid": { state: "idle", childState: "stalled", updatedAt: "2026-11-02T09:00:00Z", needSince: "2026-11-02T09:10:00Z" },
     "busy-kid": { state: "working", updatedAt: "2026-11-02T10:00:00Z" },
     "asking-kid": { state: "waiting", updatedAt: "2026-11-02T10:00:00Z", needSince: "2026-11-02T10:00:00Z" },
     stranger: { state: "working", updatedAt: "2026-11-02T10:00:00Z" },
@@ -188,20 +188,24 @@ describe("card links", () => {
 describe("buildColumns", () => {
   const cards = buildCards(sources({ history: [record({})] }));
 
-  it("orders the columns, puts stalled with waiting and shows No status only when needed", () => {
+  const FIVE: string[] = ["Waiting", "Stalled", "Working", "Background", "Delivered"];
+
+  it("has a column per state, with Idle and No status only when needed", () => {
     const columns = buildColumns(cards, ALL);
-    expect(columns.map((column) => column.title)).toEqual(["Waiting / Stalled", "Working", "Idle", "No status", "Completed today"]);
-    expect(titles(columns[0].cards)).toEqual(["ABC-1", "asking-kid"]);
-    expect(titles(columns[2].cards)).toEqual(["idle-kid"]);
-    const without = buildColumns(cards.filter((card) => card.status !== "none"), { ...ALL, hasJira: true });
-    expect(without.map((column) => column.title)).toEqual(["Queued", "Waiting / Stalled", "Working", "Idle", "Completed today"]);
-    expect(without.map((column) => column.queue === true)).toEqual([true, false, false, false, false]);
+    expect(columns.map((column) => column.title)).toEqual([...FIVE, "Idle", "No status", "Completed today"]);
+    expect(columns.slice(0, 5).map((column) => column.status)).toEqual(["waiting", "stalled", "working", "background", "delivered"]);
+    expect(titles(columns[0].cards)).toEqual(["asking-kid"]);
+    expect(titles(columns[1].cards)).toEqual(["ABC-1"]);
+    expect(titles(columns[5].cards)).toEqual(["idle-kid"]);
+    const without = buildColumns(cards.filter((card) => !["none", "idle"].includes(card.status)), { ...ALL, hasJira: true });
+    expect(without.map((column) => column.title)).toEqual(["Queued", ...FIVE, "Completed today"]);
+    expect(without[0].queue).toBe(true);
   });
 
   it("searches title, name and repo and filters by repository, keeping the columns", () => {
     const found = buildColumns(cards, { ...ALL, search: "API" });
     expect(found.flatMap((column) => titles(column.cards))).toEqual(["busy-kid"]);
-    expect(found.map((column) => column.title)).toContain("Waiting / Stalled");
+    expect(found.map((column) => column.title)).toContain("Delivered");
     expect(buildColumns(cards, { ...ALL, search: "stalled-kid" }).flatMap((column) => titles(column.cards))).toEqual(["ABC-1"]);
     expect(buildColumns(cards, { ...ALL, repo: "legacy" }).flatMap((column) => titles(column.cards))).toEqual(["old-child"]);
   });
@@ -241,7 +245,11 @@ describe("side panel helpers", () => {
 
   it("reads the card status from the agent state", () => {
     expect(cardStatus(undefined)).toBe("none");
-    expect(cardStatus({ state: "idle", updatedAt: "x", needSince: "x" })).toBe("stalled");
+    // The server decides; the web never works it out from needSince again.
+    expect(cardStatus({ state: "idle", updatedAt: "x", needSince: "x" })).toBe("idle");
+    for (const childState of ["stalled", "background", "delivered"] as const) {
+      expect(cardStatus({ state: "idle", childState, updatedAt: "x" })).toBe(childState);
+    }
     expect(cardStatus({ state: "working", updatedAt: "x" })).toBe("working");
   });
 });

@@ -15,7 +15,7 @@ const LIST: Instance[] = [
 const NEEDS: AgentStatesResponse = {
   "plain-one": { state: "working", updatedAt: FIXED_ISO },
   "waiting-solo": { state: "waiting", updatedAt: FIXED_ISO, needSince: minutesAgo(3) },
-  "stalled-child": { state: "idle", updatedAt: FIXED_ISO, needSince: minutesAgo(12) },
+  "stalled-child": { state: "idle", childState: "stalled", updatedAt: FIXED_ISO, needSince: minutesAgo(12) },
 };
 
 async function openApp(page: Page, width = 1440, states: AgentStatesResponse = NEEDS): Promise<{ sent: string[]; stub: SocketStub }> {

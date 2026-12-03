@@ -1,8 +1,8 @@
 import { formatCompactNumber, PROVIDER_LABELS } from "./liveStatusFormatting";
 import { formatUsage, repoName, scopeRecords } from "./history";
-import type { AgentStatesResponse, HistoryRecord, Instance, LiveStatus, SessionData } from "./types";
+import type { AgentStatesResponse, ChildState, HistoryRecord, Instance, LiveStatus, SessionData } from "./types";
 
-export type CardStatus = "working" | "waiting" | "idle" | "stalled" | "none" | "completed";
+export type CardStatus = ChildState | "none" | "completed";
 
 export interface BoardCard {
   key: string;
@@ -51,6 +51,8 @@ export interface BoardColumn {
   cards: BoardCard[];
   // The queue: its rows come from ticketQueueModel, not from cards.
   queue?: boolean;
+  // Set on a state column, to color its header.
+  status?: ChildState;
 }
 
 export const STATUS_WORDS: Record<CardStatus, string> = {
@@ -58,6 +60,8 @@ export const STATUS_WORDS: Record<CardStatus, string> = {
   waiting: "waiting",
   idle: "idle",
   stalled: "stalled",
+  delivered: "delivered",
+  background: "background",
   none: "no status",
   completed: "completed",
 };
@@ -69,8 +73,8 @@ const subtitle = (...parts: (string | null)[]): string => parts.filter((part) =>
 // It becomes an href, so only http and https get through.
 const issueLink = (link: string | undefined): string | null => (link !== undefined && /^https?:\/\//i.test(link) ? link : null);
 
-export const cardStatus =(entry: AgentStatesResponse[string] | undefined): CardStatus =>
-  entry === undefined ? "none" : entry.state === "idle" && entry.needSince !== undefined ? "stalled" : entry.state;
+export const cardStatus = (entry: AgentStatesResponse[string] | undefined): CardStatus =>
+  entry === undefined ? "none" : (entry.childState ?? entry.state);
 
 // The next or previous sibling in list order, wrapping; the same id when there is none.
 export function adjacentChild(instances: Instance[], childId: string, step: 1 | -1): string {
@@ -179,9 +183,14 @@ export function buildColumns(cards: BoardCard[], { search, repo, group, hasJira 
   }
   return [
     ...queued,
-    { title: "Waiting / Stalled", cards: withStatus("waiting", "stalled") },
-    { title: "Working", cards: withStatus("working") },
-    { title: "Idle", cards: withStatus("idle") },
+    // Attention first.
+    ...(["waiting", "stalled", "working", "background", "delivered"] as const).map((status) => ({
+      title: status.charAt(0).toUpperCase() + status.slice(1),
+      status,
+      cards: withStatus(status),
+    })),
+    // Idle under the threshold is none of the five.
+    ...(cards.some((card) => card.status === "idle") ? [{ title: "Idle", status: "idle" as const, cards: withStatus("idle") }] : []),
     // Codex, Cursor or no agent report no state; they must not disappear from the board.
     ...(cards.some((card) => card.status === "none") ? [{ title: "No status", cards: withStatus("none") }] : []),
     completed,

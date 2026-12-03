@@ -58,6 +58,7 @@ async function openApp(page: Page, { children = 5, jira = false, stopped = false
       state: kind === 0 ? "waiting" : kind === 1 ? "working" : "idle",
       updatedAt: minutesAgo(5),
       ...((kind === 0 || kind === 3) && { needSince: minutesAgo(3 + index) }),
+      ...(kind === 3 && { childState: "stalled" as const }),
     };
   });
   await page.route(
@@ -122,9 +123,10 @@ test("5 children: counts, attention, columns, search, filter and inspector", asy
   const attention = board(page).getByRole("region", { name: "Needs your attention" });
   await expect(attention.getByRole("listitem")).toHaveCount(2);
   await expect(attention.getByRole("listitem").first()).toContainText("child-4");
-  for (const name of ["Waiting / Stalled", "Working", "Idle", "No status", "Completed today"]) await expect(column(page, name)).toBeVisible();
+  for (const name of ["Waiting", "Stalled", "Working", "Background", "Delivered", "Idle", "No status", "Completed today"])
+    await expect(column(page, name)).toBeVisible();
   await expect(column(page, "Queued")).toHaveCount(0);
-  await expect(column(page, "Waiting / Stalled")).toContainText("Stalled");
+  await expect(column(page, "Stalled").locator("[data-board-card]")).toHaveCount(1);
   await expect(column(page, "Completed today")).toContainText("Closed");
   await expect(column(page, "Completed today")).toContainText("$0.75");
   await expect(column(page, "Working")).toContainText("$1.32");

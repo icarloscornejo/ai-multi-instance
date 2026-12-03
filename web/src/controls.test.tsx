@@ -58,7 +58,7 @@ describe("V4 base controls", () => {
     expect(waiting).toContain(">Waiting<");
     expect(waiting).toContain("font-[750]");
     expect(renderToStaticMarkup(<StatusLabel kind="stopped" />)).toContain("font-[650]");
-    expect(renderToStaticMarkup(<StatusLabel kind="working" showDot />)).toContain("bg-ink");
+    expect(renderToStaticMarkup(<StatusLabel kind="working" showDot />)).toContain("bg-current");
     expect(renderToStaticMarkup(<StatusLabel kind="idle" showDot />)).toContain("border-current");
   });
 

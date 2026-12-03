@@ -54,10 +54,19 @@ export function segmentedButtonClassName(selected: boolean): string {
     : `${base} bg-transparent font-normal text-txt-secondary hover:text-txt-bright`;
 }
 
-export type StatusKind = "waiting" | "stalled" | "failed" | "stopped" | "completed" | "working" | "idle";
+export type StatusKind =
+  | "waiting"
+  | "stalled"
+  | "failed"
+  | "stopped"
+  | "completed"
+  | "delivered"
+  | "working"
+  | "background"
+  | "idle";
 
-// Color solo para lo que pide atencion o termino: waiting ambar, stalled/failed/stopped rojo,
-// completed verde. Todo lo demas queda neutro.
+// Waiting ambar, stalled/failed/stopped rojo, completed/delivered verde, working azul suave.
+// Background (gris) e idle quedan neutros; el punto lleno o hueco los separa.
 export function statusTone(kind: StatusKind): string {
   switch (kind) {
     case "waiting":
@@ -67,7 +76,10 @@ export function statusTone(kind: StatusKind): string {
     case "stopped":
       return "text-diff-removed";
     case "completed":
+    case "delivered":
       return "text-diff-added";
+    case "working":
+      return "text-status-info";
     default:
       return "text-txt-secondary";
   }

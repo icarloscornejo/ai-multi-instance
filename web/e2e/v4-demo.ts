@@ -103,7 +103,8 @@ export const DEMO_AGENT_STATES: AgentStatesResponse = Object.fromEntries(
         : stalled
           ? minutesAgo(session.sinceMinutes - IDLE_THRESHOLD_MINUTES)
           : undefined;
-    return [session.id, { state: session.state, updatedAt: minutesAgo(session.sinceMinutes), needSince }];
+    const childState = stalled ? ("stalled" as const) : undefined;
+    return [session.id, { state: session.state, updatedAt: minutesAgo(session.sinceMinutes), needSince, childState }];
   }),
 );
 

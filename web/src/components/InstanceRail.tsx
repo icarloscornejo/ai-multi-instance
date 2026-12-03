@@ -23,7 +23,7 @@ import {
 } from "@dnd-kit/sortable";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
-import type { AgentState, Instance, PrEventsResponse, UpdateStatus } from "../types";
+import type { ChildState, Instance, PrEventsResponse, UpdateStatus } from "../types";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
 import { sortByWaiting } from "../agentState";
 import { THEME_LABELS, nextThemePreference, type Theme, type ThemePreference } from "../theme";
@@ -50,7 +50,7 @@ const MAX_RAIL_WIDTH = 440;
 interface InstanceRailProps {
   instances: Instance[];
   activeInstanceId: string | null;
-  agentStates: Record<string, AgentState>;
+  agentStates: Record<string, ChildState>;
   prEvents?: PrEventsResponse;
   updateStatus: UpdateStatus | null;
   updateRequired: boolean;
@@ -77,18 +77,15 @@ interface InstanceRailProps {
   onToggleNeeds: () => void;
   historyOpen: boolean;
   onToggleHistory: () => void;
-  // Sessions idle past their orchestrator's threshold, drawn as Stalled.
-  stalledIds?: ReadonlySet<string>;
   // The Workspace row only exists once there is a view for it to open.
   onWorkspaceClick?: () => void;
   workspaceOpen?: boolean;
 }
 
 interface RailRowProps {
-  isStalled: boolean;
   instance: Instance;
   isActive: boolean;
-  agentState: AgentState | undefined;
+  agentState: ChildState | undefined;
   prEventsPending: number | undefined;
   prEventsProvider?: "gitlab";
   isEditing: boolean;
@@ -126,7 +123,6 @@ function RailRow({
   onCancelEditing,
   onCloseRequest,
   keyboard,
-  isStalled,
 }: RailRowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: instance.id,
@@ -166,7 +162,7 @@ function RailRow({
       {...(isEditing ? {} : listeners)}
       onClick={() => onSelect(instance.id)}
       onDoubleClick={startEditing}
-      className={`group relative flex h-[37px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border px-[9px] text-[13px] ${rowTone(isActive, isStalled ? "stalled" : agentState)} ${isDragging ? "z-10 opacity-80" : ""}`}
+      className={`group relative flex h-[37px] w-full shrink-0 items-center gap-[8px] rounded-[9px] border px-[9px] text-[13px] ${rowTone(isActive, agentState)} ${isDragging ? "z-10 opacity-80" : ""}`}
     >
       {isEditing ? (
         <input
@@ -203,7 +199,7 @@ function RailRow({
             {instance.label}
           </span>
           <PrBadge pending={prEventsPending} provider={prEventsProvider} />
-          {(isStalled || agentState !== undefined) && <RailStatus kind={isStalled ? "stalled" : agentState} />}
+          {agentState !== undefined && <RailStatus kind={agentState} />}
         </button>
       )}
       {!isEditing && <CloseButton onClose={() => onCloseRequest(instance)} />}
@@ -213,7 +209,7 @@ function RailRow({
 
 const renameTitle = (name: string): string => `${name} (double-click to rename)`;
 
-function rowTone(isActive: boolean, kind: AgentState | "stalled" | undefined): string {
+function rowTone(isActive: boolean, kind: ChildState | undefined): string {
   const base: string = isActive ? "border-line font-[650]" : "border-transparent";
   // Opaque tints mixed over the panel, as in the V4. The active row keeps its own fill.
   const fill: string = isActive
@@ -294,7 +290,6 @@ function CloseButton({ onClose }: { onClose: () => void }) {
 // Orchestrator and child rows: never draggable, so they select through a native button.
 function GroupRow({
   isChild,
-  isStalled,
   trailing,
   closeButton,
   name,
@@ -317,13 +312,12 @@ function GroupRow({
   onRenameKey: () => void;
   onEditorKey: RowKeyboard["onEditorKey"];
   isChild: boolean;
-  isStalled: boolean;
   trailing: ReactNode;
   closeButton?: ReactNode;
   name: string;
   fullName: string;
   isActive: boolean;
-  agentState: AgentState | undefined;
+  agentState: ChildState | undefined;
   isEditing: boolean;
   draftLabel: string;
   editInputRef: RefObject<HTMLInputElement>;
@@ -339,7 +333,7 @@ function GroupRow({
       data-rail-child={isChild ? "" : undefined}
       className={`group flex min-w-0 shrink-0 items-center gap-[8px] rounded-[9px] border pr-[9px] ${
         isChild ? "h-[32px] w-full text-[12px]" : "h-[37px] flex-1 text-[13px]"
-      } ${rowTone(isActive, isStalled ? "stalled" : agentState)}`}
+      } ${rowTone(isActive, agentState)}`}
     >
       {isEditing ? (
         <input
@@ -381,7 +375,7 @@ function GroupRow({
   );
 }
 
-function RailStatus({ kind, isChild = false }: { kind: AgentState | "stalled" | undefined; isChild?: boolean }) {
+function RailStatus({ kind, isChild = false }: { kind: ChildState | undefined; isChild?: boolean }) {
   const size: string = isChild ? "text-[10px] [&>span]:text-[10px]" : "text-[11px]";
   return (
     <span className={`flex shrink-0 ${size}`}>
@@ -431,7 +425,6 @@ export function InstanceRail({
   onToggleNeeds,
   historyOpen,
   onToggleHistory,
-  stalledIds,
   onWorkspaceClick,
   workspaceOpen = false,
 }: InstanceRailProps) {
@@ -614,7 +607,6 @@ export function InstanceRail({
   const groupRowProps = (instance: Instance) => ({
     isActive: instance.id === activeInstanceId,
     agentState: agentStates[instance.id],
-    isStalled: stalledIds?.has(instance.id) === true,
     isEditing: editingInstanceId === instance.id,
     draftLabel,
     editInputRef,
@@ -672,7 +664,7 @@ export function InstanceRail({
               trailing={
                 <>
                   {prBadge(child)}
-                  <RailStatus kind={stalledIds?.has(child.id) ? "stalled" : agentStates[child.id]} isChild />
+                  <RailStatus kind={agentStates[child.id]} isChild />
                 </>
               }
               closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}
@@ -751,7 +743,6 @@ export function InstanceRail({
                 instance={instance}
                 isActive={instance.id === activeInstanceId}
                 agentState={agentStates[instance.id]}
-                isStalled={stalledIds?.has(instance.id) === true}
                 prEventsPending={prEvents?.[instance.id]?.pending}
                 prEventsProvider={prEvents?.[instance.id]?.provider}
                 isEditing={editingInstanceId === instance.id}

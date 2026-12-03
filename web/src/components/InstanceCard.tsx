@@ -1,5 +1,5 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
-import type { AgentState, Instance } from "../types";
+import type { ChildState, Instance } from "../types";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
 import { worktreeLabel } from "../worktreeLabel";
 import { StatusLabel } from "./primitives";
@@ -51,9 +51,7 @@ export function LineIcon({ children }: { children: React.ReactNode }) {
 
 interface InstanceCardProps {
   instance: Instance;
-  agentState?: AgentState;
-  // Idle past its orchestrator's threshold: shown instead of the hook's state.
-  stalled?: boolean;
+  agentState?: ChildState;
   // Replaces the "provider · repo" line (the orchestrator's child summary).
   subtitle?: string;
   prEventsPending?: number;
@@ -62,7 +60,7 @@ interface InstanceCardProps {
   onLongPress: () => void;
 }
 
-export function InstanceCard({ instance, agentState, stalled,subtitle, prEventsPending, prEventsProvider, onOpen, onLongPress }: InstanceCardProps) {
+export function InstanceCard({ instance, agentState, subtitle, prEventsPending, prEventsProvider, onOpen, onLongPress }: InstanceCardProps) {
   // A worktree's own folder is named after the session, so the source repo is the useful name.
   const repo: string = worktreeLabel(instance)?.sourceName ?? instance.locationPath.split("/").filter(Boolean).pop() ?? instance.locationPath;
   const prBadge: string | null = prEventsBadgeText(prEventsPending);
@@ -125,7 +123,7 @@ export function InstanceCard({ instance, agentState, stalled,subtitle, prEventsP
           PR {prBadge}
         </span>
       )}
-      {(stalled || agentState !== undefined) && <StatusLabel kind={stalled ? "stalled" : agentState!} showDot />}
+      {agentState !== undefined && <StatusLabel kind={agentState} showDot />}
       <LineIcon>
         <path d="m9 6 6 6-6 6" />
       </LineIcon>

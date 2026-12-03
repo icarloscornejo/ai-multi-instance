@@ -294,3 +294,84 @@ describe("agent state hook script: never blocks or breaks the agent", () => {
     expect(fileMode & 0o077).toBe(0);
   });
 });
+
+describe("agent state hook script: delivery marker", () => {
+  const MARKER = "DONE MI-67 abc1234";
+  const send = (payload: Record<string, unknown>) => runHook(JSON.stringify({ session_id: "s", ...payload }));
+  const stop = (message: unknown) => send({ hook_event_name: "Stop", last_assistant_message: message });
+
+  it.each([
+    ["alone", MARKER],
+    ["on its own line mid-message", `Finished.\n${MARKER}\nAnything else?`],
+    ["with trailing spaces", `${MARKER}  \n`],
+  ])("stores only key, sha and time for a marker %s", async (_name, message) => {
+    stop(message);
+
+    const written = await readState();
+    expect(written?.delivery).toEqual({ key: "MI-67", sha: "abc1234", deliveredAt: written?.updatedAt });
+    expect(await fs.readFile(stateFile(), "utf8")).not.toContain("Finished");
+  });
+
+  it.each([
+    ["no marker", "All finished."],
+    ["a marker inside a sentence", `I wrote ${MARKER} to the file`],
+    ["a bad sha", "DONE MI-67 nothex!"],
+    ["a non-string message", { text: MARKER }],
+  ])("stores no delivery for %s", async (_name, message) => {
+    const { status } = stop(message);
+
+    expect(status).toBe(0);
+    expect(await readState()).toMatchObject({ state: "idle" });
+    expect(await readState()).not.toHaveProperty("delivery");
+  });
+
+  it("writes nothing for a malformed payload", async () => {
+    const { status } = runHook(`{"hook_event_name":"Stop","last_assistant_message":"${MARKER}`);
+
+    expect(status).toBe(0);
+    expect(await readState()).toBeNull();
+  });
+
+  it("keeps the delivery through an idle prompt and clears it on a new turn", async () => {
+    stop(MARKER);
+    send({ hook_event_name: "Notification", notification_type: "idle_prompt" });
+    expect(await readState()).toHaveProperty("delivery.sha", "abc1234");
+
+    send({ hook_event_name: "UserPromptSubmit" });
+    expect(await readState()).not.toHaveProperty("delivery");
+    expect(await readState()).toHaveProperty("turnStartedAt");
+  });
+
+  it.each([
+    ["a tool run from idle", { hook_event_name: "PostToolUse" }],
+    ["a new session start", { hook_event_name: "SessionStart", source: "clear" }],
+  ])("clears the delivery on %s", async (_name, event) => {
+    stop(MARKER);
+    send(event);
+
+    expect(await readState()).not.toHaveProperty("delivery");
+  });
+
+  it("keeps the turn start across a permission answer", async () => {
+    send({ hook_event_name: "UserPromptSubmit" });
+    const started = (await readState())?.turnStartedAt;
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    send({ hook_event_name: "PermissionRequest" });
+    send({ hook_event_name: "PostToolUse" });
+
+    expect((await readState())?.turnStartedAt).toBe(started);
+  });
+
+  it("uses a configured marker and survives a broken one", async () => {
+    await fs.mkdir(cacheDirectory(), { recursive: true });
+    const config = path.join(cacheDirectory(), "delivery.json");
+    await fs.writeFile(config, JSON.stringify({ marker: "^SHIPPED [A-Z]+-[0-9]+ [0-9a-f]+$" }));
+    stop("SHIPPED AB-1 deadbee");
+    expect(await readState()).toHaveProperty("delivery.key", "AB-1");
+
+    await fs.writeFile(config, JSON.stringify({ marker: "(" }));
+    send({ hook_event_name: "UserPromptSubmit" });
+    stop(MARKER);
+    expect(await readState()).toHaveProperty("delivery.key", "MI-67");
+  });
+});

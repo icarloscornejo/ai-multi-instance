@@ -158,7 +158,7 @@ export async function readCodexState(
     if (!turn.open) {
       // A resumed session is idle since this process opened it, not since the old turn ended.
       const since: string = new Date(Math.max(Date.parse(turn.changedAt), startedAtMs)).toISOString();
-      return { ...base, state: "idle", since };
+      return { ...base, state: "idle", since, turnStartedAt: turn.startedAt };
     }
     // A turn left open by an earlier process says nothing about this one.
     if (Date.parse(updatedAt) < startedAtMs) return null;

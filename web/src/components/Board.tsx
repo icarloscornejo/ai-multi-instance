@@ -14,8 +14,8 @@ import { scopeRecords } from "../history";
 import { useBoardData, useTicketQueue } from "../hooks/useBoardData";
 import { formatWaited, type Need } from "../needsYou";
 import { queueStatus, type QueueRow, type QueueStatus } from "../ticketQueueModel";
-import type { AgentStatesResponse, Instance, LiveStatus } from "../types";
-import { inputClassName, type StatusKind } from "../ui";
+import type { AgentStatesResponse, ChildState, Instance, LiveStatus } from "../types";
+import { inputClassName, statusTone, type StatusKind } from "../ui";
 import { GradientEffect } from "./GradientEffect";
 import { NeedList } from "./NeedsYou";
 import { Button, SegmentedControl, StatusLabel } from "./primitives";
@@ -201,7 +201,19 @@ function QueueTask({ row, layout }: { row: QueueRow; layout: Layout }) {
   );
 }
 
-function Group({ title, count, layout, children }: { title: string; count: number | null; layout: Layout; children: ReactNode }) {
+function Group({
+  title,
+  status,
+  count,
+  layout,
+  children,
+}: {
+  title: string;
+  status?: ChildState;
+  count: number | null;
+  layout: Layout;
+  children: ReactNode;
+}) {
   const panel =
     layout === "board"
       ? "md:min-h-[52px] md:gap-[6px] md:rounded-[13px] md:bg-panel3 md:p-[5px]"
@@ -209,7 +221,12 @@ function Group({ title, count, layout, children }: { title: string; count: numbe
   return (
     <section aria-label={title} className="min-w-0">
       <div className="mb-[8px] flex items-center gap-[8px] px-[2px]">
-        <h3 className="text-[12px] font-[650] text-txt-bright">{title}</h3>
+        <h3 className={`flex items-center gap-[6px] text-[12px] font-[650] ${status === undefined ? "text-txt-bright" : statusTone(status)}`}>
+          {status !== undefined && (
+            <span aria-hidden="true" className={`h-[6px] w-[6px] rounded-full ${status === "idle" ? "border border-current" : "bg-current"}`} />
+          )}
+          {title}
+        </h3>
         {count !== null && <span className={COUNT}>{count}</span>}
       </div>
       <div className={`flex flex-col gap-[7px] ${panel}`}>{children}</div>
@@ -477,7 +494,7 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
           className={`flex flex-col gap-[16px] ${layout === "board" ? "p-[2px_2px_10px] md:grid md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] md:items-start md:gap-[10px] md:overflow-x-auto" : ""}`}
         >
           {columns.map((column) => (
-            <Group key={column.title} title={column.title} layout={layout} count={column.queue ? queue.count : column.cards.length}>
+            <Group key={column.title} title={column.title} status={column.status} layout={layout} count={column.queue ? queue.count : column.cards.length}>
               {column.queue ? (
                 <>
                   <QueueErrors errors={queue.errors} />

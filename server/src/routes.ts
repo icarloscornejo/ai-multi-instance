@@ -70,6 +70,8 @@ import {
 } from "./liveStatus";
 import type { PaneAgent } from "./paneAgent";
 import { probePaneAgent, readAgentStateFile, resolveAgentStates } from "./agentState";
+import { readDeliveryFile } from "./childDelivery";
+import { readPaneBackground } from "./paneBackground";
 import { readCodexSnapshot } from "./codexState";
 import { getPrEventsStatus } from "./prEventsPoller";
 import { isValidGitlabHost, isValidTokenEnvName, normalizeGitlabHostKey } from "./prEventsGitlab";
@@ -1252,6 +1254,13 @@ apiRouter.get(
 apiRouter.get("/ticket-queue", wrapAsync(ticketQueueHandler(loadQueueFromEnvironment)));
 
 // Read-only, behind requireAuth (the phone reads it over the tunnel) or a local conductor token.
+// What tells a delivered or busy-in-background child apart from an idle one. A child's
+// locationPath is its own worktree.
+const childLooks = {
+  readPaneBackground,
+  readDelivery: (instance: InstanceRecord, sinceMs: number) => readDeliveryFile(instance.locationPath, sinceMs),
+};
+
 // State is written by the hook script straight to disk, so no route accepts it.
 apiRouter.get(
   "/instances/agent-states",
@@ -1264,7 +1273,7 @@ apiRouter.get(
     const caller = response.locals.orchestrator as InstanceRecord | undefined;
     const instances: InstanceRecord[] =
       caller === undefined ? state.instances : state.instances.filter((instance) => instance.id === caller.id || instance.parentId === caller.id);
-    const states = await resolveAgentStates(instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent });
+    const states = await resolveAgentStates(instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent, ...childLooks });
     if (caller !== undefined) delete states[caller.id];
     response.json(states);
   })
@@ -2402,11 +2411,12 @@ apiRouter.get(
   wrapAsync(async (_request, response) => {
     const parent = response.locals.orchestrator as InstanceRecord;
     const children: InstanceRecord[] = (await loadState()).instances.filter((instance) => instance.parentId === parent.id);
-    // The parent goes in too: a child stalls on its orchestrator's threshold.
+    // The parent goes in too: only a child resolved with it has a child state.
     const states = await resolveAgentStates([parent, ...children], {
       readState: readAgentStateFile,
       readCodexSnapshot,
       findAgent: probePaneAgent,
+      ...childLooks,
     });
     response.json(
       await Promise.all(
@@ -2419,9 +2429,10 @@ apiRouter.get(
           tag: child.tag ?? null,
           createdAt: child.createdAt,
           session: await getSessionPresence(child.tmuxSession),
-          state: states[child.id]?.state ?? "unknown",
+          state: states[child.id]?.childState ?? states[child.id]?.state ?? "unknown",
           needSince: states[child.id]?.needSince ?? null,
           stalled: states[child.id]?.stalled ?? false,
+          deliveredAt: states[child.id]?.deliveredAt ?? null,
         }))
       )
     );

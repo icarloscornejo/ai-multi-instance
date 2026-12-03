@@ -213,8 +213,8 @@ async function readCreateStream(response) {
 }
 
 function table(children) {
-  const rows = [["ID", "LABEL", "BRANCH", "STATE", "STALLED", "SESSION", "TAG"]].concat(
-    children.map((child) => [child.id, child.label, child.branch ?? "-", child.state, child.stalled ? "yes" : "-", child.session, child.tag?.label ?? "-"])
+  const rows = [["ID", "LABEL", "BRANCH", "STATE", "STALLED", "DELIVERED", "SESSION", "TAG"]].concat(
+    children.map((child) => [child.id, child.label, child.branch ?? "-", child.state, child.stalled ? "yes" : "-", child.deliveredAt ?? "-", child.session, child.tag?.label ?? "-"])
   );
   const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => String(row[column]).length)));
   return rows.map((row) => row.map((cell, column) => String(cell).padEnd(widths[column])).join("  ").trimEnd()).join("\n");

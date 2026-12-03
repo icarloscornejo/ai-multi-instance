@@ -33,6 +33,7 @@
   --color-diff-removed-border: rgba(222, 104, 108, 0.4);
   --color-status-yellow: #d0a04b;
   --color-status-warn: #d0a04b;
+  --color-status-info: #8fb8e6;
   --color-border: rgba(255, 255, 255, 0.085);
   --color-border-strong: rgba(255, 255, 255, 0.15);
   --color-terminal: #101011;
@@ -102,6 +103,7 @@
   --color-diff-removed-border: rgba(179, 63, 67, 0.45);
   --color-status-yellow: #926317;
   --color-status-warn: #926317;
+  --color-status-info: #3d6a98;
   --color-border: rgba(0, 0, 0, 0.085);
   --color-border-strong: rgba(0, 0, 0, 0.14);
   --color-terminal: #ffffff;
@@ -139,6 +141,7 @@
   --color-diff-removed: #ff9c9f;
   --color-status-yellow: #e3bc70;
   --color-status-warn: #e3bc70;
+  --color-status-info: #b3d0f0;
   /* Film grain: grey noise at low opacity, about 5% lightness. */
   --gradient-surface-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.1'/%3E%3C/svg%3E"), var(--gradient-moon-haze);
 }
@@ -162,6 +165,7 @@
   --color-diff-removed: #922429;
   --color-status-yellow: #6b4709;
   --color-status-warn: #6b4709;
+  --color-status-info: #234a73;
   --gradient-surface-image: var(--gradient-snow-country);
 }
 

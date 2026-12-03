@@ -61,7 +61,9 @@ import {
 import { reconcileFetchedInstances, shouldApplyRefresh } from "./instanceSync";
 import { retryDelayMs } from "./retry";
 import { restartNotice, shouldApplyLateNotice, type RestartNotice } from "./restartAction";
+import { ShownStatesContext } from "./agentState";
 import type {
+  ChildState,
   CreateInstancePayload,
   DashboardConfig,
   Instance,
@@ -240,7 +242,10 @@ export function App() {
   const [actionsId, setActionsId] = useState<string | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState<boolean>(false);
   const closeActions = useCallback((): void => setActionsId(null), []);
-  const stalledIds: ReadonlySet<string> = new Set(needs.filter((need) => need.kind === "stalled").map((need) => need.instance.id));
+  // What the chips say. agentStates stays the hook's word, which restart and answers depend on.
+  const shownStates: Record<string, ChildState> = Object.fromEntries(
+    Object.entries(agentEntries).map(([instanceId, entry]) => [instanceId, entry.childState ?? entry.state]),
+  );
 
   // Orchestrators this device shows as Board. The board only covers the terminal, never unmounts it.
   const [boardIds, setBoardIds] = useState<string[]>(getHostBoardOrchestrators);
@@ -1004,6 +1009,7 @@ export function App() {
   );
 
   return (
+    <ShownStatesContext.Provider value={shownStates}>
     <SendInputContext.Provider value={sendToTerminal}>
     <div
       className="flex h-dvh-full flex-col"
@@ -1074,7 +1080,7 @@ export function App() {
           <InstanceRail
             instances={instances}
             activeInstanceId={view === "workspace" ? null : activeInstanceId}
-            agentStates={agentStates}
+            agentStates={shownStates}
             prEvents={prEvents}
             updateStatus={updateStatus}
             updateRequired={updateRequired}
@@ -1091,7 +1097,6 @@ export function App() {
             }}
             onWorkspaceClick={() => setView((open) => (open === "workspace" ? null : "workspace"))}
             workspaceOpen={view === "workspace"}
-            stalledIds={stalledIds}
             onRename={(instanceId, newLabel) => updateInstance(instanceId, { label: newLabel })}
             onReorder={reorderInstances}
             onAddClick={() => setIsNewInstanceModalOpen(true)}
@@ -1148,8 +1153,7 @@ export function App() {
                   <MobileHome
                     embedded
                     instances={instances}
-                    agentStates={agentStates}
-                    stalledIds={stalledIds}
+                    agentStates={shownStates}
                     prEvents={prEvents}
                     onOpenInstance={(instanceId) => {
                       if (instances.find((candidate) => candidate.id === instanceId)?.orchestrator !== undefined) {
@@ -1318,8 +1322,7 @@ export function App() {
               <div className="absolute inset-0 z-10 bg-app">
                 <MobileHome
                   instances={instances}
-                  agentStates={agentStates}
-                  stalledIds={stalledIds}
+                  agentStates={shownStates}
                   prEvents={prEvents}
                   onOpenInstance={enterMobileTerminal}
                   onNewInstance={() => setIsNewInstanceModalOpen(true)}
@@ -1437,6 +1440,7 @@ export function App() {
       )}
     </div>
     </SendInputContext.Provider>
+    </ShownStatesContext.Provider>
   );
 }
 
