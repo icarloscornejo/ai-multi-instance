@@ -23,6 +23,8 @@ export interface AgentStateEntry {
   // Present when the session needs the person: since when it waits, or when an idle child
   // crossed its parent's threshold. An idle entry with it is stalled; the state stays idle.
   needSince?: string;
+  // Only ever true; left out otherwise.
+  stalled?: true;
 }
 
 export interface AgentStateDeps {
@@ -114,7 +116,12 @@ export async function resolveAgentStates(
       else if (agent.provider === "codex" && codex !== null) parsed = await readCodexState(codex, agent.startedAtMs, nowMs);
       if (parsed === null || agent.paneJobPid !== parsed.paneJobPid) return;
       const needSince: string | undefined = needSinceFor(instance, instances, parsed.state, parsed.since ?? parsed.updatedAt, nowMs);
-      resolved[instance.id] = { state: parsed.state, updatedAt: parsed.updatedAt, ...(needSince !== undefined && { needSince }) };
+      resolved[instance.id] = {
+        state: parsed.state,
+        updatedAt: parsed.updatedAt,
+        ...(needSince !== undefined && { needSince }),
+        ...(needSince !== undefined && parsed.state === "idle" && { stalled: true as const }),
+      };
     })
   );
   return resolved;

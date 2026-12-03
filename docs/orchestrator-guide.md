@@ -30,7 +30,7 @@ mi token revoke [--json]
 - `--label` and `--link` put a tag on the child, usually the ticket key and its URL.
 - `--command` is an executable path, not a flag string: for example a wrapper script that sets env vars and execs the agent. The flags MI adds (`--model`, `--effort`, ...) are passed through to it. `--model` and `--effort` pick the child's model and effort.
 - With `--json`, stdout is only the JSON result (for `create`, the new instance; for `close`, the answer with its `warning` if any). Progress and warnings always go to stderr. Without `--json`, stdout is one short line.
-- `list` shows `STATE` (`working`, `waiting`, `idle`, `unknown`; only Claude reports one) and `SESSION` (`absent` means tmux lost it; close it).
+- `list` shows `STATE` (`working`, `waiting`, `idle`, `unknown`; only Claude reports one), `STALLED` (`yes` when an idle child is past your idle threshold) and `SESSION` (`absent` means tmux lost it; close it).
 
 ## Conductor token
 

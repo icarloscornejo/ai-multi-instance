@@ -2402,7 +2402,8 @@ apiRouter.get(
   wrapAsync(async (_request, response) => {
     const parent = response.locals.orchestrator as InstanceRecord;
     const children: InstanceRecord[] = (await loadState()).instances.filter((instance) => instance.parentId === parent.id);
-    const states = await resolveAgentStates(children, {
+    // The parent goes in too: a child stalls on its orchestrator's threshold.
+    const states = await resolveAgentStates([parent, ...children], {
       readState: readAgentStateFile,
       readCodexSnapshot,
       findAgent: probePaneAgent,
@@ -2419,6 +2420,8 @@ apiRouter.get(
           createdAt: child.createdAt,
           session: await getSessionPresence(child.tmuxSession),
           state: states[child.id]?.state ?? "unknown",
+          needSince: states[child.id]?.needSince ?? null,
+          stalled: states[child.id]?.stalled ?? false,
         }))
       )
     );

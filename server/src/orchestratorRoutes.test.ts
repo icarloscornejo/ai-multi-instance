@@ -613,7 +613,18 @@ describe("child sessions", () => {
       stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
       vi.mocked(currentBranch).mockResolvedValue("main");
       const children = (await (await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } })).json()) as Record<string, unknown>[];
-      expect(children[0]).toMatchObject({ state: "unknown", session: "absent", branch: "main" });
+      expect(children[0]).toMatchObject({ state: "unknown", session: "absent", branch: "main", needSince: null, stalled: false });
+    });
+
+    it("carries needSince and stalled, resolving the children with their orchestrator", async () => {
+      stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
+      vi.mocked(resolveAgentStates).mockResolvedValue({
+        kid00001: { state: "idle", updatedAt: "2026-01-01T00:00:00.000Z", needSince: "2026-01-01T00:10:00.000Z", stalled: true },
+      });
+      const children = (await (await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } })).json()) as Record<string, unknown>[];
+      expect(children).toHaveLength(1);
+      expect(children[0]).toMatchObject({ state: "idle", needSince: "2026-01-01T00:10:00.000Z", stalled: true });
+      expect(vi.mocked(resolveAgentStates).mock.calls[0][0].map((instance) => instance.id)).toEqual(["orch0001", "kid00001"]);
     });
   });
 

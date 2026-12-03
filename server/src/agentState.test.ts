@@ -182,6 +182,22 @@ describe("resolveAgentStates", () => {
     expect((await idleEntry(target, 600)).needSince).toBeUndefined();
   });
 
+  it("flags only an idle child past the threshold as stalled", async () => {
+    const child: InstanceRecord = instance("c1", { parentId: "0rch0000" });
+    expect((await idleEntry(child, 5, 1)).stalled).toBe(true);
+    for (const minutes of [4, 5]) expect((await idleEntry(child, minutes)).stalled).toBeUndefined();
+  });
+
+  it.each(["working", "waiting"])("never flags a %s child as stalled", async (state) => {
+    const result = await resolveAgentStates(
+      [orchestrator, instance("c1", { parentId: "0rch0000" })],
+      { readState: async () => stateFile({ state, since: SINCE }), findAgent: async () => agentOf(4242) },
+      Date.parse(SINCE) + 600 * 60_000
+    );
+    expect(result.c1.state).toBe(state);
+    expect(result.c1.stalled).toBeUndefined();
+  });
+
   it("returns an empty map for no instances", async () => {
     expect(await resolveAgentStates([], { readState: async () => null, findAgent: async () => ({ kind: "none" }) })).toEqual({});
   });
