@@ -1492,9 +1492,9 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     : zoomScope === "panel"
       ? "pl-[16px] pt-[16px] pb-[26px]"
       : "pl-[16px] pt-[16px] pb-[16px]";
-  // The V4 floating buttons (38x32).
+  // Small floating buttons (22x22), as before the V4 sizing made them too big.
   const floatingButtonClassName: string =
-    "min-h-[32px] min-w-[38px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft";
+    "h-[22px] w-[22px] rounded-[5px] border border-border-strong bg-surface text-[10px] font-normal text-txt-primary hover:bg-soft";
 
   return (
     <div className={`flex-1 min-h-0 flex-col ${visible ? "flex" : "hidden"}`}>
