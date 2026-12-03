@@ -21,6 +21,8 @@ mi child list [--json]
 mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
 mi child detach <id> [--json]
 mi location add <path> [--json]
+mi token create --scope conductor [--json]
+mi token revoke [--json]
 ```
 
 - `--repo` must be one of the folders MI has configured as a location.
@@ -29,6 +31,14 @@ mi location add <path> [--json]
 - `--command` is an executable path, not a flag string: for example a wrapper script that sets env vars and execs the agent. The flags MI adds (`--model`, `--effort`, ...) are passed through to it. `--model` and `--effort` pick the child's model and effort.
 - With `--json`, stdout is only the JSON result (for `create`, the new instance; for `close`, the answer with its `warning` if any). Progress and warnings always go to stderr. Without `--json`, stdout is one short line.
 - `list` shows `STATE` (`working`, `waiting`, `idle`, `unknown`; only Claude reports one) and `SESSION` (`absent` means tmux lost it; close it).
+
+## Conductor token
+
+A program of yours that runs outside this terminal (a LaunchAgent) needs its own token. It can manage your children, read their state, add locations and read the ticket queue ([details](orchestrator-api.md#conductor-token)). Guard it like a password: creating a child takes a `command` and a first message, so whoever holds the token can run code as your user on this machine.
+
+- Create it straight into a private file outside any repository, so it never shows in your conversation: `(umask 077; mi token create --scope conductor > <file>.new && mv <file>.new <file>)`. A failed run leaves the old file as it was. Creating again replaces the old token; `mi token revoke` removes it.
+- That program runs `mi` (by its path, `server/scripts/shims/mi`) with `MI_CONDUCTOR_TOKEN` set from the file. Do not give it `MI_TOKEN`, which wins over it.
+- `mi` calls `http://127.0.0.1:3001/api` unless `MI_URL` says otherwise: set it if MI runs on another host or port.
 
 ## Errors
 
@@ -41,7 +51,7 @@ Exit code 2 is a mistake in the command (nothing was sent), 1 is anything else, 
 | `conflict: Configure locations first.` or `Location ... is not configured` | `--repo` is not one of MI's configured folders. Run `mi location add <path>` (an existing folder with a git repo), then create again. |
 | `not found: ... orchestrator no longer exists` | This orchestrator was deleted. Stop. |
 | `conflict:` on `close` | The session could not be confirmed stopped. Run the close again. |
-| `not authorized` | The token is wrong or this orchestrator was deleted. Do not retry; tell the person. |
+| `not authorized` | The token is wrong, revoked or replaced, this orchestrator was deleted, or a conductor token was used on a route it does not open. Do not retry; tell the person. |
 | `kept worktree: ...` (after `closed`) | The child is closed but its worktree has uncommitted work and was left in place. Tell the person; do not delete it yourself. |
 | `no confirmation from MI` | The connection dropped while creating. The child may exist: run `mi child list` before creating again. |
 | `timed out` | The close or detach may have gone through; check `mi child list`. |

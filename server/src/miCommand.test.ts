@@ -375,11 +375,52 @@ describe("mi transport and authorization errors", () => {
     expect(result.stderr).toContain("may have completed");
   });
 
-  it("names the missing variables and points at the guide", async () => {
+  it("uses MI_CONDUCTOR_TOKEN when there is no MI_TOKEN, which wins when both are set", async () => {
+    reply = { status: 200, body: [] };
+    const narrower: string = "n".repeat(64);
+    await runMi(["child", "list"], { MI_TOKEN: undefined, MI_CONDUCTOR_TOKEN: narrower });
+    await runMi(["child", "list"], { MI_CONDUCTOR_TOKEN: narrower });
+    expect(requests.map((request) => request.authorization)).toEqual([`Bearer ${narrower}`, `Bearer ${TOKEN}`]);
+  });
+
+  // This Mac may or may not have MI on the default port: either answer proves the URL was used.
+  it("defaults to the local API when MI_URL is not set", async () => {
+    const result = await runMi(["child", "list"], { MI_URL: undefined });
+    expect(result.stderr).not.toContain("not set");
+    expect(result.stderr).toMatch(/cannot reach MI at http:\/\/127\.0\.0\.1:3001\/api|not authorized/);
+  });
+
+  it("creates a conductor token and prints only the token", async () => {
+    reply = { status: 200, body: { token: "c".repeat(64), scope: "conductor" } };
+    const result = await runMi(["token", "create", "--scope", "conductor"]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe(`${"c".repeat(64)}\n`);
+    expect(requests[0]).toMatchObject({ method: "POST", url: "/api/orchestrator/conductor-token", authorization: `Bearer ${TOKEN}`, body: { scope: "conductor" } });
+  });
+
+  it("revokes the conductor token and says whether there was one", async () => {
+    for (const [revoked, line] of [[true, "revoked"], [false, "no conductor token"]] as const) {
+      reply = { status: 200, body: { revoked } };
+      const result = await runMi(["token", "revoke"]);
+      expect(result.stdout.trim()).toBe(line);
+    }
+    expect(requests[0]).toMatchObject({ method: "DELETE", url: "/api/orchestrator/conductor-token" });
+  });
+
+  it("refuses a token create without the conductor scope", async () => {
+    for (const args of [["token", "create"], ["token", "create", "--scope", "admin"]]) {
+      const result = await runMi(args);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain("--scope conductor");
+    }
+    expect(requests).toHaveLength(0);
+  });
+
+  it("names the missing token and points at the guide", async () => {
     const result = await runMi(["child", "list"], { MI_URL: undefined, MI_TOKEN: undefined, MI_GUIDE: "/docs/orchestrator-guide.md" });
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain("MI_URL");
     expect(result.stderr).toContain("MI_TOKEN");
+    expect(result.stderr).toContain("MI_CONDUCTOR_TOKEN");
     expect(result.stderr).toContain("/docs/orchestrator-guide.md");
     expect(requests).toHaveLength(0);
   });

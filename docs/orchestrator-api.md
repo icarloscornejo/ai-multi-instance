@@ -8,9 +8,9 @@ An orchestrator is an agent session that splits work into child sessions and fol
 2. In its terminal, the agent already has `MI_URL`, `MI_TOKEN` and `MI_INSTANCE_ID`, the `mi` command and `MI_GUIDE`, the path of [the guide](orchestrator-guide.md) written for agents. Tell it to read that file, then ask it to split work: it creates, follows and closes children by itself.
 3. You can type `mi child list` yourself in that terminal at any time.
 
-What it can do, and nothing more: create children (each with its own branch and worktree when needed, a tag and a first message), list them with their state, close them with a result (`completed`, `failed` or `cancelled`, a short text and a link), detach one so it becomes a normal instance, and add an existing git repository to MI's locations. It cannot touch instances it did not create or any other route, and the token only works from this machine. A child with uncommitted work keeps its worktree when closed, and `mi` says so.
+What it can do, and nothing more: create children (each with its own branch and worktree when needed, a tag and a first message), list them with their state, close them with a result (`completed`, `failed` or `cancelled`, a short text and a link), detach one so it becomes a normal instance, and add an existing git repository to MI's locations. It cannot touch instances it did not create, its token opens nothing beyond that (and making a [conductor token](#conductor-token)), and the token only works from this machine. A child with uncommitted work keeps its worktree when closed, and `mi` says so.
 
-`mi` lives in `server/scripts/shims`, which MI puts first on PATH in every dashboard pane: there it wins over any other `mi` you have installed. It needs MI_URL and MI_TOKEN, so outside an orchestrator it only prints what is missing. `mi --help` lists the options.
+`mi` lives in `server/scripts/shims`, which MI puts first on PATH in every dashboard pane: there it wins over any other `mi` you have installed. It needs `MI_TOKEN` or `MI_CONDUCTOR_TOKEN`, so with neither it only prints what is missing. `mi --help` lists the options.
 
 # Orchestrator token
 
@@ -25,7 +25,23 @@ An instance created with an `orchestrator` object (`POST /api/instances`, body `
 
 ## Authentication
 
-`Authorization: Bearer <MI_TOKEN>` is accepted only on `/api/orchestrator/children*` and `/api/orchestrator/locations`, and only from local requests (a request that came through the public tunnel gets 403). Every other route still needs the password session, and a token never opens them. A missing or wrong token on those paths gets 401, even when the request also carries a password session.
+`Authorization: Bearer <MI_TOKEN>` is accepted only on `/api/orchestrator/children*`, `/api/orchestrator/locations` and `/api/orchestrator/conductor-token`, and only from local requests (a request that came through the public tunnel gets 403). Every other route still needs the password session, and the orchestrator token never opens them. A missing or wrong token on those paths gets 401, even when the request also carries a password session.
+
+## Conductor token
+
+For a process of the orchestrator that runs outside its terminal (a LaunchAgent, for example), which has no `MI_TOKEN`.
+
+- `POST /orchestrator/conductor-token` with `{"scope": "conductor"}` (orchestrator token) answers `{token, scope}`. The token is shown only there; MI stores its sha256 as `conductorTokenHash` and never serves it. One per orchestrator: creating again replaces it.
+- `DELETE /orchestrator/conductor-token` (orchestrator token) removes it and answers `{revoked}`. Deleting the orchestrator also ends it.
+- Local requests only; through the tunnel it gets 403.
+- It acts for its orchestrator on exactly these routes (the list is `CONDUCTOR_ROUTES` in `server/src/orchestrator.ts`):
+  - everything under `/orchestrator/children`
+  - `POST /orchestrator/locations`
+  - `GET /ticket-queue` (same answer the person gets)
+  - `GET /instances/agent-states` (only its children)
+  - `GET /instances/:id/session-data` and `GET /instances/:id/terminal-tail` (its children; any other id is 404)
+- Every other route answers 401 to it, also with a password session in the same request and on a dashboard with no password. It cannot create or revoke tokens.
+- On a dashboard with no password, a revoked or unknown token counts as no token: the request gets what any anonymous request gets.
 
 ## Locations
 

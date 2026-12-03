@@ -19,19 +19,24 @@ export function createOrchestratorToken(): { token: string; tokenHash: string } 
   return { token, tokenHash: hashToken(token) };
 }
 
-export function findOrchestratorByToken(instances: InstanceRecord[], token: string): InstanceRecord | undefined {
+export function findOrchestratorByToken(
+  instances: InstanceRecord[],
+  token: string,
+  hashKey: "tokenHash" | "conductorTokenHash" = "tokenHash"
+): InstanceRecord | undefined {
   const presented: Buffer = Buffer.from(hashToken(token), "hex");
   return instances.find((instance) => {
-    if (instance.orchestrator === undefined || instance.tokenHash === undefined || !SHA256_HEX.test(instance.tokenHash)) {
+    const stored: string | undefined = instance[hashKey];
+    if (instance.orchestrator === undefined || stored === undefined || !SHA256_HEX.test(stored)) {
       return false;
     }
-    return timingSafeEqual(presented, Buffer.from(instance.tokenHash, "hex"));
+    return timingSafeEqual(presented, Buffer.from(stored, "hex"));
   });
 }
 
-// A copy for responses: the hash stays in the registry but is never served.
-export function publicInstance(instance: InstanceRecord): Omit<InstanceRecord, "tokenHash"> {
-  const { tokenHash: _tokenHash, ...rest } = instance;
+// A copy for responses: the hashes stay in the registry but are never served.
+export function publicInstance(instance: InstanceRecord): Omit<InstanceRecord, "tokenHash" | "conductorTokenHash"> {
+  const { tokenHash: _tokenHash, conductorTokenHash: _conductorTokenHash, ...rest } = instance;
   return rest;
 }
 
@@ -63,17 +68,67 @@ export function orchestratorBaseUrl(): string | null {
   return `http://${host.includes(":") ? `[${host}]` : host}:${port}/api`;
 }
 
-// Guards the /orchestrator/children and /orchestrator/locations routes. Sets
-// response.locals.orchestrator, which routes.ts reads to skip the password check for exactly
-// these paths; the token authenticates nothing else.
-export async function requireOrchestratorToken(request: Request, response: Response, next: NextFunction): Promise<void> {
-  // MI_URL is loopback, so a request that came through the public tunnel is never legitimate.
-  if (!isLocalRequest(request)) {
-    response.status(403).json({ error: "This action is only available on the local network." });
+function bearerToken(request: Request): string {
+  const header: string = request.headers.authorization ?? "";
+  return header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
+}
+
+function refuseNonLocal(request: Request, response: Response): boolean {
+  if (isLocalRequest(request)) return false;
+  response.status(403).json({ error: "This action is only available on the local network." });
+  return true;
+}
+
+// SECURITY: the only routes a conductor token opens. Paths are relative to /api. Anchored and
+// case sensitive, so a spelling Express would accept but this list does not is refused.
+const CONDUCTOR_ROUTES: ReadonlyArray<{ method?: string; path: RegExp }> = [
+  { path: /^\/orchestrator\/children(\/.*)?$/ },
+  { method: "POST", path: /^\/orchestrator\/locations\/?$/ },
+  { method: "GET", path: /^\/ticket-queue\/?$/ },
+  { method: "GET", path: /^\/instances\/agent-states\/?$/ },
+  { method: "GET", path: /^\/instances\/[^/]+\/(session-data|terminal-tail)\/?$/ },
+];
+
+// Runs before every other route. A request carrying a conductor token is served as its
+// orchestrator on the listed routes and refused everywhere else, password or not; any other
+// request passes through untouched. response.locals.orchestrator set here skips the password.
+export async function conductorGate(request: Request, response: Response, next: NextFunction): Promise<void> {
+  const token: string = bearerToken(request);
+  if (token === "") {
+    next();
     return;
   }
-  const header: string = request.headers.authorization ?? "";
-  const token: string = header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
+  try {
+    const orchestrator: InstanceRecord | undefined = findOrchestratorByToken((await loadState()).instances, token, "conductorTokenHash");
+    if (orchestrator === undefined) {
+      next();
+      return;
+    }
+    if (refuseNonLocal(request, response)) return;
+    if (!CONDUCTOR_ROUTES.some((route) => (route.method === undefined || route.method === request.method) && route.path.test(request.path))) {
+      response.status(401).json({ error: "The conductor token does not open this route." });
+      return;
+    }
+    response.locals.orchestrator = orchestrator;
+    next();
+  } catch {
+    // Not logged, same reason as below.
+    console.error("[server] could not read the instance registry to check a conductor token");
+    response.status(500).json({ error: "Could not check the token." });
+  }
+}
+
+// Guards the /orchestrator routes. Sets response.locals.orchestrator, which routes.ts reads to
+// skip the password check for exactly these paths; the token authenticates nothing else.
+export async function requireOrchestratorToken(request: Request, response: Response, next: NextFunction): Promise<void> {
+  // Already authenticated by conductorGate, which checked the route and the origin.
+  if (response.locals.orchestrator !== undefined) {
+    next();
+    return;
+  }
+  // MI_URL is loopback, so a request that came through the public tunnel is never legitimate.
+  if (refuseNonLocal(request, response)) return;
+  const token: string = bearerToken(request);
   if (token === "") {
     response.status(401).json({ error: "Missing orchestrator token." });
     return;

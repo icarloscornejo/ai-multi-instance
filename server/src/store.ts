@@ -39,7 +39,7 @@ const MAX_JIRA_PROJECTS = 50;
 const JIRA_PROJECT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,19}$/;
 const MAX_TAG_LABEL_LENGTH = 200;
 // Fields that only exist from schema v3 on; a pre-v3 file cannot legitimately carry them.
-const ORCHESTRATION_KEYS = ["orchestrator", "tokenHash", "parentId", "tag"] as const;
+const ORCHESTRATION_KEYS = ["orchestrator", "tokenHash", "conductorTokenHash", "parentId", "tag"] as const;
 
 function normalizeEnabledProviders(value: unknown): AgentProvider[] {
   if (!Array.isArray(value)) {
@@ -201,6 +201,7 @@ function isValidInstanceRecord(value: unknown): value is InstanceRecord {
     typeof record.createdAt === "string" &&
     (record.orchestrator === undefined || isValidOrchestrator(record.orchestrator)) &&
     (record.tokenHash === undefined || isNonEmptyString(record.tokenHash)) &&
+    (record.conductorTokenHash === undefined || isNonEmptyString(record.conductorTokenHash)) &&
     (record.parentId === undefined || isNonEmptyString(record.parentId)) &&
     (record.tag === undefined || isValidTag(record.tag))
   );

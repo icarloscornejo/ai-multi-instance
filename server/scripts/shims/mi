@@ -24,7 +24,9 @@ const GROUPS = {
     detach: { ...BOOLEAN_JSON },
   },
   location: { add: { ...BOOLEAN_JSON } },
+  token: { create: { scope: { type: "string" }, ...BOOLEAN_JSON }, revoke: { ...BOOLEAN_JSON } },
 };
+const DEFAULT_URL = "http://127.0.0.1:3001/api";
 // What the one positional argument of a subcommand is; the rest take none.
 const POSITIONALS = { close: "child id", detach: "child id", add: "folder path" };
 
@@ -36,6 +38,8 @@ const USAGE = `Usage:
   mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
   mi child detach <id> [--json]
   mi location add <path> [--json]
+  mi token create --scope conductor [--json]
+  mi token revoke [--json]
 
   <path>     existing folder with a git repository, added to MI's locations
   --branch   new branch for the child (made from --base, default main); also its name
@@ -46,7 +50,10 @@ const USAGE = `Usage:
              execs it; the flags MI adds (--model, --effort, ...) are passed to it
   --model, --effort  model and reasoning effort the agent starts with
   --text     result of the work, 1 to ${MAX_RESULT_TEXT} characters
-Needs MI_URL and MI_TOKEN, set in an orchestrator's terminal.${process.env.MI_GUIDE ? `\nGuide for agents: ${process.env.MI_GUIDE}` : ""}`;
+  token      a narrower token for a process outside this terminal; shown once, creating
+             again replaces it
+Needs MI_TOKEN (set in an orchestrator's terminal) or MI_CONDUCTOR_TOKEN. MI_URL defaults to
+${DEFAULT_URL}.${process.env.MI_GUIDE ? `\nGuide for agents: ${process.env.MI_GUIDE}` : ""}`;
 
 const NO_CONFIRMATION = "no confirmation from MI that the child was created. Do not retry blindly: run `mi child list` first.";
 
@@ -83,7 +90,7 @@ function parseCommand(argv) {
   if (parsed.positionals.length !== (positional ? 1 : 0)) {
     throw new UsageError(positional ? `${subcommand} takes exactly one ${positional}.` : `${subcommand} takes no positional arguments.`);
   }
-  return { subcommand, flags: parsed.values, id: parsed.positionals[0] };
+  return { group, subcommand, flags: parsed.values, id: parsed.positionals[0] };
 }
 
 // A relative path means the caller's folder, not the server's; ~ is left for the server to expand.
@@ -148,6 +155,7 @@ function describeFailure(status, rawBody) {
 
 async function request(connection, method, route, body, { timeoutHint, stream = false } = {}) {
   try {
+    // Every command lives under /orchestrator.
     const response = await fetch(`${connection.url}/orchestrator${route}`, {
       method,
       headers: { Authorization: `Bearer ${connection.token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
@@ -219,19 +227,31 @@ async function run(argv) {
     console.log(USAGE);
     return;
   }
-  const { subcommand, flags, id } = parseCommand(argv);
+  const { group, subcommand, flags, id } = parseCommand(argv);
+  const command = `${group} ${subcommand}`;
+  if (command === "token create" && flags.scope !== "conductor") throw new UsageError("token create needs --scope conductor.");
   const body =
-    subcommand === "create" ? buildCreateBody(flags) : subcommand === "close" ? buildCloseBody(flags) : subcommand === "add" ? buildLocationBody(id) : undefined;
-  const url = process.env.MI_URL?.replace(/\/+$/, "");
-  const token = process.env.MI_TOKEN;
-  if (!url || !token) {
-    const missing = [url ? "" : "MI_URL", token ? "" : "MI_TOKEN"].filter(Boolean).join(" and ");
-    throw new RuntimeError(`${missing} not set. Run mi inside an orchestrator's terminal.${process.env.MI_GUIDE ? ` Guide: ${process.env.MI_GUIDE}` : ""}`);
+    command === "child create" ? buildCreateBody(flags)
+    : command === "child close" ? buildCloseBody(flags)
+    : command === "location add" ? buildLocationBody(id)
+    : command === "token create" ? { scope: flags.scope }
+    : undefined;
+  const url = (process.env.MI_URL || DEFAULT_URL).replace(/\/+$/, "");
+  const token = process.env.MI_TOKEN || process.env.MI_CONDUCTOR_TOKEN;
+  if (!token) {
+    throw new RuntimeError(`MI_TOKEN or MI_CONDUCTOR_TOKEN not set. Run mi inside an orchestrator's terminal.${process.env.MI_GUIDE ? ` Guide: ${process.env.MI_GUIDE}` : ""}`);
   }
   const connection = { url, token };
   const print = (value, humanLine) => console.log(flags.json ? JSON.stringify(value) : humanLine);
 
-  if (subcommand === "add") {
+  if (command === "token create") {
+    const answer = await request(connection, "POST", "/conductor-token", body);
+    // Only the token, so it can be redirected into a private file.
+    print(answer, answer.token);
+  } else if (command === "token revoke") {
+    const answer = await request(connection, "DELETE", "/conductor-token");
+    print(answer, answer.revoked ? "revoked" : "no conductor token");
+  } else if (subcommand === "add") {
     const answer = await request(connection, "POST", "/locations", body, { timeoutHint: "Running it again is safe." });
     print(answer, `${answer.added ? "added" : "already configured"} ${answer.location}`);
   } else if (subcommand === "create") {

@@ -31,6 +31,7 @@ import {
   parseCloseResult,
   parseOrchestratorConfig,
   publicInstance,
+  conductorGate,
   requireOrchestratorToken,
   reserveChildSlot,
   singleFlightClose,
@@ -650,6 +651,9 @@ apiRouter.use((request: Request, response: Response, next: NextFunction): void =
   next();
 });
 
+// Before every route, the /auth ones included: a conductor token is refused anywhere unlisted.
+apiRouter.use(conductorGate);
+
 // The tunnel controls (start/stop/status/logs) must never be usable through the public URL, even
 // by an authenticated visitor: whoever finds that URL could otherwise tear down or spin up the
 // tunnel, or read the connector log. The UI already hides these off ai.local (SetupScreen.tsx),
@@ -792,8 +796,8 @@ apiRouter.post(
   })
 );
 
-// Only requests that passed requireOrchestratorToken (locals.orchestrator) skip the password.
-apiRouter.use(["/orchestrator/children", "/orchestrator/locations"], requireOrchestratorToken);
+// Only requests that passed a token check (locals.orchestrator) skip the password.
+apiRouter.use(["/orchestrator/children", "/orchestrator/locations", "/orchestrator/conductor-token"], requireOrchestratorToken);
 apiRouter.use((request: Request, response: Response, next: NextFunction): void => {
   if (response.locals.orchestrator !== undefined) {
     next();
@@ -1243,12 +1247,12 @@ apiRouter.get(
   })
 );
 
-// Jira work queue (ready / blocked / sequenced) for KESTRA, behind requireAuth. The handler owns
-// its error bodies so no Jira detail reaches the caller.
+// Jira work queue (ready / blocked / sequenced) for KESTRA, behind requireAuth or a conductor
+// token. The handler owns its error bodies so no Jira detail reaches the caller.
 apiRouter.get("/ticket-queue", wrapAsync(ticketQueueHandler(loadQueueFromEnvironment)));
 
-// Read-only and behind requireAuth only: the phone reads it over the tunnel. State is written
-// by the hook script straight to disk, so no route accepts it.
+// Read-only, behind requireAuth (the phone reads it over the tunnel) or a local conductor token.
+// State is written by the hook script straight to disk, so no route accepts it.
 apiRouter.get(
   "/instances/agent-states",
   wrapAsync(async (request, response) => {
@@ -1256,15 +1260,29 @@ apiRouter.get(
     // ?fresh=1: the check before typing an answer must not trust a cached, maybe gone, agent.
     const findAgent: typeof probePaneAgent =
       request.query.fresh === "1" ? (instance) => probePaneAgent(instance, { bypassCache: true }) : probePaneAgent;
-    response.json(await resolveAgentStates(state.instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent }));
+    // A conductor sees its children only. The parent goes in too: a child's needSince reads its config.
+    const caller = response.locals.orchestrator as InstanceRecord | undefined;
+    const instances: InstanceRecord[] =
+      caller === undefined ? state.instances : state.instances.filter((instance) => instance.id === caller.id || instance.parentId === caller.id);
+    const states = await resolveAgentStates(instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent });
+    if (caller !== undefined) delete states[caller.id];
+    response.json(states);
   })
 );
+
+// The instance a request may read: any for the person, only a child for a conductor token.
+async function readableInstance(instanceId: string, response: Response): Promise<InstanceRecord | undefined> {
+  const caller = response.locals.orchestrator as InstanceRecord | undefined;
+  return (await loadState()).instances.find(
+    (candidate) => candidate.id === instanceId && (caller === undefined || candidate.parentId === caller.id)
+  );
+}
 
 // Needs you shows these under each session. Nothing of the screen is stored or logged.
 apiRouter.get(
   "/instances/:id/terminal-tail",
   wrapAsync(async (request, response) => {
-    const instance = (await loadState()).instances.find((candidate) => candidate.id === request.params.id);
+    const instance = await readableInstance(request.params.id, response);
     if (instance === undefined) {
       response.status(404).json({ error: "Instance not found." });
       return;
@@ -1966,8 +1984,7 @@ apiRouter.post(
 apiRouter.get(
   "/instances/:id/session-data",
   wrapAsync(async (request, response) => {
-    const state: DashboardState = await loadState();
-    const instance = state.instances.find((candidate) => candidate.id === request.params.id);
+    const instance = await readableInstance(request.params.id, response);
     if (instance === undefined) {
       response.status(404).json({ error: "Instance not found." });
       return;
@@ -2473,6 +2490,50 @@ apiRouter.post(
     } else {
       response.status(404).json({ error: "Child not found." });
     }
+  })
+);
+
+// ---- Conductor token (orchestrator token only: conductorGate refuses a conductor token here) --
+
+// Writes the caller's conductor hash (undefined removes it). Null when the orchestrator was
+// deleted meanwhile, otherwise whether there was a token before.
+function setConductorHash(callerId: string, conductorTokenHash: string | undefined): Promise<boolean | null> {
+  return updateState<boolean | null>(async (draft) => {
+    const caller = draft.instances.find((instance) => instance.id === callerId);
+    if (caller === undefined) return { result: null };
+    const hadToken: boolean = caller.conductorTokenHash !== undefined;
+    if (conductorTokenHash === undefined) delete caller.conductorTokenHash;
+    else caller.conductorTokenHash = conductorTokenHash;
+    return { result: hadToken, nextState: draft };
+  });
+}
+
+apiRouter.post(
+  "/orchestrator/conductor-token",
+  wrapAsync(async (request, response) => {
+    if (bodyObject(request)?.scope !== "conductor") {
+      response.status(400).json({ error: 'Send {"scope": "conductor"}.' });
+      return;
+    }
+    // The only time the token exists outside its holder: never log this answer.
+    const { token, tokenHash } = createOrchestratorToken();
+    if ((await setConductorHash((response.locals.orchestrator as InstanceRecord).id, tokenHash)) === null) {
+      response.status(401).json({ error: "Invalid orchestrator token." });
+      return;
+    }
+    response.set("Cache-Control", "no-store").json({ token, scope: "conductor" });
+  })
+);
+
+apiRouter.delete(
+  "/orchestrator/conductor-token",
+  wrapAsync(async (_request, response) => {
+    const revoked: boolean | null = await setConductorHash((response.locals.orchestrator as InstanceRecord).id, undefined);
+    if (revoked === null) {
+      response.status(401).json({ error: "Invalid orchestrator token." });
+      return;
+    }
+    response.json({ revoked });
   })
 );
 

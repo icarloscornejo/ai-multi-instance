@@ -39,7 +39,15 @@ vi.mock("./paths", () => ({ pathExists: vi.fn() }));
 vi.mock("./terminal", () => ({ initializeInstanceSession: vi.fn() }));
 // Closing an instance removes its data files: never under the real home.
 vi.mock("./sessionData", () => ({ readSessionData: vi.fn(), removeSessionData: vi.fn(async () => undefined) }));
+// The queue loader reads the host's Jira config and calls out: never from a test.
+vi.mock("./ticketQueue", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./ticketQueue")>()),
+  loadQueueFromEnvironment: vi.fn(async () => ({})),
+}));
+// Flipped by the tests of a dashboard with no password.
+const authMode = vi.hoisted(() => ({ passwordless: false }));
 vi.mock("./tmux", () => ({
+  capturePane: vi.fn(async () => ""),
   assertPasteable: (text: string) => {
     if (text.includes("\u001b")) throw new Error("Refusing to paste text with an escape character");
   },
@@ -59,7 +67,7 @@ vi.mock("./auth", () => ({
   AUTH_COOKIE_NAME: "ccdash_auth",
   isAuthEnabled: () => true,
   requireAuth: (request: express.Request, response: express.Response, next: express.NextFunction) => {
-    if (request.headers.cookie === "ccdash_auth=valid") {
+    if (authMode.passwordless || request.headers.cookie === "ccdash_auth=valid") {
       next();
       return;
     }
@@ -105,6 +113,7 @@ import { initializeInstanceSession } from "./terminal";
 import { getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, pasteToSession } from "./tmux";
 import { resolveAgentStates } from "./agentState";
 import { currentBranch } from "./git";
+import { readSessionData } from "./sessionData";
 import { hashToken, resetChildTracking } from "./orchestrator";
 import { realRestartDeps } from "./restartDeps";
 import { apiRouter } from "./routes";
@@ -845,5 +854,193 @@ describe("restarting a stopped orchestrator", () => {
     const children = await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } });
     expect(children.status).toBe(200);
     expect(JSON.stringify([await response.json(), logged.mock.calls])).not.toContain("secret");
+  });
+});
+
+describe("conductor token", () => {
+  const bearer = (token: string): Record<string, string> => ({ authorization: `Bearer ${token}` });
+
+  const call = (method: string, route: string, headers: Record<string, string>, body?: unknown): Promise<Response> =>
+    fetch(`${baseUrl}${route}`, {
+      method,
+      headers: { ...headers, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  const createToken = async (): Promise<string> => {
+    const response = await call("POST", "/orchestrator/conductor-token", bearer("secret"), { scope: "conductor" });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { token: string }).token;
+  };
+
+  const ALLOWED: Array<[string, string]> = [
+    ["GET", "/orchestrator/children"],
+    ["GET", "/orchestrator/children/history"],
+    ["GET", "/ticket-queue?project=MI"],
+    ["GET", "/instances/agent-states"],
+    ["GET", "/instances/kid00001/session-data"],
+    ["GET", "/instances/kid00001/terminal-tail"],
+  ];
+  const REFUSED: Array<[string, string]> = [
+    ["GET", "/instances"],
+    ["GET", "/config"],
+    ["GET", "/history"],
+    ["GET", "/instances/kid00001/live-status"],
+    ["POST", "/instances"],
+    ["POST", "/instances/kid00001/detach"],
+    ["DELETE", "/instances/kid00001"],
+    ["POST", "/auth/login"],
+    ["POST", "/auth/set-password"],
+    ["POST", "/auth/revoke-all"],
+    ["POST", "/orchestrator/conductor-token"],
+    ["DELETE", "/orchestrator/conductor-token"],
+    ["POST", "/ticket-queue"],
+    ["HEAD", "/instances/agent-states"],
+    ["GET", "/Instances/agent-states"],
+    ["GET", "/orchestrator/locations"],
+  ];
+
+  beforeEach(() => {
+    authMode.passwordless = false;
+    stateHolder.current = baseState([
+      makeOrchestrator("secret", "orch0001", "boss"),
+      makeOrchestrator("other-secret", "orch0002", "other boss"),
+      makeInstance({ id: "kid00001", tmuxSession: "ccdash-kid00001", label: "kid", parentId: "orch0001" }),
+      makeInstance({ id: "kid00002", tmuxSession: "ccdash-kid00002", label: "their kid", parentId: "orch0002" }),
+      makeInstance({ id: "plain001", tmuxSession: "ccdash-plain001", label: "plain" }),
+    ]);
+    vi.mocked(readSessionData).mockResolvedValue({} as Awaited<ReturnType<typeof readSessionData>>);
+  });
+
+  afterEach(() => {
+    authMode.passwordless = false;
+  });
+
+  it("is printed once, stored as a hash only and never logged or served", async () => {
+    const consoleSpies = (["log", "info", "warn", "error"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined)
+    );
+    const response = await call("POST", "/orchestrator/conductor-token", bearer("secret"), { scope: "conductor" });
+    const answer = (await response.json()) as { token: string };
+    expect(Object.keys(answer).sort()).toEqual(["scope", "token"]);
+    expect(answer.token).toMatch(/^[0-9a-f]{64}$/);
+    expect(savedState().instances[0].conductorTokenHash).toBe(hashToken(answer.token));
+    expect(savedState().instances[1].conductorTokenHash).toBeUndefined();
+    expect(JSON.stringify(savedState())).not.toContain(answer.token);
+
+    const served = [
+      await call("GET", "/instances", COOKIE),
+      await call("PATCH", "/instances/orch0001", COOKIE, { label: "renamed" }),
+      await call("PUT", "/instances/order", COOKIE, { order: savedState().instances.map((instance) => instance.id) }),
+      await call("GET", "/orchestrator/children", bearer(answer.token)),
+    ];
+    for (const each of served) {
+      expect(each.status).toBe(200);
+      const text: string = await each.text();
+      expect(text).not.toContain("conductorTokenHash");
+      expect(text).not.toContain(hashToken(answer.token));
+    }
+    await call("DELETE", "/orchestrator/conductor-token", bearer("secret"));
+    const everythingLogged = JSON.stringify(consoleSpies.flatMap((spy) => spy.mock.calls));
+    expect(everythingLogged).not.toContain(answer.token);
+    expect(everythingLogged).not.toContain(hashToken(answer.token));
+  });
+
+  it("needs the orchestrator token and the conductor scope", async () => {
+    for (const headers of [{}, COOKIE, bearer("wrong")]) {
+      expect((await call("POST", "/orchestrator/conductor-token", headers, { scope: "conductor" })).status).toBe(401);
+      expect((await call("DELETE", "/orchestrator/conductor-token", headers)).status).toBe(401);
+    }
+    for (const body of [{}, { scope: "admin" }]) {
+      expect((await call("POST", "/orchestrator/conductor-token", bearer("secret"), body)).status).toBe(400);
+    }
+    expect(savedState().instances[0].conductorTokenHash).toBeUndefined();
+  });
+
+  it("is replaced by a new one and removed by revoke", async () => {
+    const first = await createToken();
+    const second = await createToken();
+    expect((await call("GET", "/orchestrator/children", bearer(first))).status).toBe(401);
+    expect((await call("GET", "/orchestrator/children", bearer(second))).status).toBe(200);
+
+    const revoked = await call("DELETE", "/orchestrator/conductor-token", bearer("secret"));
+    expect(await revoked.json()).toEqual({ revoked: true });
+    expect("conductorTokenHash" in savedState().instances[0]).toBe(false);
+    expect((await call("GET", "/orchestrator/children", bearer(second))).status).toBe(401);
+    expect((await call("GET", "/ticket-queue?project=MI", bearer(second))).status).toBe(401);
+    const again = await call("DELETE", "/orchestrator/conductor-token", bearer("secret"));
+    expect(await again.json()).toEqual({ revoked: false });
+  });
+
+  it("opens the listed routes, for its own orchestrator", async () => {
+    const token = await createToken();
+    for (const [method, route] of ALLOWED) {
+      expect((await call(method, route, bearer(token))).status, `${method} ${route}`).toBe(200);
+    }
+    const children = (await (await call("GET", "/orchestrator/children", bearer(token))).json()) as Array<{ id: string }>;
+    expect(children.map((child) => child.id)).toEqual(["kid00001"]);
+  });
+
+  it("answers 404 for any instance that is not its child", async () => {
+    const token = await createToken();
+    for (const id of ["kid00002", "plain001", "orch0001", "orch0002", "missing1"]) {
+      for (const route of ["session-data", "terminal-tail"]) {
+        expect((await call("GET", `/instances/${id}/${route}`, bearer(token))).status, `${id} ${route}`).toBe(404);
+      }
+    }
+    expect((await call("POST", "/orchestrator/children/kid00002/close", bearer(token))).status).toBe(404);
+    expect((await call("POST", "/orchestrator/children/kid00002/detach", bearer(token))).status).toBe(404);
+    expect((await call("POST", "/orchestrator/children/kid00001/detach", bearer(token))).status).toBe(200);
+  });
+
+  it("filters agent states to its children, resolving them with the parent for needSince", async () => {
+    const token = await createToken();
+    const entry = { state: "idle" as const, updatedAt: "2026-01-01T00:00:00.000Z" };
+    vi.mocked(resolveAgentStates).mockImplementation(async (instances) =>
+      Object.fromEntries(instances.map((instance) => [instance.id, entry]))
+    );
+    const response = await call("GET", "/instances/agent-states", bearer(token));
+    expect(Object.keys((await response.json()) as object)).toEqual(["kid00001"]);
+    expect(vi.mocked(resolveAgentStates).mock.calls[0][0].map((instance) => instance.id)).toEqual(["orch0001", "kid00001"]);
+  });
+
+  it("answers 401 everywhere else, with or without a password", async () => {
+    const token = await createToken();
+    for (const passwordless of [false, true]) {
+      authMode.passwordless = passwordless;
+      for (const [method, route] of REFUSED) {
+        const body = method === "POST" ? { scope: "conductor" } : undefined;
+        expect((await call(method, route, bearer(token), body)).status, `${method} ${route} ${passwordless}`).toBe(401);
+      }
+      // A valid session cookie does not widen the token.
+      expect((await call("GET", "/instances", { ...bearer(token), ...COOKIE })).status).toBe(401);
+    }
+    expect(savedState().instances).toHaveLength(5);
+  });
+
+  it("leaves the orchestrator token and anonymous requests as they were on the session routes", async () => {
+    await createToken();
+    for (const [method, route] of ALLOWED.filter(([, route]) => !route.startsWith("/orchestrator/"))) {
+      expect((await call(method, route, bearer("secret"))).status, `orchestrator ${route}`).toBe(401);
+      expect((await call(method, route, {})).status, `no token ${route}`).toBe(401);
+    }
+    expect((await call("GET", "/orchestrator/children", {})).status).toBe(401);
+    expect((await call("GET", "/instances/plain001/session-data", COOKIE)).status).toBe(200);
+  });
+
+  it("answers 403 through the public tunnel", async () => {
+    const token = await createToken();
+    for (const [method, route] of [...ALLOWED, ["GET", "/instances"]]) {
+      const response = await call(method, route, { ...bearer(token), "cf-connecting-ip": "198.51.100.7" });
+      expect(response.status, `${method} ${route}`).toBe(403);
+    }
+  });
+
+  it("can add a location and dies with its orchestrator", async () => {
+    const token = await createToken();
+    // 400 for an empty body means the gate let it through; folder checks are covered in "adding a location".
+    expect((await call("POST", "/orchestrator/locations", bearer(token), {})).status).toBe(400);
+    expect((await call("DELETE", "/instances/orch0001", COOKIE)).status).toBe(204);
+    expect((await call("GET", "/orchestrator/children", bearer(token))).status).toBe(401);
   });
 });

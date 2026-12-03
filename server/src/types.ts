@@ -33,6 +33,8 @@ export interface InstanceRecord {
   orchestrator?: { config: OrchestratorConfig };
   // Hash of the orchestrator's API token, never the token itself.
   tokenHash?: string;
+  // Hash of the orchestrator's narrower token for a process outside its terminal.
+  conductorTokenHash?: string;
   // The orchestrator this instance is a child of. Only valid when that instance is an orchestrator.
   parentId?: string;
   // Free-form marker such as a ticket key; link is http or https only.

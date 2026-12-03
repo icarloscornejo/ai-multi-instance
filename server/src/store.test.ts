@@ -419,7 +419,7 @@ function makeV2File(): Record<string, unknown> {
   };
 }
 
-const ORCHESTRATION_KEYS = ["orchestrator", "tokenHash", "parentId", "tag"] as const;
+const ORCHESTRATION_KEYS = ["orchestrator", "tokenHash", "conductorTokenHash", "parentId", "tag"] as const;
 
 describe("schema v3 migration", () => {
   it("serves a v2 registry as v3 with every instance unchanged and none of them orchestration-aware", async () => {
@@ -446,6 +446,7 @@ describe("schema v3 migration", () => {
     Object.assign(firstInstance, {
       orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } },
       tokenHash: "abc",
+      conductorTokenHash: "def",
       parentId: "tree",
       tag: { label: "MI-1" },
     });
@@ -504,6 +505,7 @@ function makeOrchestrationState(): DashboardState {
         label: "orchestrator",
         orchestrator: { config: { jiraProjects: ["MI", "PDE"], maxChildren: 5, idleThresholdMinutes: 10, historyRetentionDays: 30 } },
         tokenHash: "5f4dcc3b5aa765d61d8327deb882cf99",
+        conductorTokenHash: "098f6bcd4621d373cade4e832627b4f6",
       },
       { ...base, id: "kid", label: "child", parentId: "orch", tag: { label: "MI-14", link: "https://example.atlassian.net/browse/MI-14" } },
       { ...base, id: "plain", label: "plain" },
@@ -536,6 +538,7 @@ const INVALID_ORCHESTRATION_CASES: Array<[string, (state: DashboardState) => voi
   ["a malformed tag link", (state) => { instanceOf(state, "kid").tag = { label: "x", link: "not a url" }; }],
   ["an empty tag label", (state) => { instanceOf(state, "kid").tag = { label: "" }; }],
   ["an empty tokenHash", (state) => { instanceOf(state, "orch").tokenHash = ""; }],
+  ["an empty conductorTokenHash", (state) => { instanceOf(state, "orch").conductorTokenHash = ""; }],
   ["a null orchestrator", (state) => { (instanceOf(state, "orch") as unknown as Record<string, unknown>).orchestrator = null; }],
 ];
 
