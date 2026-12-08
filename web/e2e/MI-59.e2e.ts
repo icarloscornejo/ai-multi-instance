@@ -36,7 +36,8 @@ async function open(page: Page, width: number, theme: Theme): Promise<void> {
 
 async function openBoard(page: Page, width: number): Promise<Locator> {
   await page.goto("/");
-  if (width <= 767) await page.getByText("kestra", { exact: true }).first().click();
+  // The orchestrator's card by name: once agent states land, the first "kestra" text is a label in the attention row.
+  if (width <= 767) await page.getByRole("button", { name: /^kestra / }).click();
   await page.getByRole("button", { name: "Board", exact: true }).first().click();
   const board: Locator = page.getByRole("region", { name: "Board", exact: true });
   await expect(board.getByRole("button", { name: "Respond" })).toBeVisible();

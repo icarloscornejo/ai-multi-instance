@@ -61,8 +61,13 @@ async function openNewInstance(page: Page): Promise<Locator> {
 }
 
 async function openDelete(page: Page): Promise<Locator> {
+  // The app focuses the terminal on load only if its font arrives within two frames, and the
+  // inspector grows when its data lands: both change what the capture shows, so settle both.
+  await page.locator(".xterm:visible .xterm-helper-textarea").focus();
   await page.getByText("boss", { exact: true }).first().click();
-  await page.getByRole("complementary", { name: "Inspector" }).getByRole("button", { name: "Close instance" }).click();
+  const inspector: Locator = page.getByRole("complementary", { name: "Inspector" });
+  await expect(inspector.getByText("Session cost")).toBeVisible();
+  await inspector.getByRole("button", { name: "Close instance" }).click();
   const dialog: Locator = page.getByRole("dialog", { name: "Close orchestrator" });
   await expect(dialog).toBeVisible();
   return dialog;

@@ -200,8 +200,15 @@ test("a failed delete stays in the dialog and Escape closes only the dialog", as
 
 test("phone: opens from home and Back closes it", async ({ page }) => {
   await openApp(page, 390);
-  await expect(entry(page)).toBeVisible();
-  await expect(page).toHaveScreenshot("home-390.png", { maxDiffPixelRatio: 0 });
+  // The layout rule, not exact pixels (screens.e2e captures this home): History comes after the
+  // last session and is reachable without scrolling sideways.
+  const lastCard = page.getByRole("button", { name: /^scratch/ });
+  await expect(lastCard).toBeVisible();
+  await entry(page).scrollIntoViewIfNeeded();
+  await expect(entry(page)).toBeInViewport();
+  const [cardBox, entryBox] = [await lastCard.boundingBox(), await entry(page).boundingBox()];
+  expect(entryBox!.y).toBeGreaterThanOrEqual(cardBox!.y + cardBox!.height);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await entry(page).click();
   await expect(rows(page)).toHaveCount(2);
   await page.goBack();

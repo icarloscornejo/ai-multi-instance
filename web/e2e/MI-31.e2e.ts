@@ -201,7 +201,7 @@ test("focus cycles inside the side panel and returns to the opener", async ({ pa
   const card: Locator = await openPanel(page);
   const open: Locator = panel(page);
   const first: Locator = button(open, "Previous session");
-  const last: Locator = open.locator("button:visible").filter({ hasText: "⋯" });
+  const last: Locator = button(open, "Increase terminal font size");
 
   // The title has nothing before it: Shift+Tab wraps to the last control.
   await page.keyboard.press("Shift+Tab");

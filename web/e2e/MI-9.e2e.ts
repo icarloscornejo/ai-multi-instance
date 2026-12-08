@@ -202,8 +202,8 @@ test("the desktop terminal has only floating A- and A+, and the zoom persists", 
   for (const control of [zoomOut, zoomIn]) {
     const box = (await control.boundingBox())!;
     expect(inBox(box)).toBe(true);
-    expect(box.width).toBeGreaterThanOrEqual(38);
-    expect(box.height).toBeGreaterThanOrEqual(32);
+    // Small on purpose on desktop (6b38dcb).
+    expect([box.width, box.height]).toEqual([22, 22]);
     expect(scrollBox.y + scrollBox.height).toBeLessThanOrEqual(box.y);
   }
 

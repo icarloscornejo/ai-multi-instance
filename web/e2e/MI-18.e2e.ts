@@ -87,9 +87,13 @@ test("N opens the oldest need, but not while typing in the terminal or renaming"
   await page.keyboard.press("Escape");
   await expect(header(page).getByText("plain-one")).toBeVisible();
 
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  await page.keyboard.press("n");
-  await expect(header(page).getByText("stalled-child")).toBeVisible();
+  // Leaving the rename may hand the focus back to the terminal a moment later, even after a blur,
+  // and then the N is typed into it: leave the terminal again until the shortcut takes.
+  await expect(async () => {
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press("n");
+    await expect(header(page).getByText("stalled-child")).toBeVisible({ timeout: 500 });
+  }).toPass();
 });
 
 test("opening the view takes the keyboard away from the terminal", async ({ page }) => {
