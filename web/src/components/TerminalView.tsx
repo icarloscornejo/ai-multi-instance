@@ -1428,6 +1428,9 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   const suppressAutoFocusRef = useRef<boolean>(suppressAutoFocus);
   suppressAutoFocusRef.current = suppressAutoFocus;
 
+  // What held the focus when this view opened, for the late-font focus below.
+  const focusedAtOpenRef = useRef<Element | null>(null);
+
   // When becoming visible again the container recovers real dimensions: re-fit and focus.
   // Double rAF because returning from Settings may leave the flex layout not yet settled
   // on the first frame (a single rAF sometimes measures the container mid-transition).
@@ -1439,6 +1442,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     }
     // A no-op when it already holds one: this effect also reruns when focusOnVisible changes.
     webglControlsRef.current?.attach();
+    focusedAtOpenRef.current = document.activeElement;
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         safeFit();
@@ -1455,6 +1459,18 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
       });
     });
   }, [visible, safeFit, focusOnVisible]);
+
+  // With a slow font the terminal is created after the focus above already ran. Focus it now,
+  // unless the user has moved to something else since the view opened (a dialog, an input).
+  useEffect(() => {
+    if (!fontReady || !visible || !focusOnVisible || suppressAutoFocusRef.current) return;
+    const focused: Element | null = document.activeElement;
+    if (focused === document.body || focused === focusedAtOpenRef.current) {
+      terminalRef.current?.focus();
+    }
+    // Only when the terminal gets created; later openings are the visibility effect's job.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fontReady]);
 
   // Selecting a rail row and double-clicking to rename it race: the click already made this
   // instance visible (see suppressAutoFocusRef above), so once the rename actually commits or
