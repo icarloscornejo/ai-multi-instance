@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   buildClaudeArgs,
   buildDigest,
-  CATEGORIES,
   collectLocations,
   countServerLogErrors,
   DreamError,
-  isAllowedLine,
+  isReportLine,
   localDayWindow,
+  redact,
   runDream,
   type DreamOptions,
 } from "./dream";
@@ -53,31 +53,54 @@ function options(overrides: Partial<DreamOptions> = {}): DreamOptions {
   };
 }
 
-const ANALYZER_TEST_GAP = envelope({ findings: [{ category: "test-gap", revert: false }] });
-const ORGANIZER_OK = envelope({ entries: [{ category: "test-gap", status: "ok" }], proposals: [] });
+// A session with a known snag, and the model answers recorded for it.
+const SNAG_PROMPT = "you pushed without running the build and it broke again";
+const SNAG = { category: "process", what: "A change was pushed without running the build and broke it", quote: "pushed without running the build" };
+const RULE = "- Run `npm run build` before pushing any change.";
+const ANALYZER = envelope({ snags: [SNAG] });
+const ORGANIZER = envelope({ proposals: [{ snag: "S1", file: "REVIEW.md", add: RULE }] });
+const NO_PROPOSALS = envelope({ proposals: [] });
+const NOTHING_APPLICABLE = "No applicable proposal tonight: no branch created.";
 
-async function oneSession(contents: string = transcript([userText("please add tests")]), location = "/work/alpha"): Promise<void> {
+async function oneSession(contents: string = transcript([userText(SNAG_PROMPT)]), location: string = world.repo): Promise<void> {
   await writeState(world, dashboardState([location]));
   await addSession(world, location, "s1", contents);
 }
 
-async function committed(file: string, branch = `dream/${DAY}`): Promise<string> {
-  return git(world.repo, "show", `${branch}:dream/${file}`);
+async function committed(file: string): Promise<string> {
+  return git(world.repo, "show", `dream/${DAY}:dream/${file}`);
+}
+
+function branches(): string {
+  return git(world.repo, "branch", "--list", "dream/*");
+}
+
+async function localReport(): Promise<string> {
+  return fs.readFile(path.join(world.dataDir, "dreams", `${DAY}.md`), "utf8");
 }
 
 describe("pure helpers", () => {
-  it("accepts only template lines and rejects paths, repo names and free text", () => {
-    expect(isAllowedLine("learnings", "- test-gap | seen 3 sessions, 1 reverts | as of 2026-12-01")).toBe(true);
-    expect(isAllowedLine("learnings", "- test-gap | seen 3 sessions, 1 reverts | as of 2026-12-01 | CONFLICT")).toBe(true);
-    expect(isAllowedLine("learnings", "- /Users/someone/secret-repo | seen 3 sessions, 1 reverts | as of 2026-12-01")).toBe(false);
-    expect(isAllowedLine("learnings", "- claude-multi-instance | seen 3 sessions, 1 reverts | as of 2026-12-01")).toBe(false);
-    expect(isAllowedLine("learnings", "- test-gap | seen 3 sessions, 1 reverts | as of 2026-12-01 see src/app.ts")).toBe(false);
-    expect(isAllowedLine("proposals", "- Add a test that covers test-gap issues (seen in 2 sessions, 0 reverts)")).toBe(true);
-    expect(isAllowedLine("proposals", "- Add a test that covers ../secret issues (seen in 2 sessions, 0 reverts)")).toBe(false);
-    expect(isAllowedLine("report", "- transcripts read: 3")).toBe(true);
-    expect(isAllowedLine("report", "- cost usd: 0.0123")).toBe(true);
-    expect(isAllowedLine("report", "- note: see /tmp/x")).toBe(false);
-    expect(CATEGORIES).toContain("test-gap");
+  it("accepts only template lines in the committed report", () => {
+    expect(isReportLine("- transcripts read: 3")).toBe(true);
+    expect(isReportLine("- cost usd: 0.0123")).toBe(true);
+    expect(isReportLine("- note: see /tmp/x")).toBe(false);
+  });
+
+  it("redacts tokens, passwords, emails and home folders", () => {
+    const secrets: string[] = [
+      "ghp_abcdefghijklmnopqrstuvwxyz0123",
+      "sk-ant-api03-abcdefghijklmnop",
+      "password=hunter2hunter2",
+      "Authorization: Bearer abcdefghijklmnop",
+      "https://user:pass123@example.com/x",
+      "someone@example.com",
+      "0123456789abcdef0123456789abcdef",
+    ];
+    for (const secret of secrets) {
+      expect(redact(secret), secret).toContain("[redacted]");
+    }
+    expect(redact("see /Users/someone/work/app.ts")).toBe("see ~/work/app.ts");
+    expect(redact(SNAG_PROMPT)).toBe(SNAG_PROMPT);
   });
 
   it("builds the local day window from local midnights", () => {
@@ -109,22 +132,24 @@ describe("pure helpers", () => {
     expect(countServerLogErrors(text, localDayWindow(DAY))).toBe(1);
   });
 
-  it("digests typed lines and error labels but never tool_result bodies, sidechains or other days", () => {
+  it("digests typed lines and short redacted errors, never successful output, sidechains or other days", () => {
     const text = transcript([
-      userText("typed by the user REVERT"),
+      userText("typed by the user"),
       userText("subagent prompt", 10, { isSidechain: true }),
       bashToolUse("t1", "git revert HEAD"),
-      toolResult("t1", "SECRET-RESULT-BODY", true),
+      toolResult("t1", "conflict in app.ts token=abcdef123456", true),
+      bashToolUse("t2", "ls"),
+      toolResult("t2", "SUCCESS-BODY", false),
       userText("old day line", 10, { timestamp: localIso(10, "2026-11-30") }),
     ]);
-    const { digest, hasRevert } = buildDigest(text, localDayWindow(DAY));
-    expect(digest).toContain("typed by the user REVERT");
+    const { digest } = buildDigest(text, localDayWindow(DAY));
+    expect(digest).toContain("typed by the user");
+    expect(digest).toContain("REVERT");
+    expect(digest).toMatch(/ERR Bash: git revert HEAD => conflict in app\.ts \[redacted\]/);
+    expect(digest).not.toContain("abcdef123456");
     expect(digest).not.toContain("subagent prompt");
-    expect(digest).not.toContain("SECRET-RESULT-BODY");
+    expect(digest).not.toContain("SUCCESS-BODY");
     expect(digest).not.toContain("old day line");
-    expect(digest).toMatch(/ERR Bash/);
-    expect(hasRevert).toBe(true);
-    expect(buildDigest(transcript([userText("REVERT typed only")]), localDayWindow(DAY)).hasRevert).toBe(false);
     expect(buildDigest("x".repeat(50000) + "\nnot json\n", localDayWindow(DAY)).digest.length).toBeLessThanOrEqual(20000);
   });
 
@@ -143,7 +168,6 @@ describe("selection and reading", () => {
     await addSession(world, "/work/alpha", "yesterday", transcript([userText("old", 10, { timestamp: localIso(10, "2026-11-30") })]));
     await addSession(world, "/work/beta", "configured-only", transcript([userText("beta work")]));
     await addSession(world, "/work/stranger", "foreign", transcript([userText("not ours")]));
-    await setReplies(world, [ANALYZER_TEST_GAP, ANALYZER_TEST_GAP, ORGANIZER_OK]);
     const outcome = await runDream(options({ dryRun: true }));
     expect(outcome.status).toBe("dry-run");
     expect(outcome.units).toBe(2);
@@ -181,15 +205,29 @@ describe("selection and reading", () => {
     await expect(runDream(options({ date: "../x" }))).rejects.toMatchObject({ exitCode: 2 });
     await expect(runDream(options({ date: "2026-02-30" }))).rejects.toMatchObject({ exitCode: 2 });
   });
+
+  it("spends the call budget on this repository's sessions first", async () => {
+    const worktree: string = `${world.repo}-MI-1-topic`;
+    await writeState(world, dashboardState(["/a/other", worktree]));
+    await addSession(world, "/a/other", "other", transcript([userText("elsewhere")]));
+    await addSession(world, worktree, "mine", transcript([userText(SNAG_PROMPT)]));
+    await setReplies(world, [ANALYZER, ORGANIZER]);
+    const outcome = await runDream(options({ maxCalls: 2 }));
+    expect(outcome.status).toBe("branch");
+    expect(await stubFile(world, "stdin-1.txt")).toContain(SNAG_PROMPT);
+  });
 });
 
 describe("model calls", () => {
-  it("sends the digest on stdin to the analyzer, then one organizer call, from an empty cwd with a minimal env", async () => {
-    await oneSession(transcript([userText("add the missing tests please")]));
-    await setReplies(world, [ANALYZER_TEST_GAP, ORGANIZER_OK]);
+  it("sends the digest on stdin to the analyzer, then the snags to the organizer, from an empty cwd with a minimal env", async () => {
+    await oneSession();
+    await setReplies(world, [ANALYZER, ORGANIZER]);
     const outcome = await runDream(options({ analyzerModel: "haiku", organizerModel: "sonnet", effort: "low" }));
     expect(outcome.calls).toBe(2);
-    expect(await stubFile(world, "stdin-1.txt")).toContain("add the missing tests please");
+    expect(await stubFile(world, "stdin-1.txt")).toContain(SNAG_PROMPT);
+    const organizerInput: string = await stubFile(world, "stdin-2.txt");
+    expect(organizerInput).toContain(SNAG.what);
+    expect(organizerInput).toContain("README.md");
     const argvAnalyzer: string[] = (await stubFile(world, "argv-1.txt")).split("\n");
     expect(argvAnalyzer[argvAnalyzer.indexOf("--tools") + 1]).toBe("");
     expect(argvAnalyzer).toContain("haiku");
@@ -218,111 +256,160 @@ describe("model calls", () => {
     await oneSession();
     await setReplies(world, [envelope("quota exceeded", null, true)]);
     await expect(runDream(options())).rejects.toMatchObject({ exitCode: 1 });
-    await setReplies(world, [ANALYZER_TEST_GAP], { 1: 3 });
+    await setReplies(world, [ANALYZER], { 1: 3 });
     await expect(runDream(options())).rejects.toMatchObject({ exitCode: 1 });
-    expect(git(world.repo, "branch", "--list", "dream/*")).toBe("");
+    expect(branches()).toBe("");
   });
 
   it("drops an invalid analyzer reply, accepts fenced JSON, and sums cost including the dropped reply", async () => {
-    await writeState(world, dashboardState(["/work/alpha"]));
-    await addSession(world, "/work/alpha", "a", transcript([userText("one")]));
-    await addSession(world, "/work/alpha", "b", transcript([userText("two")]));
-    const fenced = envelope("```json\n" + JSON.stringify({ findings: [{ category: "test-gap", revert: false }] }) + "\n```", 0.02);
-    await setReplies(world, [envelope("this is not json", 0.03), fenced, ORGANIZER_OK]);
+    await writeState(world, dashboardState([world.repo]));
+    await addSession(world, world.repo, "a", transcript([userText("one")]));
+    await addSession(world, world.repo, "b", transcript([userText(SNAG_PROMPT)]));
+    const fenced = envelope("```json\n" + JSON.stringify({ snags: [SNAG] }) + "\n```", 0.02);
+    await setReplies(world, [envelope("this is not json", 0.03), fenced, ORGANIZER]);
     const outcome = await runDream(options());
     expect(outcome.droppedReplies).toBe(1);
     expect(outcome.costUsd).toBeCloseTo(0.06, 6);
-    expect(await committed("learnings.md")).toContain("- test-gap | seen 1 sessions, 0 reverts | as of 2026-12-01");
+    expect(await committed("learnings.md")).toContain("| session b |");
   });
 
   it("treats a negative or absurd cost as an invalid reply and an invalid organizer reply as fatal", async () => {
     await oneSession();
-    await setReplies(world, [envelope({ findings: [{ category: "test-gap", revert: false }] }, -1)]);
-    const outcome = await runDream(options());
-    expect(outcome.status).toBe("no-findings");
-    await setReplies(world, [ANALYZER_TEST_GAP, envelope("not json at all")]);
+    await setReplies(world, [envelope({ snags: [SNAG] }, -1)]);
+    expect((await runDream(options())).status).toBe("no-findings");
+    await setReplies(world, [ANALYZER, envelope("not json at all")]);
     await expect(runDream(options())).rejects.toMatchObject({ exitCode: 1 });
-    await setReplies(world, [ANALYZER_TEST_GAP, envelope({ entries: [], proposals: [] }, 1e21)]);
+    await setReplies(world, [ANALYZER, envelope({ proposals: [] }, 1e21)]);
     await expect(runDream(options())).rejects.toMatchObject({ exitCode: 1 });
-    expect(git(world.repo, "branch", "--list", "dream/*")).toBe("");
-  });
-
-  it("makes no organizer call and no branch when no analyzer finding is valid", async () => {
-    await oneSession();
-    await setReplies(world, [envelope({ findings: [{ category: "made-up", revert: false }] })]);
-    const outcome = await runDream(options());
-    expect(outcome.status).toBe("no-findings");
-    expect(await callCount(world)).toBe(1);
-    expect(git(world.repo, "branch", "--list", "dream/*")).toBe("");
-    expect(await fs.readFile(path.join(world.dataDir, "dreams", `${DAY}.md`), "utf8")).toContain("# Dream 2026-12-01");
+    expect(branches()).toBe("");
   });
 });
 
-describe("proposals", () => {
-  it("proposes from 2 sessions or one real revert, not from a single plain session or a model-claimed revert", async () => {
-    await writeState(world, dashboardState(["/work/alpha"]));
-    await addSession(world, "/work/alpha", "a", transcript([userText("one"), bashToolUse("t1", "git revert HEAD"), toolResult("t1", "ok", false)]));
-    await addSession(world, "/work/alpha", "b", transcript([userText("two")]));
-    const analyzerRevert = envelope({ findings: [{ category: "scope-creep", revert: true }, { category: "docs", revert: false }] });
-    const analyzerPlain = envelope({ findings: [{ category: "docs", revert: true }] });
-    const organizer = envelope({
-      entries: [{ category: "scope-creep", status: "ok" }, { category: "docs", status: "ok" }],
-      proposals: [{ kind: "rule", category: "scope-creep" }, { kind: "test", category: "docs" }, { kind: "review-line", category: "docs" }],
-    });
-    await setReplies(world, [analyzerRevert, analyzerPlain, organizer]);
-    await runDream(options());
+describe("learnings and proposals", () => {
+  it("turns a known snag into a learning with its quote and an exact proposal", async () => {
+    await oneSession();
+    await setReplies(world, [ANALYZER, ORGANIZER]);
+    const outcome = await runDream(options());
+    expect(outcome.status).toBe("branch");
+    expect(await committed("learnings.md")).toContain(`- ${DAY} | process | session s1 | ${SNAG.what} | "${SNAG.quote}"`);
     const proposals: string = await committed("proposals.md");
-    expect(proposals).toContain("- Add a mechanical check for scope-creep issues (seen in 1 sessions, 1 reverts)");
-    expect(proposals).toContain("- Add a test that covers docs issues (seen in 2 sessions, 0 reverts)");
-    expect(proposals).toContain("- REVIEW.md: Check docs before approving a change (seen in 2 sessions, 0 reverts)");
-    const learnings: string = await committed("learnings.md");
-    expect(learnings).toContain("- docs | seen 2 sessions, 0 reverts | as of 2026-12-01");
+    expect(proposals).toContain("### REVIEW.md: new file");
+    expect(proposals).toContain(`Session s1 (process): ${SNAG.what}`);
+    expect(proposals).toContain(`\`\`\`\`\n${RULE}\n\`\`\`\``);
   });
 
-  it("does not propose from one plain session even when the organizer asks", async () => {
+  it("creates no branch and says so when nothing applicable comes out", async () => {
     await oneSession();
-    await setReplies(world, [ANALYZER_TEST_GAP, envelope({ entries: [{ category: "test-gap", status: "ok" }], proposals: [{ kind: "test", category: "test-gap" }] })]);
+    await setReplies(world, [ANALYZER, NO_PROPOSALS]);
+    expect((await runDream(options())).status).toBe("no-proposals");
+    expect(branches()).toBe("");
+    const report: string = await localReport();
+    expect(report).toContain(NOTHING_APPLICABLE);
+    expect(report).toContain(`session s1 | ${SNAG.what}`);
+  });
+
+  it("says so too when the session has no snag, without an organizer call", async () => {
+    await oneSession(transcript([userText("thanks, all good")]));
+    await setReplies(world, [envelope({ snags: [] })]);
+    expect((await runDream(options())).status).toBe("no-findings");
+    expect(await callCount(world)).toBe(1);
+    expect(branches()).toBe("");
+    expect(await localReport()).toContain(NOTHING_APPLICABLE);
+  });
+
+  it("drops snags whose quote is not in the session or whose category is unknown", async () => {
+    await oneSession();
+    await setReplies(world, [envelope({ snags: [{ ...SNAG, quote: "an invented sentence" }, { ...SNAG, category: "made-up" }, { category: "process" }] })]);
+    expect((await runDream(options())).status).toBe("no-findings");
+    expect(await callCount(world)).toBe(1);
+  });
+
+  it("rejects every proposal that cannot be applied as is", async () => {
+    await oneSession();
+    await fs.writeFile(path.join(world.repo, "app.test.ts"), "// existing\n");
+    git(world.repo, "add", "-A");
+    git(world.repo, "commit", "-q", "-m", "existing test");
+    const test = 'it("works", () => {});';
+    const rejected = [
+      { snag: "S9", file: "REVIEW.md", add: RULE },
+      { snag: "S1", file: "../outside.md", add: RULE },
+      { snag: "S1", file: "/etc/notes.md", add: RULE },
+      { snag: "S1", file: ".claude/rules.md", add: RULE },
+      { snag: "S1", file: "dream/learnings.md", add: RULE },
+      { snag: "S1", file: "missing-folder/notes.md", add: RULE },
+      { snag: "S1", file: "server.ts", add: RULE },
+      { snag: "S1", file: "app.test.ts", add: test },
+      { snag: "S1", file: "new.test.ts", add: "just prose, no test" },
+      { snag: "S1", file: "README.md", add: "hello" },
+      { snag: "S1", file: "REVIEW.md", add: "" },
+      { snag: "S1", file: "REVIEW.md", add: "x".repeat(2001) },
+      { snag: "S1", file: "REVIEW.md", add: "use token=abcdef123456 here" },
+    ];
+    for (const proposal of rejected) {
+      await setReplies(world, [ANALYZER, envelope({ proposals: [proposal] })]);
+      expect((await runDream(options())).status, JSON.stringify(proposal).slice(0, 80)).toBe("no-proposals");
+    }
+    expect(branches()).toBe("");
+  });
+
+  it("accepts a new test file and text appended to an existing document", async () => {
+    await oneSession();
+    const test = 'it("builds", () => {\n  expect(true).toBe(true);\n});';
+    await setReplies(world, [ANALYZER, envelope({ proposals: [{ snag: "S1", file: "new.test.ts", add: test }, { snag: "S1", file: "README.md", add: RULE }] })]);
     await runDream(options());
-    expect(await committed("proposals.md")).not.toMatch(/test-gap/);
+    const proposals: string = await committed("proposals.md");
+    expect(proposals).toContain("### new.test.ts: new file");
+    expect(proposals).toContain("### README.md: append at the end");
+    expect(proposals).toContain(test);
+  });
+});
+
+describe("two proposals for one new file", () => {
+  it("appends the second document text instead of creating the file twice, and keeps one test file", async () => {
+    await oneSession();
+    const test = 'it("one", () => {});';
+    const proposals = [
+      { snag: "S1", file: "REVIEW.md", add: RULE },
+      { snag: "S1", file: "REVIEW.md", add: "- Read the diff before pushing." },
+      { snag: "S1", file: "new.test.ts", add: test },
+      { snag: "S1", file: "new.test.ts", add: 'it("two", () => {});' },
+    ];
+    await setReplies(world, [ANALYZER, envelope({ proposals })]);
+    await runDream(options());
+    const written: string = await committed("proposals.md");
+    expect(written.match(/### REVIEW\.md: new file/g)).toHaveLength(1);
+    expect(written.match(/### REVIEW\.md: append at the end/g)).toHaveLength(1);
+    expect(written.match(/### new\.test\.ts/g)).toHaveLength(1);
   });
 });
 
 describe("privacy", () => {
-  it("never lets canary text from any input or reply reach git, and quarantines the rejected pieces", async () => {
+  it("keeps other projects' sessions out of git, quoting them only in the local report", async () => {
     const canary = "CANARY-9f3a7c";
-    const canaryPath = `/Users/${canary}/secret-repo`;
-    await writeState(world, dashboardState([`/work/${canary}`]));
-    await addSession(world, `/work/${canary}`, "s", transcript([userText(`please touch ${canaryPath}`)]));
-    await fs.writeFile(path.join(world.dataDir, "server.log"), `[${localIso(9)}] ERROR ${canary} exploded\n`);
-    const analyzer = envelope({ findings: [{ category: "test-gap", revert: false, note: canary }, { category: canaryPath, revert: false }, { category: "test-gap\ninjected", revert: false }] });
-    const organizer = envelope({
-      entries: [{ category: "test-gap", status: "ok", note: canary }, { category: canaryPath, status: "ok" }, { category: "invented", status: "ok" }],
-      proposals: [{ kind: "test", category: canaryPath }, { kind: "novel", category: "test-gap" }],
-      note: canary,
-    });
-    await setReplies(world, [analyzer, organizer]);
+    const other = `/work/${canary}`;
+    await writeState(world, dashboardState([other, world.repo]));
+    await addSession(world, other, "private", transcript([userText(`the ${canary} budget is wrong again`)]));
+    await addSession(world, world.repo, "mine", transcript([userText(SNAG_PROMPT)]));
+    const private_ = envelope({ snags: [{ category: "other", what: `The ${canary} budget was wrong`, quote: `${canary} budget is wrong` }] });
+    // This repository's sessions are analyzed first.
+    await setReplies(world, [ANALYZER, private_, ORGANIZER]);
     await runDream(options());
-    const everything: string = [
-      git(world.repo, "log", "-1", "--format=%an %ae %cn %ce %B", `dream/${DAY}`),
-      git(world.repo, "ls-tree", "-r", "--name-only", `dream/${DAY}`),
-      git(world.repo, "branch", "--list"),
-      await committed("learnings.md"),
-      await committed("proposals.md"),
-      await committed(`report-${DAY}.md`),
-    ].join("\n");
+    expect(await stubFile(world, "stdin-3.txt")).not.toContain(canary);
+    const everything: string = [await committed("learnings.md"), await committed("proposals.md"), await committed(`report-${DAY}.md`)].join("\n");
     expect(everything).not.toContain(canary);
-    expect(everything).not.toContain("/Users/");
-    expect(everything).not.toContain("invented");
-    const quarantine: string = await fs.readFile(path.join(world.dataDir, "dreams", "quarantine.txt"), "utf8");
-    expect(quarantine).toContain(canary);
-    for (const file of ["learnings.md", "proposals.md", `report-${DAY}.md`]) {
-      for (const line of (await committed(file)).split("\n")) {
-        const kind = file.startsWith("report") ? "report" : file.startsWith("learn") ? "learnings" : "proposals";
-        if (line.startsWith("- ")) {
-          expect(isAllowedLine(kind, line)).toBe(true);
-        }
-      }
-    }
+    expect(await localReport()).toContain(`${canary} budget is wrong`);
+  });
+
+  it("never copies a secret into git even when the model quotes around it", async () => {
+    await oneSession(transcript([userText("push failed, I had set password=hunter2hunter2 in the script")]));
+    const leaking = { category: "security", what: "The password hunter2 was password=hunter2hunter2", quote: "push failed" };
+    const clean = { category: "security", what: "A password was hardcoded in a script", quote: "I had set [redacted] in the script" };
+    await setReplies(world, [envelope({ snags: [leaking, clean] }), envelope({ proposals: [{ snag: "S1", file: "REVIEW.md", add: "- Never hardcode a password in a script." }] })]);
+    await runDream(options());
+    expect(await stubFile(world, "stdin-1.txt")).not.toContain("hunter2");
+    const everything: string = [await committed("learnings.md"), await committed("proposals.md"), await localReport()].join("\n");
+    expect(everything).not.toContain("hunter2");
+    expect(everything).toContain("A password was hardcoded in a script");
   });
 });
 
@@ -333,7 +420,7 @@ describe("local files", () => {
     const victim: string = path.join(world.root, "victim.txt");
     await fs.writeFile(victim, "keep me");
     await fs.symlink(victim, path.join(world.dataDir, "dreams", "quarantine.txt"));
-    await setReplies(world, [envelope({ findings: [{ category: "bogus", revert: false }] })]);
+    await setReplies(world, [envelope({ snags: [{ category: "bogus" }] })]);
     await expect(runDream(options())).rejects.toBeInstanceOf(DreamError);
     expect(await fs.readFile(victim, "utf8")).toBe("keep me");
   });
@@ -341,12 +428,12 @@ describe("local files", () => {
   it("creates the dreams dir 0700 and files 0600 and counts server log errors in the report", async () => {
     await oneSession();
     await fs.writeFile(path.join(world.dataDir, "server-dev.log"), `[${localIso(9)}] ERROR one\n[${localIso(10)}] ERROR two\n`);
-    await setReplies(world, [ANALYZER_TEST_GAP, ORGANIZER_OK]);
+    await setReplies(world, [ANALYZER, ORGANIZER]);
     await runDream(options());
     const dreams: string = path.join(world.dataDir, "dreams");
     expect((await fs.stat(dreams)).mode & 0o777).toBe(0o700);
     expect((await fs.stat(path.join(dreams, `${DAY}.md`))).mode & 0o777).toBe(0o600);
-    const report: string = await fs.readFile(path.join(dreams, `${DAY}.md`), "utf8");
+    const report: string = await localReport();
     expect(report).toContain("- server log errors: 2");
     expect(report).toContain("- cost usd: 0.0200");
     expect(report).toContain("- dream branches present: 0");

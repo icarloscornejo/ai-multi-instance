@@ -24,7 +24,7 @@ let world: World;
 
 beforeEach(async () => {
   world = await makeWorld();
-  await writeState(world, dashboardState(["/work/alpha"]));
+  await writeState(world, dashboardState([world.repo]));
 });
 afterEach(async () => {
   await world.cleanup();
@@ -42,20 +42,21 @@ function options(overrides: Partial<DreamOptions> = {}): DreamOptions {
   };
 }
 
-const ANALYZER = envelope({ findings: [{ category: "test-gap", revert: false }] });
-const ORGANIZER = envelope({ entries: [{ category: "test-gap", status: "ok" }], proposals: [{ kind: "test", category: "test-gap" }] });
+const ANALYZER = envelope({ snags: [{ category: "test-gap", what: "A test was missing", quote: "no test for this" }] });
+const organizer = (date: string): string => envelope({ proposals: [{ snag: "S1", file: "REVIEW.md", add: `- test-gap rule of ${date}` }] });
+const ORGANIZER = organizer(DAY);
 
-// Two sessions on the given date so a proposal is eligible; replaces earlier sessions.
+// Replaces earlier sessions with `count` sessions of this repository on the given date.
 async function sessionsOn(date: string, count = 2): Promise<void> {
   await fs.rm(world.projectsDir, { recursive: true, force: true });
   for (let index = 0; index < count; index += 1) {
-    await addSession(world, "/work/alpha", `${date}-${index}`, transcript([userText(`work ${index}`, 10, { timestamp: localIso(10, date) })]));
+    await addSession(world, world.repo, `${date}-${index}`, transcript([userText(`no test for this ${index}`, 10, { timestamp: localIso(10, date) })]));
   }
 }
 
 async function night(date: string, count = 2): Promise<void> {
   await sessionsOn(date, count);
-  await setReplies(world, [...Array(count).fill(ANALYZER), ORGANIZER]);
+  await setReplies(world, [...Array(count).fill(ANALYZER), organizer(date)]);
   await runDream(options({ date }));
 }
 
@@ -82,7 +83,7 @@ describe("branch creation", { timeout: 20_000 }, () => {
     );
     expect(git(world.repo, "rev-parse", "main")).toBe(mainTip);
     expect({ head: git(world.repo, "rev-parse", "HEAD"), status: git(world.repo, "status", "--porcelain"), worktrees: git(world.repo, "worktree", "list") }).toEqual(before);
-    expect(show("proposals.md", `dream/${DAY}`)).toContain("- Add a test that covers test-gap issues (seen in 2 sessions, 0 reverts)");
+    expect(show("proposals.md", `dream/${DAY}`)).toContain(`- test-gap rule of ${DAY}`);
   });
 
   it("ignores hooks, filters, inherited GIT_* identity and a pre-existing index", async () => {
@@ -92,7 +93,7 @@ describe("branch creation", { timeout: 20_000 }, () => {
       await fs.writeFile(file, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
     }
     await fs.writeFile(path.join(world.repo, ".gitattributes"), "dream/* filter=spoil\n");
-    git(world.repo, "config", "filter.spoil.clean", "sed s/test-gap/SPOILED/");
+    git(world.repo, "config", "filter.spoil.clean", "sed s/test-gap/SPOILED/g");
     git(world.repo, "add", ".gitattributes");
     git(world.repo, "commit", "-q", "-m", "attrs");
     await fs.rm(marker, { force: true });
@@ -146,12 +147,13 @@ describe("nights", () => {
     await night(DAY);
     await night(NEXT_DAY);
     expect(git(world.repo, "rev-parse", `dream/${NEXT_DAY}^`)).toBe(git(world.repo, "rev-parse", "main"));
-    expect(show("learnings.md", `dream/${NEXT_DAY}`)).toContain("seen 2 sessions, 0 reverts | as of 2026-12-02");
+    expect(show("learnings.md", `dream/${NEXT_DAY}`)).toContain(`- ${NEXT_DAY} | test-gap`);
+    expect(show("learnings.md", `dream/${NEXT_DAY}`)).not.toContain(`- ${DAY} |`);
     expect(show("report-" + NEXT_DAY + ".md", `dream/${NEXT_DAY}`)).toContain("- dream branches present: 1");
   });
 
   for (const method of ["merge commit", "squash"]) {
-    it(`accumulates after night 1 is merged by ${method}, keeps superseded lines and proposals, and refuses the merged date`, async () => {
+    it(`accumulates after night 1 is merged by ${method}, keeps old learnings and proposals, and refuses the merged date`, async () => {
       await night(DAY);
       if (method === "squash") {
         git(world.repo, "merge", "-q", "--squash", `dream/${DAY}`);
@@ -162,9 +164,9 @@ describe("nights", () => {
       git(world.repo, "branch", "-D", `dream/${DAY}`);
       await night(NEXT_DAY);
       const learnings: string = show("learnings.md", `dream/${NEXT_DAY}`);
-      expect(learnings).toContain("- test-gap | seen 4 sessions, 0 reverts | as of 2026-12-02");
-      expect(learnings).toMatch(/## Superseded 2026-12-02\n+- test-gap \| seen 2 sessions, 0 reverts \| as of 2026-12-01/);
-      expect(show("proposals.md", `dream/${NEXT_DAY}`).match(/Add a test that covers test-gap/g)).toHaveLength(1);
+      expect(learnings).toContain(`- ${DAY} | test-gap`);
+      expect(learnings).toContain(`- ${NEXT_DAY} | test-gap`);
+      expect(show("proposals.md", `dream/${NEXT_DAY}`).match(/- test-gap rule of /g)).toHaveLength(2);
       const calls: number = await callCount(world);
       const rerun = await runDream(options());
       expect(rerun.status).toBe("published");
@@ -172,36 +174,13 @@ describe("nights", () => {
     });
   }
 
-  it("keeps old lines under Superseded without summing them, quarantines lines off the template and marks CONFLICT", async () => {
-    await fs.mkdir(path.join(world.repo, "dream"), { recursive: true });
-    await fs.writeFile(
-      path.join(world.repo, "dream", "learnings.md"),
-      [
-        "# Dream learnings",
-        "",
-        "- test-gap | seen 5 sessions, 1 reverts | as of 2026-11-20",
-        "- docs | seen 1 sessions, 0 reverts | as of 2026-11-20",
-        "- /Users/leaked/path | seen 1 sessions, 0 reverts | as of 2026-11-20",
-        "",
-        "## Superseded 2026-11-10",
-        "",
-        "- test-gap | seen 3 sessions, 0 reverts | as of 2026-11-01",
-        "",
-      ].join("\n")
-    );
-    git(world.repo, "add", "-A");
-    git(world.repo, "commit", "-q", "-m", "seed learnings");
-    await sessionsOn(DAY, 1);
-    await setReplies(world, [ANALYZER, envelope({ entries: [{ category: "test-gap", status: "conflict" }], proposals: [] })]);
-    await runDream(options());
-    const learnings: string = show("learnings.md", `dream/${DAY}`);
-    expect(learnings).toContain("- test-gap | seen 6 sessions, 1 reverts | as of 2026-12-01 | CONFLICT");
-    expect(learnings).toContain("- docs | seen 1 sessions, 0 reverts | as of 2026-11-20");
-    expect(learnings).toContain("## Superseded 2026-11-10");
-    expect(learnings).toContain("- test-gap | seen 3 sessions, 0 reverts | as of 2026-11-01");
-    expect(learnings).toContain("- test-gap | seen 5 sessions, 1 reverts | as of 2026-11-20");
-    expect(learnings).not.toContain("leaked");
-    expect(await fs.readFile(path.join(world.dataDir, "dreams", "quarantine.txt"), "utf8")).toContain("/Users/leaked/path");
+  it("does not open a branch to repeat a proposal already merged", async () => {
+    await night(DAY);
+    git(world.repo, "merge", "-q", "--no-ff", "-m", "merge dream", `dream/${DAY}`);
+    await sessionsOn(NEXT_DAY, 1);
+    await setReplies(world, [ANALYZER, ORGANIZER]);
+    expect((await runDream(options({ date: NEXT_DAY }))).status).toBe("no-proposals");
+    expect(git(world.repo, "branch", "--list", `dream/${NEXT_DAY}`)).toBe("");
   });
 
   it("aborts on an invalid report at a published-marker name", async () => {
@@ -221,7 +200,7 @@ describe("lock", () => {
     await sessionsOn(DAY, 1);
     const commonDirectory: string = path.resolve(world.repo, git(world.repo, "rev-parse", "--git-common-dir"));
     const release = await lockfile.lock(commonDirectory, { lockfilePath: path.join(commonDirectory, "dream.lock"), stale: 600000 });
-    await setReplies(world, [envelope({ findings: [{ category: "nope", revert: false }] })]);
+    await setReplies(world, [envelope({ snags: [] })]);
     await expect(runDream(options({ repo: path.join(world.repo, ".") }))).rejects.toMatchObject({ exitCode: 1, message: expect.stringContaining("holds the lock") });
     expect(await callCount(world)).toBe(0);
     await release();

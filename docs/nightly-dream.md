@@ -1,6 +1,6 @@
 # Nightly dream
 
-`scripts/dream.sh` reads one day of dashboard sessions, writes a short counts-only report, and proposes what to learn from the day on a branch named `dream/YYYY-MM-DD`. It never touches `main`, the checked-out branch, the index or the working tree: you accept the branch or drop it.
+`scripts/dream.sh` reads one day of dashboard sessions, lists the concrete snags it saw, and proposes exact changes that would prevent them, on a branch named `dream/YYYY-MM-DD`. It never touches `main`, the checked-out branch, the index or the working tree: you accept the branch or drop it.
 
 ## What it reads
 
@@ -12,13 +12,17 @@ The day is the local calendar day. A transcript that spans midnight counts on bo
 
 ## What it does
 
-1. Builds a short digest per transcript on this machine: the lines the user typed, which tools returned errors, and whether a `git revert`, `reset --hard`, `checkout --`, `restore` or `stash drop` ran. Tool output and subagent turns are left out.
-2. Runs one `claude -p` per transcript on a cheap model (default `haiku`, effort `low`), with no tools at all, so no shell and no network tool, from an empty temp folder with a minimal environment. The model can only answer with categories from a fixed list; the script ignores everything else.
-3. Runs one organizer call (default `sonnet`) that sees only category counts and the previous table. It can mark a category `conflict` and pick which kind of proposal fits (a test, a mechanical check, or a REVIEW.md line). The script, not the model, adds the counts and decides who qualifies: a category seen in 2 or more sessions, or with any real revert.
-4. Writes `data/dreams/YYYY-MM-DD.md` with counts only (what was read, replies kept and dropped, calls, cost). Rejected model output goes to `data/dreams/quarantine.txt`, which stays on this machine.
-5. Creates the branch `dream/YYYY-MM-DD` from `main` (or `origin/main` when there is no local `main`) with one commit that adds or updates `dream/learnings.md`, `dream/proposals.md` and `dream/report-YYYY-MM-DD.md`. Nothing is deleted: a line whose counts changed moves under `## Superseded <date>`, and `CONFLICT` marks what the organizer could not decide.
+1. Builds a short digest per transcript on this machine: the lines typed to the agent, each failed tool call with a short piece of its error, and whether a `git revert`, `reset --hard`, `checkout --`, `restore` or `stash drop` ran. Successful tool output and subagent turns are left out, and tokens, passwords, emails and home folder names are redacted.
+2. Runs one `claude -p` per transcript on a cheap model (default `haiku`, effort `low`), with no tools at all, so no shell and no network tool, from an empty temp folder with a minimal environment. It answers with up to 3 snags: category, what happened and a short quote. A snag is kept only if the quote really is in that session.
+3. Runs one organizer call (default `sonnet`) with the snags of this repository's sessions and the repository's file list. It answers with up to 5 proposals: a file and the exact text to add. The script keeps only what applies as is: text to append to a Markdown file, or a complete new test file, in a folder that exists, never twice.
+4. Writes `data/dreams/YYYY-MM-DD.md`: the counts, every snag of the night, and `No applicable proposal tonight: no branch created.` when that is the case. Rejected model output goes to `data/dreams/quarantine.txt`. Both stay on this machine.
+5. Only when at least one proposal survives, creates the branch `dream/YYYY-MM-DD` from `main` (or `origin/main` when there is no local `main`) with one commit that appends to `dream/learnings.md` and `dream/proposals.md` and adds `dream/report-YYYY-MM-DD.md` (counts only). Proposals are not applied for you: each one says which file and whether it is a new file or goes at the end.
 
-Nothing a model wrote is ever copied into a file that could be committed: only fixed labels and numbers are rendered, and every line is checked against a strict template first. Lines in an existing table that do not match the templates are not republished; they go to the quarantine.
+## What can reach git
+
+Quotes and proposals are committed only for sessions of the repository the dream runs on: the checkout, its worktrees, and folders named `<main checkout>-<something>`. Snags from every other project stay in the local report, because the branch may end up in a public remote. Redaction is a list of patterns, not a guarantee: read a branch before merging or pushing it.
+
+The transcripts come from one Claude profile. If this repository is worked on under another one, point `CLAUDE_CONFIG_DIR` at that profile or no branch will ever appear.
 
 ## Merging
 
@@ -38,7 +42,7 @@ The report and quarantine live under `data/dreams/`, which must be ignored by gi
 
 - The job refuses to run if Claude managed settings exist under `/Library/Application Support/ClaudeCode`, because managed hooks could see the digest. Other managed policy (profiles, remote settings) cannot be checked from a script: run it on a personal profile of a machine without managed policy.
 - The CLI still talks to the inference service; "no network" means the model has no tool to use one.
-- A folder name in the projects directory does not say which folder it came from (`/a/b-c` and `/a-b/c` encode alike), so two such locations share one folder. The digest only goes to the local model, never to git.
+- A folder name in the projects directory does not say which folder it came from (`/a/b-c` and `/a-b/c` encode alike), so two such locations share one folder. Such a folder counts as this repository only if every location that encodes to it does.
 
 ## Scheduling (not installed)
 

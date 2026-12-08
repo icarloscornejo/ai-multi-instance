@@ -118,4 +118,5 @@ are not caught.
 - [Orchestrators](docs/orchestrator-api.md): make an agent split work into
   child sessions with the `mi` command, and the token API behind it.
 - [Nightly dream](docs/nightly-dream.md): a nightly report of what the day's
-  sessions struggled with, with a launchd example.
+  sessions struggled with and exact changes that would prevent it, with a
+  launchd example.
