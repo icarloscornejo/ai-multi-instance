@@ -3,7 +3,7 @@
 import { useRef, type ReactElement, type ReactNode } from "react";
 import { toItems } from "../../../server/src/conversationReducer";
 import type { ConversationEvent } from "../types";
-import { Tool, type ToolProps } from "./ConversationTool";
+import { SUMMARY, Tool, type ToolProps } from "./ConversationTool";
 import { Markdown } from "./Markdown";
 
 type Of<K extends ConversationEvent["kind"]> = Extract<ConversationEvent, { kind: K }>;
@@ -11,7 +11,24 @@ type Of<K extends ConversationEvent["kind"]> = Extract<ConversationEvent, { kind
 interface ToolRow extends ToolProps {
   key: string;
 }
-type Row = ToolRow | { key: string; event: ConversationEvent };
+interface EventRow {
+  key: string;
+  event: ConversationEvent;
+}
+interface PlanRow {
+  key: string;
+  plan: Of<"plan">;
+  active: boolean;
+}
+// Everything one subagent did, apart from the main thread.
+interface AgentRow {
+  key: string;
+  agentId: string;
+  label?: string;
+  status: Of<"subagent">["status"];
+  rows: Row[];
+}
+type Row = ToolRow | EventRow | PlanRow | AgentRow;
 
 // Everything between two user messages is one turn of the agent.
 interface Turn {
@@ -20,23 +37,40 @@ interface Turn {
 }
 
 // A turn keeps the key its rows were first drawn under: an older page can put rows, and even the
-// user message that opens it, before the ones on screen, which must not be rebuilt.
-export function turnKey(turn: Turn, known: Map<string, string>): string {
-  const key: string = turn.rows.map((row) => known.get(row.key)).find((held) => held !== undefined) ?? turn.rows[0].key;
-  for (const row of turn.rows) known.set(row.key, key);
-  return key;
+// user message that opens it, before the ones on screen, which must not be rebuilt. It can also move
+// a plan or a subagent's block to an earlier turn, so keys are given from the last turn back: the
+// ones on screen keep theirs and none is given twice.
+export function keyTurns(turns: { rows: { key: string }[] }[], known: Map<string, string>): string[] {
+  const used = new Set<string>();
+  const keys: string[] = [];
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const { rows } = turns[index];
+    let key: string = rows.map((row) => known.get(row.key)).find((held) => held !== undefined && !used.has(held)) ?? rows[0].key;
+    while (used.has(key)) key += "+";
+    used.add(key);
+    for (const row of rows) known.set(row.key, key);
+    keys[index] = key;
+  }
+  return keys;
 }
 
 const shown = (event: ConversationEvent): boolean =>
   event.kind !== "status" && !(event.kind === "message" && event.text.trim() === "");
 
-// The message item ids that more than one row carries.
+// A message's item inside its scope: two subagents may use the same item id.
+const itemOf = (event: Of<"message"> & { itemId: string }): string =>
+  event.agentId === undefined ? event.itemId : `${event.agentId}\u0000${event.itemId}`;
+
+const hasItem = (event: ConversationEvent): event is Of<"message"> & { itemId: string } =>
+  event.kind === "message" && event.itemId !== undefined;
+
+// The message items that more than one row carries.
 function sharedItems(events: ConversationEvent[]): Set<string> {
   const seen = new Set<string>();
   const shared = new Set<string>();
   for (const event of events) {
-    if (event.kind !== "message" || event.itemId === undefined || !shown(event)) continue;
-    (seen.has(event.itemId) ? shared : seen).add(event.itemId);
+    if (!hasItem(event) || !shown(event)) continue;
+    (seen.has(itemOf(event)) ? shared : seen).add(itemOf(event));
   }
   return shared;
 }
@@ -44,38 +78,79 @@ function sharedItems(events: ConversationEvent[]): Set<string> {
 // Keys are prefixed by what they name, so ids of different sources cannot collide, and a message
 // keeps its key while partials replace it. callIds may repeat; eventIds cannot.
 function rowKey(event: ConversationEvent, shared: Set<string>): string {
-  if (event.kind !== "message" || event.itemId === undefined) return `ev:${event.eventId}`;
-  return shared.has(event.itemId) ? `m:${event.turnId ?? ""}:${event.itemId}` : `m:${event.itemId}`;
+  if (!hasItem(event)) return `ev:${event.eventId}`;
+  const item: string = itemOf(event);
+  return shared.has(item) ? `m:${event.turnId ?? ""}:${item}` : `m:${item}`;
 }
 
 export function toTurns(events: ConversationEvent[]): Turn[] {
   const turns: Turn[] = [];
   const shared: Set<string> = sharedItems(events);
+  const agents = new Map<string, AgentRow>();
+  // Plan ids are only unique inside one scope: the main thread ("") or one subagent.
+  const plans = new Map<string, PlanRow>();
+  // The plan each scope updated last since the last user message: the only ones still active.
+  const latest = new Map<string, PlanRow>();
   let agentTurn: Turn | null = null;
-  for (const item of toItems(events)) {
-    let row: Row;
-    if ("event" in item) {
-      const { event } = item;
-      if (!shown(event)) continue;
-      row = { key: rowKey(event, shared), event };
-      if (event.kind === "message" && event.role === "user") {
-        turns.push({ user: true, rows: [row] });
-        agentTurn = null;
-        continue;
-      }
-    } else {
-      row = { key: rowKey(item.call ?? item.result, shared), ...item };
-    }
+  const mainRows = (): Row[] => {
     if (agentTurn === null) {
       agentTurn = { user: false, rows: [] };
       turns.push(agentTurn);
     }
-    agentTurn.rows.push(row);
+    return agentTurn.rows;
+  };
+  const agentRow = (agentId: string): AgentRow => {
+    let row: AgentRow | undefined = agents.get(agentId);
+    if (row === undefined) {
+      row = { key: `agent:${agentId}`, agentId, status: "unknown", rows: [] };
+      agents.set(agentId, row);
+      mainRows().push(row);
+    }
+    return row;
+  };
+  const rowsOf = (agentId: string | undefined): Row[] => (agentId === undefined ? mainRows() : agentRow(agentId).rows);
+
+  for (const item of toItems(events)) {
+    if (!("event" in item)) {
+      const first: Of<"tool_call"> | Of<"tool_result"> = item.call ?? item.result;
+      rowsOf(first.agentId).push({ key: rowKey(first, shared), ...item });
+      continue;
+    }
+    const { event } = item;
+    if (!shown(event)) continue;
+    if (event.kind === "message" && event.role === "user" && event.agentId === undefined) {
+      turns.push({ user: true, rows: [{ key: rowKey(event, shared), event }] });
+      agentTurn = null;
+      latest.clear();
+      continue;
+    }
+    if (event.kind === "subagent") {
+      const row: AgentRow = agentRow(event.agentId);
+      row.status = event.status;
+      row.label = event.label ?? row.label;
+      continue;
+    }
+    if (event.kind === "plan") {
+      const scope: string = event.agentId ?? "";
+      const key: string = `plan:${scope}\u0000${event.itemId}`;
+      let row: PlanRow | undefined = plans.get(key);
+      if (row === undefined) {
+        row = { key, plan: event, active: false };
+        plans.set(key, row);
+        rowsOf(event.agentId).push(row);
+      }
+      row.plan = event;
+      latest.set(scope, row);
+      continue;
+    }
+    rowsOf(event.agentId).push({ key: rowKey(event, shared), event });
   }
+  for (const row of latest.values()) row.active = true;
   return turns;
 }
 
 const muted = (text: string): ReactNode => <p className="break-words text-[13px] text-txt-secondary">{text}</p>;
+const caption = (text: string): ReactNode => <p className="text-[12px] font-[650] text-txt-secondary">{text}</p>;
 
 function Content({ event }: { event: ConversationEvent }): ReactNode {
   switch (event.kind) {
@@ -99,22 +174,97 @@ function Content({ event }: { event: ConversationEvent }): ReactNode {
   }
 }
 
+const STEP_WORD: Record<Of<"plan">["items"][number]["state"], string> = {
+  pending: "Pending",
+  in_progress: "In progress",
+  completed: "Done",
+  unknown: "Unknown",
+};
+
+// Only the steps and states the provider sent: nothing is counted or worked out from them.
+function Plan({ plan, active }: Omit<PlanRow, "key">): ReactElement {
+  return (
+    <details data-plan="" open={active} className="text-[13px]">
+      <summary className={SUMMARY}>
+        <span className="font-[650]">{active ? "Plan" : "Earlier plan"}</span>
+      </summary>
+      <ol className="flex flex-col gap-[4px] pl-[18px]">
+        {/* The list is replaced whole and ids may repeat or be missing: position is the key. */}
+        {plan.items.map((item, index) => (
+          <li key={index} className="flex gap-[8px]">
+            <span className="w-[76px] flex-none text-txt-secondary">{STEP_WORD[item.state]}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{item.text}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+const AGENT_WORD: Record<AgentRow["status"], string> = {
+  running: "Running",
+  completed: "Done",
+  error: "Failed",
+  interrupted: "Stopped",
+  unknown: "Unknown",
+};
+
+// A subagent lives inside its own agent's process: there is nothing here to open or stop on its own.
+function Subagent({ row }: { row: AgentRow }): ReactElement {
+  return (
+    <details data-agent={row.agentId} className="text-[13px]">
+      <summary className={SUMMARY}>
+        <span className="flex-none font-[650]">Subagent</span>
+        <span className="min-w-0 flex-1 truncate">{row.label}</span>
+        <span className={`flex-none ${row.status === "error" ? "font-[650] text-diff-removed" : ""}`}>{AGENT_WORD[row.status]}</span>
+      </summary>
+      <div className="ml-[4px] flex min-w-0 flex-col gap-[8px] border-l border-line pl-[12px] text-[15px]">
+        {row.rows.length === 0
+          ? muted("No activity recorded")
+          : row.rows.map((inner) => (
+              <div key={inner.key} className="min-w-0">
+                <RowView row={inner} />
+              </div>
+            ))}
+      </div>
+    </details>
+  );
+}
+
+function RowView({ row }: { row: Row }): ReactNode {
+  if ("plan" in row) return <Plan plan={row.plan} active={row.active} />;
+  if ("rows" in row) return <Subagent row={row} />;
+  if (!("event" in row)) return <Tool {...row} />;
+  const { event } = row;
+  // Only a subagent's task gets here: the person's own messages open a turn of their own.
+  const task: boolean = event.kind === "message" && event.role === "user" && event.agentId !== undefined;
+  return (
+    <>
+      {task && caption("Task")}
+      <Content event={event} />
+    </>
+  );
+}
+
 export function Thread({ events, agent }: { events: ConversationEvent[]; agent: string }): ReactElement {
-  const turnKeys = useRef(new Map<string, string>());
+  const known = useRef(new Map<string, string>());
+  const turns: Turn[] = toTurns(events);
+  const keys: string[] = keyTurns(turns, known.current);
   return (
     // Markdown's own sizes are for the inspector; the variants give it the thread's.
     <div className="flex flex-col gap-[24px] text-[15px] leading-[1.55] text-txt-primary empty:hidden [&_h3]:text-[15px] [&_p]:whitespace-pre-wrap [&_pre]:text-[12px] [&_pre]:leading-[1.5]">
-      {toTurns(events).map((turn) => (
+      {turns.map((turn, index) => (
         <article
-          key={turnKey(turn, turnKeys.current)}
+          key={keys[index]}
           aria-label={turn.user ? "You" : agent}
           className={turn.user ? "max-w-[85%] self-end rounded-lg bg-panel3 px-[14px] py-[8px]" : "flex min-w-0 flex-col gap-[8px]"}
         >
-          {!turn.user && <p className="text-[12px] font-[650] text-txt-secondary">{agent}</p>}
+          {!turn.user && caption(agent)}
           {turn.rows.map((row) => (
-            // data-item is what the scroll holds its place by (useThreadScroll).
-            <div key={row.key} data-item="" className="min-w-0">
-              {"event" in row ? <Content event={row.event} /> : <Tool {...row} />}
+            // data-item is what the scroll holds its place by (useThreadScroll). Not plans nor
+            // subagent blocks: an older page can move them up.
+            <div key={row.key} data-item={"plan" in row || "rows" in row ? undefined : ""} className="min-w-0">
+              <RowView row={row} />
             </div>
           ))}
         </article>

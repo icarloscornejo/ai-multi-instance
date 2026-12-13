@@ -52,6 +52,10 @@ function marks(diff: string): Mark[] {
   });
 }
 
+// The line that opens a row: tools, plans and subagent blocks share it.
+export const SUMMARY: string =
+  "flex min-h-[32px] cursor-pointer list-none items-center gap-[8px] rounded-sm text-txt-secondary before:content-['▸'] max-md:min-h-[44px] [[open]>&]:before:content-['▾'] [&::-webkit-details-marker]:hidden";
+
 const BOX = "rounded-md border border-line bg-panel2 font-mono";
 
 const note = (text: string): ReactNode => <p className="text-[12px] text-txt-secondary">{text}</p>;
@@ -154,7 +158,7 @@ export const Tool = memo(function Tool({ call, result }: ToolProps): ReactElemen
   const failed: string = result?.status === "error" ? "font-[650] text-diff-removed" : "";
   return (
     <details className="text-[13px]">
-      <summary className="flex min-h-[32px] cursor-pointer list-none items-center gap-[8px] rounded-sm text-txt-secondary before:content-['▸'] max-md:min-h-[44px] [[open]>&]:before:content-['▾'] [&::-webkit-details-marker]:hidden">
+      <summary className={SUMMARY}>
         <span className="flex-none font-[650]">{label}</span>
         <span className="min-w-0 flex-1 truncate">{call?.summary?.slice(0, 200) || paths}</span>
         {result?.exitCode !== undefined && <span className={`flex-none ${failed}`}>{`exit ${result.exitCode}`}</span>}

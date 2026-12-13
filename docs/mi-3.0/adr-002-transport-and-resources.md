@@ -43,7 +43,8 @@ on a breaking change; a field or event kind added within it is optional for read
   restarts, the session changes (`/clear`, `/new`), the agent is relaunched or resumed on a new
   process, or truncation is detected. Connected clients get the new snapshot before its first event,
   and drop `event` messages of any other epoch.
-- Clients deduplicate by `eventId`; a `final` message replaces the partial ones of its `itemId`.
+- Clients deduplicate by `eventId`; a `final` message replaces the partial ones of its `agentId` and
+  `itemId`.
 - After every snapshot and reconnect the server sends again the latest `receipt` of each unresolved
   or recently ended attempt (idempotent by `actionId`).
 
@@ -55,6 +56,18 @@ client never reads a provider's tool names. A `tool_result` may carry `exitCode`
 what the source recorded: never a diff read from the worktree, never an assumed exit code. Fifty
 diffs of 64 KiB do not fit in one message, so the producer cuts them to stay under it and sets
 `truncated`, which makes the client drop the added and removed counts.
+
+## Plans and subagents
+
+A `plan` event is the whole plan or todo list, in order, named by its `itemId`: the client replaces
+the list and never merges, so a page of history needs no older one. A producer whose provider writes
+changes folds them first. A step has a `state` and an `id` only if the provider gives one.
+
+Any event may carry `agentId`, the provider's own id of the subagent it belongs to, and a `subagent`
+event gives that subagent's label and status. `callId` and `itemId` are only unique inside one agent.
+A producer puts a subagent's task, messages, tools and report only under its `agentId`: the
+completion notice is never a main thread user message, and the call that started it carries at most a
+short summary, no task text or report. A subagent's `status` event never changes the conversation's.
 
 ## History
 

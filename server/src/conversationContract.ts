@@ -12,6 +12,7 @@ const MAX_TEXT = 64 * 1024;
 const MAX_OPTIONS = 20;
 const MAX_CATEGORY = 64;
 const MAX_CHANGES = 50;
+const MAX_PLAN_ITEMS = 100;
 const UNREADABLE_CAPABILITY = "not understood by this version";
 
 class Invalid {
@@ -169,7 +170,18 @@ const envelope = {
   parentItemId: optional(id()),
   // The producer cut a long field of this event.
   truncated: optional(boolean),
+  // The provider's own id of the subagent the event belongs to; absent in the main thread. A producer
+  // puts a subagent's task, messages, tools and report only here: its completion notice is never a main
+  // thread user message, and the call that started it carries at most a short summary, no task or report.
+  agentId: optional(id()),
 };
+
+// One step of a plan or todo list. Without an id its position is its identity: ids are never made up.
+const planItem = object({
+  id: optional(id()),
+  text: text(MAX_LABEL),
+  state: oneOf(["pending", "in_progress", "completed", "unknown"], "unknown"),
+});
 
 const status = oneOf(["idle", "running", "waiting", "completed", "interrupted", "error", "unknown"], "unknown");
 export type ConversationStatus = Infer<typeof status>;
@@ -189,7 +201,7 @@ const fileChange = object({
 export type ConversationFileChange = Infer<typeof fileChange>;
 
 const eventKinds = {
-  // A final message replaces the partial ones of the same itemId.
+  // A final message replaces the partial ones of the same agentId and itemId.
   message: object({
     ...envelope,
     kind: literal("message"),
@@ -208,6 +220,15 @@ const eventKinds = {
     changes: optional(list(fileChange, MAX_CHANGES)),
   }),
   status: object({ ...envelope, kind: literal("status"), value: status }),
+  // Always the whole list in order, so no older page is needed to read it. `itemId` names the plan.
+  plan: object({ ...envelope, kind: literal("plan"), itemId: id(), items: list(planItem, MAX_PLAN_ITEMS) }),
+  subagent: object({
+    ...envelope,
+    kind: literal("subagent"),
+    agentId: id(),
+    label: optional(text(MAX_LABEL)),
+    status: oneOf(["running", "completed", "error", "interrupted", "unknown"], "unknown"),
+  }),
   // A record only informs: it can be answered only while the server says the request is open.
   approval: object({ ...envelope, kind: literal("approval"), requestId: id(), summary: text(), options }),
   question: object({ ...envelope, kind: literal("question"), requestId: id(), prompt: text(), options }),

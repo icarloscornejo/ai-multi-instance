@@ -470,3 +470,20 @@ describe("freshness, retry and history trouble", () => {
     expect(store.getState().incomplete).toBe(false);
   });
 });
+
+describe("subagents", () => {
+  const status = { conversationKey: "k-a", eventId: "s1", timestamp: AT, source: "hook", kind: "status", value: "completed", agentId: "a1" };
+
+  it("leaves the conversation status alone for a subagent's status", () => {
+    const { store, socket } = opened();
+    socket().send(delta(2, status));
+    expect(store.getState().status).toBe("idle");
+  });
+
+  it("keeps the messages of two agents that share an item id", () => {
+    const { store, socket } = opened();
+    socket().send(delta(2, message("e2", "from a1", { itemId: "i", agentId: "a1" })));
+    socket().send(delta(3, message("e3", "from a2", { itemId: "i", agentId: "a2" })));
+    expect(texts(store)).toEqual(["one", "from a1", "from a2"]);
+  });
+});

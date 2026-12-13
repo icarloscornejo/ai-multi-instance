@@ -333,3 +333,30 @@ describe("tool fields", () => {
     expect(code(eventWith({ ...result, exitCode: 1.5 }))).toBe("invalid-payload");
   });
 });
+
+describe("plans and subagents", () => {
+  const items = [{ id: "s1", text: "Read the routes", state: "completed" }, { text: "Add the check", state: "pending" }];
+  const plan = { ...envelope, kind: "plan", itemId: "p1", items };
+  const subagent = { ...envelope, kind: "subagent", agentId: "a1", label: "Explore", status: "running" };
+  const ok = (value: unknown): boolean => parse(eventWith(value)).ok;
+
+  it("round trips a plan, a subagent and the agent of any event", () => {
+    for (const event of [plan, subagent, { ...textEvent, agentId: "a1" }]) expect(parsedEvent(event)).toEqual(event);
+  });
+
+  it("needs the plan's item id and the subagent's agent id", () => {
+    expect(ok({ ...plan, itemId: undefined })).toBe(false);
+    expect(ok({ ...subagent, agentId: undefined })).toBe(false);
+  });
+
+  it("reads an unknown state or status as unknown", () => {
+    expect(parsedEvent({ ...plan, items: [{ text: "a", state: "blocked" }] })).toMatchObject({ items: [{ state: "unknown" }] });
+    expect(parsedEvent({ ...subagent, status: "paused" })).toMatchObject({ status: "unknown" });
+  });
+
+  it("limits the plan to 100 items", () => {
+    const filled = (length: number) => ({ ...plan, items: Array.from({ length }, () => ({ text: "a", state: "pending" })) });
+    expect(ok(filled(100))).toBe(true);
+    expect(ok(filled(101))).toBe(false);
+  });
+});

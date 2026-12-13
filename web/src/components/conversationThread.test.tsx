@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseConversationEvent } from "../../../server/src/conversationContract";
 import type { ConversationEvent } from "../types";
-import { Thread, toTurns, turnKey } from "./ConversationThread";
+import { Thread, keyTurns, toTurns } from "./ConversationThread";
 
 let serial = 0;
 // Through the contract's validator, as they arrive from the server.
@@ -98,9 +98,10 @@ describe("Thread", () => {
   it("keeps turn keys apart when an older page brings the same item id", () => {
     const known = new Map<string, string>();
     const keys = (events: ConversationEvent[]): string[] =>
-      toTurns(events)
-        .filter((turn) => !turn.user)
-        .map((turn) => turnKey(turn, known));
+      keyTurns(
+        toTurns(events).filter((turn) => !turn.user),
+        known,
+      );
     const loaded: ConversationEvent[] = [say("user", "new"), say("assistant", "two", { itemId: "x", turnId: "t2" }), call("a", "Read")];
     const [newer] = keys(loaded);
     const paged: string[] = keys([say("user", "old"), say("assistant", "one", { itemId: "x", turnId: "t1" }), ...loaded]);
@@ -236,5 +237,113 @@ describe("tool rows", () => {
     expect(row).toContain("+b 100.");
     expect(row).not.toContain("+b 101.");
     expect(count(row, "+300")).toBe(2);
+  });
+});
+
+const plan = (itemId: string, states: string[], extra: object = {}): ConversationEvent =>
+  event({ kind: "plan", itemId, items: states.map((state, index) => ({ id: `s${index}`, text: `${itemId} step ${index}`, state })), ...extra });
+const agent = (agentId: string, label: string, status = "running"): ConversationEvent => event({ kind: "subagent", agentId, label, status });
+
+// Blocks hold rows that are details too, so the closing tag is found by depth.
+function detailsFrom(html: string, start: number): string {
+  let depth = 0;
+  for (const tag of html.slice(start).matchAll(/<details|<\/details>/g)) {
+    depth += tag[0] === "<details" ? 1 : -1;
+    if (depth === 0) return html.slice(start, start + tag.index + "</details>".length);
+  }
+  throw new Error("unclosed details");
+}
+const tagged = (html: string, attribute: string): string[] =>
+  [...html.matchAll(new RegExp(`<details[^>]*${attribute}`, "g"))].map((match) => detailsFrom(html, match.index));
+const plans = (html: string): string[] => tagged(html, "data-plan=");
+const blocks = (html: string): string[] => tagged(html, "data-agent=");
+const isOpen = (details: string): boolean => /^<details[^>]* open=""/.test(details);
+
+const TWO_AGENTS: ConversationEvent[] = [
+  say("user", "Check the routes and the tests."),
+  call("root", "Agent", { summary: "Explore two areas" }),
+  agent("a1", "Routes"),
+  agent("a2", "Tests"),
+  say("user", "Task for routes", { agentId: "a1" }),
+  call("same", "Read", { agentId: "a1", summary: "routes.ts" }),
+  call("same", "Grep", { agentId: "a2", summary: "health" }),
+  event({ kind: "tool_result", callId: "same", status: "success", output: "tests output", agentId: "a2" }),
+  event({ kind: "tool_result", callId: "same", status: "error", output: "routes output", agentId: "a1" }),
+  say("assistant", "Routes answer", { agentId: "a1", itemId: "m" }),
+  say("assistant", "Tests answer", { agentId: "a2", itemId: "m" }),
+  agent("a1", "Routes", "completed"),
+];
+
+describe("plans", () => {
+  it("shows only the emitted steps and states, with nothing computed", () => {
+    const [shown] = plans(render([say("user", "Go"), plan("p", ["completed", "in_progress", "pending", "unknown"])]));
+    for (const word of ["Done", "In progress", "Pending", "Unknown", "p step 3"]) expect(shown).toContain(word);
+    expect(shown).not.toMatch(/%|\d of \d|\d\/\d/);
+  });
+
+  it("replaces a plan where it is, never a second copy", () => {
+    const html: string = render([plan("p", ["pending"]), say("assistant", "Working."), plan("p", ["completed"])]);
+    expect(plans(html)).toHaveLength(1);
+    expect(plans(html)[0]).toContain("Done");
+    expect(html.indexOf("data-plan")).toBeLessThan(html.indexOf("Working."));
+  });
+
+  it("opens only the latest plan since the last user message, per scope", () => {
+    // The agent's plan sits in its block, which is where the agent first appeared: before "new".
+    const events = [say("user", "One"), plan("old", ["pending"]), plan("sub", ["pending"], { agentId: "a1" }), plan("new", ["pending"])];
+    const [old, sub, latest] = plans(render(events));
+    expect([isOpen(old), isOpen(sub), isOpen(latest)]).toEqual([false, true, true]);
+    expect(old).toContain("Earlier plan");
+    expect(latest).not.toContain("Earlier plan");
+    const after = plans(render([...events, say("user", "Two")]));
+    expect(after.map(isOpen)).toEqual([false, false, false]);
+    for (const shown of after) expect(shown).toContain("Earlier plan");
+  });
+});
+
+describe("subagents", () => {
+  it("keeps one closed block per agent, outside the root thread, with nothing to stop", () => {
+    const html: string = render([...TWO_AGENTS, agent("a2", "Tests")]);
+    const found: string[] = blocks(html);
+    expect(found).toHaveLength(2);
+    expect(found.map(isOpen)).toEqual([false, false]);
+    const root: string = found.reduce((rest, block) => rest.replace(block, ""), html);
+    expect(root).not.toMatch(/Task for routes|routes output|tests output|answer|routes\.ts/);
+    expect(count(html, '<article aria-label="You"')).toBe(1);
+    expect(count(html, '<article aria-label="Claude"')).toBe(1);
+    // The only buttons are the thread's own copy buttons.
+    expect(html.match(/<button[^>]*>[^<]*/g)?.filter((button) => !button.includes("Copy"))).toEqual([]);
+    expect(found[0]).toContain("Done");
+    expect(found[1]).toContain("Running");
+  });
+
+  it("pairs calls and keeps the order inside each of two parallel agents", () => {
+    const [routes, tests] = blocks(render(TWO_AGENTS));
+    expect(routes).toMatch(/Task for routes.*routes\.ts.*Failed.*routes output.*Routes answer/s);
+    expect(routes).not.toMatch(/tests output|health|Tests answer/);
+    expect(tests).toMatch(/health.*Done.*tests output.*Tests answer/s);
+    expect(tests).not.toMatch(/routes output|Routes answer/);
+  });
+
+  it("keeps the plan of the turn active while agents report", () => {
+    const html: string = render([say("user", "Go"), plan("p", ["in_progress"]), ...TWO_AGENTS.slice(1)]);
+    expect(isOpen(plans(html)[0])).toBe(true);
+    expect(count(html, '<article aria-label="You"')).toBe(1);
+  });
+
+  it("shows a declared agent with no activity as such", () => {
+    expect(blocks(render([agent("a1", "Routes", "unknown")]))[0]).toContain("No activity recorded");
+  });
+});
+
+describe("turn keys", () => {
+  it("stay unique when an older page moves a block to an earlier turn", () => {
+    const known = new Map<string, string>();
+    const turn = (...keys: string[]) => ({ rows: keys.map((key) => ({ key })) });
+    expect(keyTurns([turn("agent:a1", "ev:2")], known)).toEqual(["agent:a1"]);
+    const moved = keyTurns([turn("ev:0", "agent:a1"), turn("ev:u"), turn("ev:2")], known);
+    expect(new Set(moved).size).toBe(3);
+    // The turn that was on screen keeps its key.
+    expect(moved[2]).toBe("agent:a1");
   });
 });

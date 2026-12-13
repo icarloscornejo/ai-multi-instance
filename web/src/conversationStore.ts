@@ -120,7 +120,7 @@ function applyDelta(state: ConversationState, delta: Message<"event">): Conversa
   return {
     ...state,
     seq: delta.seq,
-    status: delta.event.kind === "status" ? delta.event.value : state.status,
+    status: delta.event.kind === "status" && delta.event.agentId === undefined ? delta.event.value : state.status,
     events: addEvent(state.events, delta.event),
   };
 }

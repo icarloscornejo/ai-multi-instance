@@ -33,6 +33,8 @@ export function addEvent(events: ConversationEvent[], event: ConversationEvent):
     for (let index = events.length - 1; index >= 0; index -= 1) {
       const held: ConversationEvent = events[index];
       if (held.kind !== "message" || held.conversationKey !== event.conversationKey || held.itemId !== event.itemId) continue;
+      // Item and call ids are only unique inside one subagent, or the main thread.
+      if (held.agentId !== event.agentId) continue;
       if (held.turnId !== undefined && event.turnId !== undefined && held.turnId !== event.turnId) continue;
       const before: Iterable<string> = replaced.get(held) ?? [];
       // Both may carry a memory: an older page is reduced in front of what is already held.
@@ -61,7 +63,7 @@ export function toItems(events: ConversationEvent[]): ConversationItem[] {
       items.push({ event });
       continue;
     }
-    const key: string = JSON.stringify([event.conversationKey, event.callId]);
+    const key: string = JSON.stringify([event.conversationKey, event.agentId ?? null, event.callId]);
     if (event.kind === "tool_call") {
       const item: { call: Of<"tool_call">; result?: Of<"tool_result"> } = { call: event };
       // Only the first early result: any other keeps its own row, as after a call.
