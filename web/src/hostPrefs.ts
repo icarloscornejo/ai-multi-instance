@@ -57,6 +57,40 @@ export function setHostInspectorVisible(visible: boolean): void {
   localStorage.setItem(INSPECTOR_VISIBLE_STORAGE_KEY, visible ? "1" : "0");
 }
 
+// Which view a session opens with: its own choice, else this device's default.
+export type PreferredView = "terminal" | "conversation";
+const DEFAULT_VIEW_STORAGE_KEY = "ccdash.defaultView";
+const INSTANCE_VIEWS_STORAGE_KEY = "ccdash.instanceViews";
+
+export function getHostDefaultView(): PreferredView {
+  return localStorage.getItem(DEFAULT_VIEW_STORAGE_KEY) === "conversation" ? "conversation" : "terminal";
+}
+
+export function setHostDefaultView(view: PreferredView): void {
+  localStorage.setItem(DEFAULT_VIEW_STORAGE_KEY, view);
+}
+
+function getHostInstanceViews(): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(INSTANCE_VIEWS_STORAGE_KEY) ?? "{}");
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
+}
+
+export function setHostInstanceView(instanceId: string, view: PreferredView): void {
+  localStorage.setItem(INSTANCE_VIEWS_STORAGE_KEY, JSON.stringify({ ...getHostInstanceViews(), [instanceId]: view }));
+}
+
+// A shell or custom command has no conversation: it shows the terminal and nothing stored changes.
+export function preferredView(instanceId: string, provider: string): PreferredView {
+  if (provider === "custom") return "terminal";
+  const chosen: unknown = getHostInstanceViews()[instanceId];
+  return chosen === "terminal" || chosen === "conversation" ? chosen : getHostDefaultView();
+}
+
 // Orchestrator groups the person collapsed in the rail. Anything unexpected reads as none.
 const COLLAPSED_ORCHESTRATORS_STORAGE_KEY = "ccdash.collapsedOrchestrators";
 

@@ -101,7 +101,7 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
   );
 }
 
-export function ConversationPanel({ instanceId, onOpenTerminal }: { instanceId: string; onOpenTerminal: () => void }) {
+export function ConversationPanel({ instanceId, id, onOpenTerminal }: { instanceId: string; id?: string; onOpenTerminal: () => void }) {
   const state: ConversationState = useConversation(instanceId);
   const store = conversationStore(instanceId);
   const { thread, notice } = conversationView(state);
@@ -109,7 +109,7 @@ export function ConversationPanel({ instanceId, onOpenTerminal }: { instanceId: 
     if (!state.pageFailed) void store.loadOlder();
   });
   return (
-    <div role="tabpanel" aria-label="Conversation" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col bg-terminal">
+    <div id={id} role="tabpanel" aria-label="Conversation" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col bg-terminal">
       {/* Kept while empty, so the scroll is wired from the start. */}
       <div className={thread ? "relative min-h-0 flex-1" : "hidden"}>
         <div

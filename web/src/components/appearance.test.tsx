@@ -21,11 +21,12 @@ describe("Appearance section", () => {
     for (const text of ["Appearance", "Theme", "Light", "Dark", "Moon haze", "Snow country", "Mono font", "JetBrains Mono", "System mono"]) {
       expect(markup).toContain(text);
     }
-    expect(markup.match(/checked=""/g)?.length).toBe(2);
+    for (const text of ["Default session view", "Terminal", "Conversation"]) expect(markup).toContain(text);
+    expect(markup.match(/checked=""/g)?.length).toBe(3);
   });
 
   it("checks no theme while the stored preference follows the system", () => {
     const markup: string = renderToStaticMarkup(<AppearanceSection themePreference="system" onThemeChange={() => {}} panelClassName="" />);
-    expect(markup.match(/checked=""/g)?.length).toBe(1);
+    expect(markup.match(/checked=""/g)?.length).toBe(2);
   });
 });

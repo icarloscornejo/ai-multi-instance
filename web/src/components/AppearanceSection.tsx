@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { getHostDefaultView, setHostDefaultView, type PreferredView } from "../hostPrefs";
 import { THEME_LABELS, getMonoFont, setMonoFont, type MonoFont, type ThemePreference } from "../theme";
 
 const FONT_LABELS: Record<MonoFont, string> = { jetbrains: "JetBrains Mono", system: "System mono" };
+const VIEW_LABELS: Record<PreferredView, string> = { terminal: "Terminal", conversation: "Conversation" };
 
 interface ChoiceGroupProps<Value extends string> {
   legend: string;
@@ -42,6 +44,7 @@ interface AppearanceSectionProps {
 // Applied at once and saved per device: Cancel does not revert it.
 export function AppearanceSection({ themePreference, onThemeChange, panelClassName }: AppearanceSectionProps) {
   const [font, setFont] = useState<MonoFont>(getMonoFont);
+  const [defaultView, setDefaultView] = useState<PreferredView>(getHostDefaultView);
 
   return (
     <section className="flex flex-col gap-[10px]">
@@ -60,6 +63,19 @@ export function AppearanceSection({ themePreference, onThemeChange, panelClassNa
         }}
         panelClassName={panelClassName}
       />
+      <ChoiceGroup
+        legend="Default session view"
+        labels={VIEW_LABELS}
+        selected={defaultView}
+        onSelect={(value) => {
+          setDefaultView(value);
+          setHostDefaultView(value);
+        }}
+        panelClassName={panelClassName}
+      />
+      <p className="text-[12px] leading-[1.5] text-txt-secondary">
+        For sessions where you have not picked a view yet. Phones always show the terminal.
+      </p>
     </section>
   );
 }

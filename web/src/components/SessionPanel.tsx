@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { api } from "../api";
 import { cardStatus, costText, STATUS_WORDS, type CardStatus } from "../boardModel";
+import type { PreferredView } from "../hostPrefs";
 import { dollars, externalCost, newestEvents } from "../externalData";
 import { repoName } from "../history";
 import { useLiveStatus } from "../hooks/useLiveStatus";
@@ -10,6 +11,9 @@ import { restartBlockReason } from "../restartAction";
 import type { AgentStatesResponse, Instance, SessionTab } from "../types";
 import { errorTextClassName, type StatusKind } from "../ui";
 import { BranchGitLine } from "./BranchGitLine";
+import { ConversationBoundary } from "./ConversationBoundary";
+import { ConversationPanel } from "./ConversationPanel";
+import type { SessionTabKey } from "./WorkspaceViews";
 import { EventLink, onTabListKeyDown, SessionContext, TabContent } from "./ExternalData";
 import { linkClassName } from "./Markdown";
 import { Modal } from "./Modal";
@@ -24,15 +28,22 @@ interface SessionPanelProps {
   isMobile: boolean;
   onStep: (step: 1 | -1) => void;
   onClose: () => void;
-  onOpenFull: () => void;
+  // The tab the panel opens on.
+  initialView: PreferredView;
+  onChooseView: (view: PreferredView) => void;
+  // App shows the child's terminal only then: one connected while hidden would be sized 80x24.
+  onTerminalShown: (shown: boolean) => void;
+  // null: the open tab exists only here.
+  onOpenFull: (tab: SessionTabKey | null) => void;
   onSendKey: (data: string) => void;
   onRestart: () => void;
   onCancelSession: () => void;
   onDetach: () => Promise<void>;
 }
 
-// The two built-in tabs; external ones are keyed apart so a producer cannot shadow them.
+// The built-in tabs; external ones are keyed apart so a producer cannot shadow them.
 const TERMINAL = "terminal";
+const CONVERSATION = "conversation";
 const DETAILS = "details";
 const externalKey = (tab: SessionTab): string => `external:${tab.name}`;
 
@@ -56,7 +67,7 @@ export function SessionPanel(props: SessionPanelProps) {
   const { child, entry, restartPending, isMobile, onStep, onClose, parentName } = props;
   const { liveStatus, gitBranch } = useLiveStatus(child.id, true);
   const { data, unreachable } = useSessionData(child.id);
-  const [chosenTab, setChosenTab] = useState<string>(TERMINAL);
+  const [chosenTab, setChosenTab] = useState<string>(props.initialView);
   const [confirmDetach, setConfirmDetach] = useState<boolean>(false);
   const [detachError, setDetachError] = useState<string | null>(null);
   const [detaching, setDetaching] = useState<boolean>(false);
@@ -102,14 +113,40 @@ export function SessionPanel(props: SessionPanelProps) {
   const externalTabs: SessionTab[] = data?.snapshot?.tabs ?? [];
   const tabs: { key: string; name: string }[] = [
     { key: TERMINAL, name: "Terminal" },
+    // Phones have no Conversation tab.
+    ...(isMobile ? [] : [{ key: CONVERSATION, name: "Conversation" }]),
     { key: DETAILS, name: "Details" },
-    ...externalTabs.map((tab) => ({ key: externalKey(tab), name: tab.name })),
+    ...externalTabs.map((tab) => ({
+      key: externalKey(tab),
+      name: tab.name.trim().toLowerCase() === CONVERSATION ? `${tab.name} (external)` : tab.name,
+    })),
   ];
+  // Only a click (or Enter and Space) saves: arrowing through the tabs picks nothing.
+  const choose = (key: string): void => {
+    setChosenTab(key);
+    if (key === TERMINAL || key === CONVERSATION) props.onChooseView(key);
+  };
+  // Only for now, like the full view: an unavailable conversation keeps the stored choice.
+  const openTerminal = (): void => {
+    setChosenTab(TERMINAL);
+    document.getElementById("session-tab-0")?.focus();
+  };
   // A producer can drop the chosen tab between two polls.
   const index: number = Math.max(0, tabs.findIndex((tab) => tab.key === chosenTab));
   const selected: string = tabs[index].key;
   const onTerminal: boolean = selected === TERMINAL;
   const external: SessionTab | undefined = externalTabs.find((tab) => externalKey(tab) === selected);
+  const terminalSeenRef = useRef<boolean>(false);
+  useEffect(() => {
+    terminalSeenRef.current ||= onTerminal;
+    props.onTerminalShown(onTerminal);
+    return () => props.onTerminalShown(false);
+  }, [onTerminal]);
+  // A terminal that never connected would drop the key unseen: show it first.
+  const sendCtrlC = (): void => {
+    if (!terminalSeenRef.current) setChosenTab(TERMINAL);
+    props.onSendKey("\u0003");
+  };
 
   const renderDetails = (): ReactElement => {
     const live = liveStatus?.available ? liveStatus : null;
@@ -187,7 +224,7 @@ export function SessionPanel(props: SessionPanelProps) {
           </Section>
         )}
         <Section title="Actions">
-          <Button onClick={() => props.onSendKey("\u0003")}>Send Ctrl+C</Button>
+          <Button onClick={sendCtrlC}>Send Ctrl+C</Button>
           <Button onClick={props.onRestart} disabled={restartBlocked !== null} title={restartBlocked ?? undefined}>
             Restart
           </Button>
@@ -243,7 +280,10 @@ export function SessionPanel(props: SessionPanelProps) {
         <IconButton label="Next session" className={`min-w-[30px]! ${ghostClassName}`} onClick={() => onStep(1)}>
           ›
         </IconButton>
-        <Button className="max-[767px]:min-h-[40px]" onClick={props.onOpenFull}>
+        <Button
+          className="max-[767px]:min-h-[40px]"
+          onClick={() => props.onOpenFull(external === undefined ? (selected as SessionTabKey) : null)}
+        >
           Open full
         </Button>
         <IconButton label="Close panel" className={ghostClassName} onClick={onClose}>
@@ -269,7 +309,7 @@ export function SessionPanel(props: SessionPanelProps) {
             // The terminal is a sibling of this block, not a panel of its own.
             aria-controls={onTerminal ? undefined : "session-tabpanel"}
             tabIndex={position === index ? 0 : -1}
-            onClick={() => setChosenTab(tab.key)}
+            onClick={() => choose(tab.key)}
             // The focus ring is drawn inwards: the scrolling bar would clip an outer one.
             className={`whitespace-nowrap border-b-2 px-[11px] py-[12px] text-[13px] leading-[normal] focus-visible:-outline-offset-2! ${
               position === index ? "border-ink font-[650] text-txt-primary" : "border-transparent text-txt-secondary"
@@ -279,7 +319,12 @@ export function SessionPanel(props: SessionPanelProps) {
           </button>
         ))}
       </div>
-      {!onTerminal && (
+      {selected === CONVERSATION && (
+        <ConversationBoundary instanceId={child.id} id="session-tabpanel" onOpenTerminal={openTerminal}>
+          <ConversationPanel instanceId={child.id} id="session-tabpanel" onOpenTerminal={openTerminal} />
+        </ConversationBoundary>
+      )}
+      {!onTerminal && selected !== CONVERSATION && (
         <div
           role="tabpanel"
           id="session-tabpanel"

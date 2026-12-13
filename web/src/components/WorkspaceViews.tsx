@@ -16,7 +16,8 @@ interface SessionTabsProps {
   value: SessionTabKey;
   // Desktop only.
   conversation: boolean;
-  onChange: (next: SessionTabKey) => void;
+  // clicked: false while arrowing through the tabs, which saves no choice.
+  onChange: (next: SessionTabKey, clicked: boolean) => void;
   // True while a tab chosen with the keyboard keeps the focus: the terminal must not take it.
   onKeyboardFocus: (held: boolean) => void;
 }
@@ -34,7 +35,7 @@ export function SessionTabs({ value, conversation, onChange, onKeyboardFocus }: 
       onKeyDown={(event) =>
         onTabListKeyDown(event, index, tabs.length, (next) => {
           onKeyboardFocus(true);
-          onChange(tabs[next].key);
+          onChange(tabs[next].key, false);
         })
       }
       onBlur={(event) => {
@@ -51,7 +52,7 @@ export function SessionTabs({ value, conversation, onChange, onKeyboardFocus }: 
           tabIndex={tab.key === value ? 0 : -1}
           onClick={() => {
             onKeyboardFocus(false);
-            onChange(tab.key);
+            onChange(tab.key, true);
           }}
           className={`whitespace-nowrap border-b-2 px-[11px] py-[12px] text-[13px] leading-[normal] focus-visible:-outline-offset-2! ${
             tab.key === value ? "border-ink font-[650] text-txt-primary" : "border-transparent text-txt-secondary"

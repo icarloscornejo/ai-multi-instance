@@ -115,6 +115,11 @@ describe("rejected snapshots", () => {
     expect(await accepted(value)).toBe(false);
   });
 
+  // The built-in Conversation tab is not reserved: refusing the name would drop whole old snapshots.
+  it("accepts an external tab named Conversation", async () => {
+    expect(await accepted({ tabs: [note("Conversation")] })).toBe(true);
+  });
+
   it("rejects a file over 256 KiB and accepts one at the limit", async () => {
     const atLimit = `{}${" ".repeat(262_144 - 2)}`;
     expect(await accepted(atLimit)).toBe(true);

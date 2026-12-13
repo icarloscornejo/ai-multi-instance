@@ -27,8 +27,10 @@ import { useIsMobile, useMediaQuery } from "./hooks/useIsMobile";
 import {
   getHostBoardOrchestrators,
   getHostInspectorVisible,
+  preferredView,
   setHostBoardOrchestrators,
   setHostInspectorVisible,
+  setHostInstanceView,
 } from "./hostPrefs";
 import { WorkspaceHeader,type WorkspaceView } from "./components/WorkspaceHeader";
 import { Board } from "./components/Board";
@@ -203,6 +205,8 @@ export function App() {
   };
   const terminalHandlesRef = useRef<Map<string, TerminalViewHandle>>(new Map());
   const { keyboardOpen, height: visualViewportHeight } = useVisualViewport();
+  // The panel's child while its Terminal tab is up.
+  const [panelTerminalId, setPanelTerminalId] = useState<string | null>(null);
   // A child shown in the side panel over the current screen. Everything keys on panelChild, so
   // a child that vanished never leaves an empty overlay.
   // Restored on a reload, so the history entry never outlives its panel.
@@ -239,7 +243,7 @@ export function App() {
   // as an id in the history entry too, so a reload keeps the scope.
   const [historyParentId, setHistoryParentId] = useState<string | undefined>(() => window.history.state?.historyParent);
   const historyParent: Instance | undefined = instances.find((candidate) => candidate.id === historyParentId);
-  // The last tab chosen and its session; any other session shows its terminal.
+  // The tab open now and its session; any other session opens with its preferred view.
   const [sessionTab, setSessionTab] = useState<{ instanceId: string; key: SessionTabKey } | null>(null);
   const [tabKeyboardFocus, setTabKeyboardFocus] = useState<boolean>(false);
   // The session whose "Session actions" menu is open, and the phone's instance switcher.
@@ -269,9 +273,15 @@ export function App() {
   const boardShown: boolean = workspaceView === "board" && view === null && (!isMobile || mobileScreen === "terminal");
 
   // The terminal screen of the active session, where the session tabs live.
+  const sessionInstance: Instance | undefined = instances.find((candidate) => candidate.id === activeInstanceId);
   const sessionShown: boolean =
-    view === null && !boardShown && (!isMobile || mobileScreen === "terminal") && instances.some((candidate) => candidate.id === activeInstanceId);
-  const chosenTab: SessionTabKey = sessionShown && sessionTab?.instanceId === activeInstanceId ? sessionTab.key : "terminal";
+    view === null && !boardShown && (!isMobile || mobileScreen === "terminal") && sessionInstance !== undefined;
+  const chosenTab: SessionTabKey =
+    !sessionShown || sessionInstance === undefined
+      ? "terminal"
+      : sessionTab?.instanceId === sessionInstance.id
+        ? sessionTab.key
+        : preferredView(sessionInstance.id, sessionInstance.provider);
   // Phones have no Conversation tab, so a window narrowed with it open shows the terminal.
   const shownTab: SessionTabKey = isMobile && chosenTab === "conversation" ? "terminal" : chosenTab;
   const detailsShown: boolean = shownTab === "details";
@@ -282,7 +292,8 @@ export function App() {
   }, [sessionShown]);
   // From a conversation to its terminal: the focus lands on the tab, and stays there.
   const openTerminalTab = (): void => {
-    setSessionTab(null);
+    // Only for now: a conversation that cannot be shown keeps the stored choice.
+    setSessionTab(activeInstanceId === null ? null : { instanceId: activeInstanceId, key: "terminal" });
     setTabKeyboardFocus(true);
     document.querySelector<HTMLElement>('[aria-label="Session views"] [role="tab"]')?.focus();
   };
@@ -722,13 +733,16 @@ export function App() {
     [activeInstanceId]
   );
 
+  const agentEntriesRef = useRef(agentEntries);
+  agentEntriesRef.current = agentEntries;
   // The one way to go to a session (rail, Needs you, N, create): it also closes the open view,
-  // even when the session picked is already the active one.
+  // even when the session picked is already the active one. One that needs the person opens on
+  // its terminal.
   const openSession = useCallback(
     (instanceId: string): void => {
       setView(null);
       setPanelId(null);
-      setSessionTab(null);
+      setSessionTab(agentEntriesRef.current[instanceId]?.needSince === undefined ? null : { instanceId, key: "terminal" });
       // A shortcut goes to a session with the focus still on a tab: its terminal takes it.
       setTabKeyboardFocus(false);
       if (isMobileRef.current) {
@@ -750,9 +764,16 @@ export function App() {
     (instanceId: string): void => {
       setWorkspaceView(instanceId, "terminal");
       openSession(instanceId);
+      setSessionTab({ instanceId, key: "terminal" });
     },
     [setWorkspaceView, openSession]
   );
+
+  // The session panel's "Open full": the same tab, full size. An external tab has no full view.
+  const openFull = (instanceId: string, key: SessionTabKey | null): void => {
+    openSession(instanceId);
+    if (key !== null) setSessionTab({ instanceId, key });
+  };
 
   // A child opens over the current screen; any other session opens as before.
   const openPanel = (instanceId: string): void => {
@@ -1207,7 +1228,11 @@ export function App() {
             <SessionTabs
               value={shownTab}
               conversation={!isMobile}
-              onChange={(next) => setSessionTab(activeInstanceId === null ? null : { instanceId: activeInstanceId, key: next })}
+              onChange={(next, clicked) => {
+                if (activeInstanceId === null) return;
+                if (clicked && next !== "details") setHostInstanceView(activeInstanceId, next);
+                setSessionTab({ instanceId: activeInstanceId, key: next });
+              }}
               onKeyboardFocus={setTabKeyboardFocus}
             />
           )}
@@ -1262,7 +1287,18 @@ export function App() {
                   isMobile={isMobile}
                   onStep={stepPanel}
                   onClose={closePanel}
-                  onOpenFull={() => openNeed(panelChild.id)}
+                  // A child that needs the person opens on its terminal, where the answer goes.
+                  initialView={
+                    agentEntries[panelChild.id]?.needSince !== undefined
+                      ? "terminal"
+                      : preferredView(panelChild.id, panelChild.provider)
+                  }
+                  onChooseView={(chosen) => {
+                    setHostInstanceView(panelChild.id, chosen);
+                    setSessionTab((open) => (open?.instanceId === panelChild.id ? null : open));
+                  }}
+                  onTerminalShown={(shown) => setPanelTerminalId(shown ? panelChild.id : null)}
+                  onOpenFull={(key) => openFull(panelChild.id, key)}
                   onSendKey={sendKeyToPanel}
                   onRestart={() => setRestartRequest(panelChild)}
                   onCancelSession={() => {
@@ -1288,7 +1324,7 @@ export function App() {
                     instance={instance}
                     visible={
                       panelChild !== undefined
-                        ? instance.id === panelChild.id
+                        ? instance.id === panelChild.id && instance.id === panelTerminalId
                         : instance.id === activeInstanceId && view === null && !boardShown && shownTab === "terminal"
                     }
                     zoomScope={panelChild?.id === instance.id ? "panel" : "main"}

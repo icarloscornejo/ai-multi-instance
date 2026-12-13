@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getHostBoardOrchestrators,
+  getHostDefaultView,
   getHostFontSize,
   getHostInspectorVisible,
+  preferredView,
+  setHostDefaultView,
   setHostFontSize,
   setHostBoardOrchestrators,
   setHostInspectorVisible,
+  setHostInstanceView,
 } from "./hostPrefs";
 
 const STORAGE_KEY = "ccdash.inspectorVisible";
@@ -70,5 +74,41 @@ describe("inspector visibility preference", () => {
     expect(getHostInspectorVisible()).toBe(false);
     setHostInspectorVisible(true);
     expect(getHostInspectorVisible()).toBe(true);
+  });
+});
+
+describe("session view preference", () => {
+  it("shows the terminal until the person chooses otherwise", () => {
+    expect(getHostDefaultView()).toBe("terminal");
+    expect(preferredView("a", "claude")).toBe("terminal");
+    setHostDefaultView("conversation");
+    expect(getHostDefaultView()).toBe("conversation");
+    expect(preferredView("a", "claude")).toBe("conversation");
+  });
+
+  it("lets a session's own choice win over the default, also after the default changes", () => {
+    setHostInstanceView("a", "conversation");
+    setHostInstanceView("b", "terminal");
+    expect(preferredView("a", "claude")).toBe("conversation");
+    setHostDefaultView("conversation");
+    expect(preferredView("b", "claude")).toBe("terminal");
+    expect(preferredView("c", "claude")).toBe("conversation");
+    setHostDefaultView("terminal");
+    expect(preferredView("a", "claude")).toBe("conversation");
+  });
+
+  it("shows a shell session's terminal without erasing either preference", () => {
+    setHostDefaultView("conversation");
+    setHostInstanceView("a", "conversation");
+    expect(preferredView("a", "custom")).toBe("terminal");
+    expect(preferredView("a", "claude")).toBe("conversation");
+    expect(getHostDefaultView()).toBe("conversation");
+  });
+
+  it.each(["{", "[1]", "null", '{"a":"details"}'])("reads stored junk %s as no choice", (stored: string) => {
+    storage.set("ccdash.instanceViews", stored);
+    expect(preferredView("a", "claude")).toBe("terminal");
+    setHostInstanceView("a", "conversation");
+    expect(preferredView("a", "claude")).toBe("conversation");
   });
 });

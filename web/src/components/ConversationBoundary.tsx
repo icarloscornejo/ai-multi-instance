@@ -5,6 +5,7 @@ import { Notice } from "./ConversationPanel";
 
 interface Props {
   instanceId: string;
+  id?: string;
   onOpenTerminal: () => void;
   children: ReactNode;
 }
@@ -19,7 +20,7 @@ export class ConversationBoundary extends Component<Props, { failed: boolean }> 
   render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div role="tabpanel" aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 overflow-auto bg-terminal">
+      <div id={this.props.id} role="tabpanel" aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 overflow-auto bg-terminal">
         <div role="alert" className="m-auto">
           <Notice
             notice={{
