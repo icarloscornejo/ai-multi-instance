@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseConversationEvent } from "../../../server/src/conversationContract";
 import type { ConversationEvent } from "../types";
-import { Thread } from "./ConversationThread";
+import { Thread, toTurns, turnKey } from "./ConversationThread";
 
 let serial = 0;
 // Through the contract's validator, as they arrive from the server.
@@ -79,6 +79,33 @@ describe("Thread", () => {
     const orphan: string = render([result("gone", "success", "kept output")]);
     expect(rows(orphan)).toHaveLength(1);
     expect(orphan).toContain("kept output");
+  });
+
+  it("draws a result that arrived before its call on the call's row", () => {
+    const html: string = render([result("late", "success", "kept output"), call("late", "Read")]);
+    expect(rows(html)).toHaveLength(1);
+    expect(rows(html)[0]).toContain("Done");
+  });
+
+  it("keys a message by its item, and by its turn too once two rows share the item", () => {
+    const rowKeys = (events: ConversationEvent[]): string[] => toTurns(events).flatMap((turn) => turn.rows.map((row) => row.key));
+    const first: ConversationEvent = say("assistant", "one", { itemId: "x", turnId: "t1" });
+    const second: ConversationEvent = say("assistant", "two", { itemId: "x", turnId: "t2" });
+    expect(rowKeys([second])).toEqual(["m:x"]);
+    expect(rowKeys([first, say("user", "go"), second]).filter((key) => key.startsWith("m:"))).toEqual(["m:t1:x", "m:t2:x"]);
+  });
+
+  it("keeps turn keys apart when an older page brings the same item id", () => {
+    const known = new Map<string, string>();
+    const keys = (events: ConversationEvent[]): string[] =>
+      toTurns(events)
+        .filter((turn) => !turn.user)
+        .map((turn) => turnKey(turn, known));
+    const loaded: ConversationEvent[] = [say("user", "new"), say("assistant", "two", { itemId: "x", turnId: "t2" }), call("a", "Read")];
+    const [newer] = keys(loaded);
+    const paged: string[] = keys([say("user", "old"), say("assistant", "one", { itemId: "x", turnId: "t1" }), ...loaded]);
+    expect(new Set(paged).size).toBe(2);
+    expect(paged[1]).toBe(newer);
   });
 
   it("gives a result to the latest call with its id", () => {

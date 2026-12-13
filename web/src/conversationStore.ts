@@ -2,6 +2,7 @@
 // (docs/mi-3.0/adr-002-transport-and-resources.md).
 import { useSyncExternalStore } from "react";
 import { parseConversationMessage } from "../../server/src/conversationContract";
+import { addEvent } from "../../server/src/conversationReducer";
 import { api } from "./api";
 import { retryDelayMs } from "./retry";
 import type {
@@ -107,19 +108,6 @@ function applySnapshot(state: ConversationState, snapshot: Message<"snapshot">, 
     pageFailed: overlap < 0 ? false : state.pageFailed,
     generation: overlap < 0 ? state.generation + 1 : state.generation,
   };
-}
-
-// A message of a known item replaces it in place, and a partial never replaces a final one.
-function addEvent(events: ConversationEvent[], event: ConversationEvent): ConversationEvent[] {
-  if (events.some((held) => held.eventId === event.eventId)) return events;
-  if (event.kind === "message" && event.itemId !== undefined) {
-    const index: number = events.findIndex((held) => held.kind === "message" && held.itemId === event.itemId);
-    const held: ConversationEvent | undefined = events[index];
-    if (held?.kind === "message") {
-      return held.phase === "final" && event.phase === "partial" ? events : events.map((other) => (other === held ? event : other));
-    }
-  }
-  return [...events, event];
 }
 
 // "gap": a change was lost, and only a new snapshot brings the content back.

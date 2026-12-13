@@ -133,7 +133,8 @@ describe("branch creation", { timeout: 20_000 }, () => {
   });
 });
 
-describe("nights", () => {
+// Two dream runs per test, same reason as above.
+describe("nights", { timeout: 20_000 }, () => {
   it("exits with the existing branch and zero calls on a rerun, and repairs a missing local copy", async () => {
     await night(DAY);
     await fs.rm(path.join(world.dataDir, "dreams", `${DAY}.md`));
