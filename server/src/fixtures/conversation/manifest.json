@@ -1,0 +1,138 @@
+{
+  "claude": {
+    "normal": {
+      "cliVersion": "2.1.346",
+      "files": [
+        "claude/normal.jsonl"
+      ]
+    },
+    "multiline": {
+      "cliVersion": "2.1.346",
+      "files": [
+        "claude/multiline.jsonl"
+      ]
+    },
+    "tools": {
+      "cliVersion": "2.1.346",
+      "files": [
+        "claude/tools.jsonl"
+      ]
+    },
+    "error": {
+      "cliVersion": "2.1.346",
+      "files": [
+        "claude/error.jsonl"
+      ]
+    },
+    "interrupt": {
+      "cliVersion": "2.1.346",
+      "files": [
+        "claude/interrupt.jsonl"
+      ]
+    },
+    "resume": {
+      "cliVersion": "2.1.346",
+      "files": [
+        "claude/resume.jsonl"
+      ]
+    },
+    "clear": {
+      "cliVersion": "2.1.346",
+      "files": [
+        "claude/clear.jsonl"
+      ]
+    },
+    "same-cwd": {
+      "cliVersion": "2.1.346",
+      "files": [
+        "claude/same-cwd-a.jsonl",
+        "claude/same-cwd-b.jsonl"
+      ]
+    }
+  },
+  "codex": {
+    "normal": {
+      "cliVersion": "0.172.0",
+      "files": [
+        "codex/normal.jsonl"
+      ]
+    },
+    "multiline": {
+      "cliVersion": "0.172.0",
+      "files": [
+        "codex/multiline.jsonl"
+      ]
+    },
+    "tools": {
+      "cliVersion": "0.172.0",
+      "files": [
+        "codex/tools.jsonl"
+      ]
+    },
+    "error": {
+      "cliVersion": "0.172.0",
+      "files": [
+        "codex/error.jsonl"
+      ]
+    },
+    "interrupt": {
+      "cliVersion": "0.172.0",
+      "files": [
+        "codex/interrupt.jsonl"
+      ]
+    },
+    "resume": {
+      "cliVersion": "0.172.0",
+      "files": [
+        "codex/resume.jsonl"
+      ]
+    },
+    "clear": {
+      "cliVersion": "0.172.0",
+      "files": [
+        "codex/clear.jsonl"
+      ]
+    },
+    "same-cwd": {
+      "cliVersion": "0.172.0",
+      "files": [
+        "codex/same-cwd-a.jsonl",
+        "codex/same-cwd-b.jsonl"
+      ]
+    }
+  },
+  "cursor": {
+    "normal": {
+      "cliVersion": "2026.07.16-899851b",
+      "notProduced": "cli is not logged in"
+    },
+    "multiline": {
+      "cliVersion": "2026.07.16-899851b",
+      "notProduced": "cli is not logged in"
+    },
+    "tools": {
+      "cliVersion": "2026.07.16-899851b",
+      "notProduced": "cli is not logged in"
+    },
+    "error": {
+      "cliVersion": "2026.07.16-899851b",
+      "notProduced": "cli is not logged in"
+    },
+    "interrupt": {
+      "cliVersion": "2026.07.16-899851b",
+      "notProduced": "cli is not logged in"
+    },
+    "resume": {
+      "cliVersion": "2026.07.16-899851b",
+      "notProduced": "cli is not logged in"
+    },
+    "clear": {
+      "cliVersion": "2026.07.16-899851b",
+      "notProduced": "cli is not logged in"
+    },
+    "same-cwd": {
+      "cliVersion": "2026.07.16-899851b",
+      "notProduced": "cli is not logged in"
+    }
+  }
+}
