@@ -23,6 +23,7 @@ import {
   systemClock,
 } from "./attachErrors";
 import { createAttachBuffer } from "./attachBuffer";
+import { serveWebDist } from "./staticAssets";
 import { registerHeartbeat, startHeartbeat } from "./heartbeat";
 import { startChildMessageDelivery } from "./childMessage";
 import { startPrEventsPoller } from "./prEventsPoller";
@@ -120,7 +121,7 @@ app.use("/api", apiRouter);
 // coming back from the background. `localhost:5173` (Vite's own dev server) is still available
 // for local development with HMR intact; it is simply no longer what LAN/tunnel requests reach.
 const webDistPath: string = path.resolve(import.meta.dirname, "../../web/dist");
-app.use(express.static(webDistPath));
+serveWebDist(app, webDistPath);
 // No SPA fallback exists, so the diagnostic /dom entry (web/src/terminalPaint.ts's
 // isDomRendererPath: same app, terminal drawn without WebGL) needs its own route, or it would 404.
 app.get("/dom", (_request: Request, response: Response) => {

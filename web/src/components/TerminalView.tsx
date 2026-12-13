@@ -5,6 +5,17 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { api } from "../api";
 import { precedes, visibleFocusables } from "../focus";
 import { useIsMobile } from "../hooks/useIsMobile";
+import {
+  CONNECT_LIMIT_MS,
+  HeldInput,
+  RETURN_COALESCE_MS,
+  SocketHealth,
+  TICK_MS,
+  TICK_STEP_CAP_MS,
+  indicatorLevel,
+  type IndicatorLevel,
+} from "../connectionHealth";
+import { logConnection } from "../connectionLog";
 import { useWakeRetry } from "../hooks/useWakeRetry";
 import { FONT_SIZE_CHANGE_EVENT, getHostFontSize, setHostFontSize, type FontSizeChange, type ZoomScope } from "../hostPrefs";
 import { PROVIDER_OPTIONS } from "../providerOptions";
@@ -26,9 +37,22 @@ import type { Instance } from "../types";
 import type { Theme } from "../theme";
 
 export interface TerminalViewHandle {
-  // False when the socket is not open and nothing was sent.
-  sendInput: (data: string) => boolean;
+  // Sends, or holds while the terminal is reconnecting. False when neither happened; with
+  // "confirmed" nothing is ever held, so true means it was sent.
+  sendInput: (data: string, options?: { confirmed: boolean }) => boolean;
 }
+
+// Instances the server closed for good (4004), for the life of the page: opening Settings and
+// coming back remounts every terminal, and none of those may try again.
+const fatalInstances = new Map<string, string>();
+// Sequences xterm writes by itself (focus and mouse reports). Nobody typed them, so they are never
+// held or reported as not sent.
+const TERMINAL_REPORT = /^\x1b\[(?:[IO]$|<|M)/;
+// A bridge that stays up this long ends the outage: see reconnectPolicy.ts.
+const STABLE_AFTER_MS = 1_000;
+const NOT_SENT_NOTICE_MS = 6_000;
+const NOT_SENT_NOTICE = "Not sent: input typed while reconnecting.";
+const SOCKET_STATE_NAMES = ["connecting", "open", "closing", "closed"] as const;
 
 // Mostly 1px steps; 14.9 is inserted between 14 and 15 because that jump felt too big.
 const FONT_SIZES = [10, 11, 12, 13, 14, 14.9, 15, 16, 17, 18] as const;
@@ -83,37 +107,6 @@ export function TerminalZoomButtons({
     </>
   );
 }
-
-// Mobile OSes and flaky networks can kill a socket's underlying TCP connection without
-// either side ever seeing a "close" event: readyState stays OPEN and no error fires, it
-// just silently stops carrying data (a half-open/"zombie" socket). Since the whole reconnect
-// flow below hangs off "close" (see socket.onclose), a zombie socket used to strand the user
-// on the disconnected overlay's manual "Reconnect now" button. This app-level ping/pong (the
-// server answers with a binary frame the client's onmessage below already ignores as terminal
-// output) plus the liveness check give the client its own signal that a socket claiming to be
-// OPEN is actually dead, so it can force a real close and let the existing backoff take over.
-const HEARTBEAT_INTERVAL_MS = 10_000;
-// If neither real output, a resize ack side effect, nor a heartbeat pong has updated
-// lastActivityAtRef within this window while the socket claims to be OPEN, treat it as dead.
-// Set comfortably above HEARTBEAT_INTERVAL_MS so one slow tick isn't mistaken for a zombie.
-const LIVENESS_TIMEOUT_MS = 25_000;
-// A reconnect attempt whose handshake never resolves (network changed mid-connect, a tunnel
-// hop not yet re-routed) would otherwise sit in CONNECTING forever: no "close" fires, so
-// nothing retries. Force-closing it past this point feeds it back into the same onclose-driven
-// backoff instead of hanging indefinitely.
-const CONNECT_TIMEOUT_MS = 8_000;
-// Most drops (tsx watch restarting the server, a brief mobile network blip) resolve well
-// under this, so the overlay is delayed instead of shown immediately: flashing "Session
-// disconnected" for a reconnect that completes in a few hundred ms is just noise. A real
-// outage still shows it soon enough to matter.
-const DISCONNECTED_OVERLAY_DELAY_MS = 1_500;
-// Application-level ping sent the instant the socket opens (before the server has even
-// spawned the pty), purely to get a bridgeReady signal deterministically: see the
-// "bridgeReady" event dispatched from onmessage below and reconnectPolicy.ts's comment on
-// why attachStreak cannot reset on "open" alone. The server only registers its own message
-// handler (which is what answers ping with a pong) after a successful attach, so this ping
-// sits harmlessly in the server's pre-attach buffer until then; a healthy but otherwise-silent
-// session would not produce any frame within HEARTBEAT_INTERVAL_MS otherwise.
 
 // ANSI palette aligned to the design tokens. The neutrals (background/foreground/cursor) mirror
 // --color-terminal/-terminal-text/-terminal-muted from index.css so the terminal surface itself
@@ -274,17 +267,20 @@ document.addEventListener("visibilitychange", () => {
 function DisconnectedOverlay({
   onReconnect,
   fatalReason,
+  opaque,
 }: {
   onReconnect: () => void;
   // Present only for a close code that will not clear on retry (see FATAL_CLOSE_CODES in
   // reconnectPolicy.ts): swaps the tone to danger, stops the ring spinning (nothing is
-  // actually in progress), and shows the server's actual reason instead of the generic
-  // auto-retry copy.
+  // actually in progress), shows the server's actual reason instead of the generic
+  // auto-retry copy, and offers no retry.
   fatalReason: string | null;
+  // While an agent is still booting nothing of the half set up terminal may show through.
+  opaque: boolean;
 }) {
   const tone: "accent" | "danger" = fatalReason !== null ? "danger" : "accent";
   return (
-    <div className="absolute inset-0 flex items-center justify-center bg-app/80">
+    <div className={`absolute inset-0 flex items-center justify-center ${opaque ? "bg-app" : "bg-app/80"}`}>
       <div className="flex w-[280px] flex-col items-center gap-[14px] rounded-lg border border-border bg-surface p-[26px] shadow-modal">
         <RetryRing size={38} tone={tone} spinning={fatalReason === null}>
           <svg
@@ -306,9 +302,11 @@ function DisconnectedOverlay({
             {fatalReason ?? "Retrying automatically..."}
           </span>
         </div>
-        <button type="button" onClick={onReconnect} className={`${btnGhost} px-[14px] py-[6px] text-[11.5px]`}>
-          Reconnect now
-        </button>
+        {fatalReason === null && (
+          <button type="button" onClick={onReconnect} className={`${btnGhost} px-[14px] py-[6px] text-[11.5px]`}>
+            Reconnect now
+          </button>
+        )}
       </div>
     </div>
   );
@@ -345,21 +343,16 @@ function AgentBootingOverlay({ providerLabel }: { providerLabel: string }) {
   );
 }
 
-// The fix for the plan's explicit requirement that the error message be visible "from the
-// first failure, alongside the retry spinner": DisconnectedOverlay alone cannot satisfy that.
-// It is delayed by DISCONNECTED_OVERLAY_DELAY_MS (1.5s) on purpose, to avoid flashing "Session
-// disconnected" for a reconnect that resolves in a few hundred ms - but the first several
-// retry attempts (250/500/1000ms) all land well inside that window, so simply adding the
-// reason to the overlay would have left the first ~4 failures completely invisible. This is a
-// second, independent, non-blocking element that shows reason+spinner together from the very
-// first close through bridgeReady, is never subject to the 1.5s debounce, and is not hidden by
-// a subsequent "open" (an open is not proof of recovery - see lastErrorReason's comment in
-// reconnectPolicy.ts). It intentionally does not render while fatalDisconnectReason is set:
-// the fatal overlay already shows that reason with its spinner stopped, and this indicator
-// spinning at the same time would visually contradict "this will not resolve on its own".
+// The non-blocking notice shown once there has been no usable bridge for a few visible seconds
+// (see indicatorLevel), before the full overlay. It carries the last close reason when there is
+// one. It does not render while fatal: the fatal overlay already shows that reason with its
+// spinner stopped.
 function ReconnectIndicator({ reason }: { reason: string }) {
   return (
-    <div className="flex items-center gap-[8px] rounded-md border border-border-strong bg-surface px-[12px] py-[6px] shadow-lg">
+    <div
+      data-testid="reconnect-indicator"
+      className="flex items-center gap-[8px] rounded-md border border-border-strong bg-surface px-[12px] py-[6px] shadow-lg"
+    >
       <RetryRing size={13} tone="accent">
         <span />
       </RetryRing>
@@ -392,27 +385,23 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   // reset a counter on its own, the original bug (backoff never growing because onopen reset
   // it) could always be reintroduced with every reducer test still green.
   const reconnectStateRef = useRef<ReconnectState>(INITIAL_RECONNECT_STATE);
-  // performance.now() of the last sign of life on the current socket while OPEN (real output,
-  // a heartbeat pong); read by both the heartbeat interval below and the wake-retry override
-  // to tell a genuinely live socket apart from a zombie one still reporting OPEN.
-  const lastActivityAtRef = useRef<number>(0);
-  // performance.now() when the current connection attempt started; read by the connect
-  // timeout below and by wake-retry to tell a fresh CONNECTING handshake from one that has
-  // been hanging past CONNECT_TIMEOUT_MS.
+  // Liveness of the current socket (see connectionHealth.ts); null between a close and the next
+  // connection attempt.
+  const healthRef = useRef<SocketHealth | null>(null);
+  // Closes the current socket from this side and moves on without waiting for its "close".
+  const localCloseRef = useRef<(reason: string) => void>(() => {});
+  // Date.now() when the current connection attempt started.
   const connectStartedAtRef = useRef<number>(0);
-  // See DISCONNECTED_OVERLAY_DELAY_MS: holds the pending "show the overlay" timer so a
-  // reconnect that lands before it fires can cancel it instead of the overlay flashing on
-  // and immediately off.
-  const disconnectedOverlayTimeoutIdRef = useRef<number | undefined>(undefined);
-  // Set by the connect-timeout/liveness-timeout watchdogs (inside the connection effect
-  // below) and by useWakeRetry (a separate hook/effect) IMMEDIATELY BEFORE each calls
-  // socket.close() itself, so onclose can read WHY this process forced the close instead of
-  // trusting event.reason - which for exactly these three cases is always empty (a plain
-  // client-initiated close carries no reason of its own; only the SERVER can set one). This
-  // is the only way "why is it retrying" is knowable at all for the most common disconnect of
-  // all: one this process caused itself. A plain ref (not React state) because it is written
-  // and read entirely within the synchronous onclose handler's own turn, never rendered.
-  const pendingLocalCloseReasonRef = useRef<string | null>(null);
+  const probeStartedAtRef = useRef<number>(0);
+  // The scheduled retry, and whether one came due while this terminal was not on screen.
+  const retryTimeoutRef = useRef<number | undefined>(undefined);
+  const retryPendingRef = useRef<boolean>(false);
+  // Input typed while there is no usable bridge; survives the socket being replaced.
+  const heldInputRef = useRef<HeldInput>(new HeldInput());
+  // Visible time on screen without a usable bridge, what the indicators are derived from.
+  const waitingMsRef = useRef<number>(0);
+  const lastReturnAtRef = useRef<number>(0);
+  const hiddenSinceReturnRef = useRef<boolean>(false);
   const isMobile = useIsMobile();
   // The server's default is tuned for desktop; mobile starts at the V4's smaller size
   // until the user picks their own (persisted per-device via hostPrefs, shared by every
@@ -462,7 +451,9 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     const timeoutId = window.setTimeout(() => setAgentBooting(false), AGENT_BOOT_OVERLAY_MAX_MS);
     return () => window.clearTimeout(timeoutId);
   }, [agentBooting]);
-  const [disconnected, setDisconnected] = useState<boolean>(false);
+  const [indicator, setIndicator] = useState<IndicatorLevel>("none");
+  const [notSent, setNotSent] = useState<boolean>(false);
+  const notSentTimeoutRef = useRef<number | undefined>(undefined);
   // Non-null only for close codes the server sends when retrying can never succeed on its
   // own (4004 unknown instance, 4005 out-of-ptys/missing folder, see index.ts). The reason
   // string, when the server sent one, is what DisconnectedOverlay shows instead of "Retrying
@@ -474,13 +465,8 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   // from fatalDisconnectReason: the connection keeps retrying normally, this only tells the
   // user some typed input never made it to the server.
   const [transientNotice, setTransientNotice] = useState<string | null>(null);
-  // Mirrors reconnectStateRef.current.lastErrorReason (see reconnectPolicy.ts): the last
-  // known reason a non-fatal close happened, shown alongside a spinner in the compact
-  // ReconnectIndicator below from the very first failure - unlike the full DisconnectedOverlay,
-  // which is deliberately delayed by DISCONNECTED_OVERLAY_DELAY_MS to avoid flashing for a
-  // reconnect that resolves in a few hundred ms. Null whenever fatalDisconnectReason is set:
-  // the fatal overlay already shows the terminal reason with its spinner stopped, and this
-  // indicator's own spinning would visually contradict "this will not resolve on its own".
+  // Mirrors reconnectStateRef.current.lastErrorReason (see reconnectPolicy.ts): the reason of
+  // the latest non-fatal close, if it had one, shown by ReconnectIndicator.
   const [lastErrorReason, setLastErrorReason] = useState<string | null>(null);
   const [connectionEpoch, setConnectionEpoch] = useState<number>(0);
   // On mobile every instance mounts hidden (display: none) in the always-rendered pool, so
@@ -531,18 +517,61 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   const stopActiveGestureRef = useRef<() => void>(() => {});
   const touchScrollRef = useRef<{ lastClientY: number; accumulatedPx: number; released: boolean } | null>(null);
 
-  useImperativeHandle(
-    forwardedRef,
-    () => ({
-      sendInput: (data: string) => {
-        const socket = socketRef.current;
-        if (socket === null || socket.readyState !== WebSocket.OPEN) return false;
-        socket.send(JSON.stringify({ type: "input", data }));
-        return true;
-      },
-    }),
+  const showNotSent = useCallback((): void => {
+    setNotSent(true);
+    window.clearTimeout(notSentTimeoutRef.current);
+    notSentTimeoutRef.current = window.setTimeout(() => setNotSent(false), NOT_SENT_NOTICE_MS);
+  }, []);
+
+  // Input may go out: an open socket, attached, with no check outstanding.
+  const isUnblocked = useCallback(
+    (): boolean => socketRef.current?.readyState === WebSocket.OPEN && healthRef.current?.unblocked === true,
     []
   );
+
+  const flushHeldInput = useCallback((): void => {
+    if (!isUnblocked()) return;
+    const { data, dropped } = heldInputRef.current.take(Date.now());
+    if (dropped) showNotSent();
+    for (const chunk of data) socketRef.current?.send(JSON.stringify({ type: "input", data: chunk }));
+  }, [isUnblocked, showNotSent]);
+
+  // Every byte of input goes through here: typed, pasted, or pressed on a key bar or a button.
+  const sendInput = useCallback(
+    (data: string, options?: { confirmed: boolean }): boolean => {
+      if (fatalInstances.has(instance.id)) return false;
+      const unblocked: boolean = isUnblocked();
+      if (!unblocked && (options?.confirmed === true || TERMINAL_REPORT.test(data))) return false;
+      const offer = heldInputRef.current.offer(data, unblocked, Date.now());
+      if (offer === "send") socketRef.current?.send(JSON.stringify({ type: "input", data }));
+      else if (offer === "discarded") showNotSent();
+      return offer !== "discarded";
+    },
+    [instance.id, isUnblocked, showNotSent]
+  );
+
+  useImperativeHandle(forwardedRef, () => ({ sendInput }), [sendInput]);
+
+  // On screen right now. The visible prop alone is not enough: the mobile home screen hides the
+  // pool with display: none while the selected instance is still "visible".
+  const isShown = useCallback(
+    (): boolean =>
+      visibleRef.current && (containerRef.current?.clientWidth ?? 0) > 0 && document.visibilityState === "visible",
+    []
+  );
+
+  const resetIndicator = useCallback((): void => {
+    waitingMsRef.current = 0;
+    setIndicator("none");
+  }, []);
+
+  // The one way to open a new socket, so that several callers can never open two.
+  const connect = useCallback((): void => {
+    window.clearTimeout(retryTimeoutRef.current);
+    retryTimeoutRef.current = undefined;
+    retryPendingRef.current = false;
+    setConnectionEpoch((previousEpoch) => previousEpoch + 1);
+  }, []);
 
   // The single point where reconnectStateRef is written (see its declaration above): every
   // caller below hands this an event instead of touching the counters directly, and reads
@@ -865,12 +894,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     };
     viewportElement?.addEventListener("scroll", handleViewportScroll, { passive: true });
 
-    terminal.onData((typedData: string) => {
-      const socket = socketRef.current;
-      if (socket !== null && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: "input", data: typedData }));
-      }
-    });
+    terminal.onData((typedData: string) => void sendInput(typedData));
 
     // Fires after every write is parsed into the buffer - the cheapest hook available to
     // notice "the agent just painted something" without polling. revealIfPainted no-ops
@@ -1185,13 +1209,18 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     };
   }, [fontReady]);
 
-  // WebSocket connection to the tmux bridge; connectionEpoch allows manual reconnect.
+  // WebSocket connection to the tmux bridge; a new connectionEpoch (see connect) opens a new one.
   // Deferred until hasBeenVisible so the first fit (right below) measures a real,
   // on-screen container instead of a hidden one (see hasBeenVisible's declaration above),
   // and until fontReady so that fit exists at all (the terminal itself isn't created
   // before then, see fontReady's declaration above) and measures with the real font.
   useEffect(() => {
     if (!hasBeenVisible || !fontReady) {
+      return;
+    }
+    const fatalReason: string | undefined = fatalInstances.get(instance.id);
+    if (fatalReason !== undefined) {
+      applyConnectionEvent({ kind: "close", code: 4004, reason: fatalReason });
       return;
     }
     // fit() is synchronous and the layout is settled when this effect runs (it runs
@@ -1208,49 +1237,49 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     const wsProtocol: string = window.location.protocol === "https:" ? "wss" : "ws";
     const socket = new WebSocket(`${wsProtocol}://${window.location.host}/ws/terminal/${instance.id}${sizeQuery}`);
     socketRef.current = socket;
-    connectStartedAtRef.current = performance.now();
-    lastActivityAtRef.current = performance.now();
+    const health = new SocketHealth();
+    healthRef.current = health;
+    connectStartedAtRef.current = Date.now();
+    const startedAt: number = performance.now();
+    const elapsedMs = (): number => Math.round(performance.now() - startedAt);
+    let firstFrameSeen = false;
+    let stableTimeoutId: number | undefined;
 
-    // See CONNECT_TIMEOUT_MS above: without this a handshake that never resolves (readyState
-    // stuck at CONNECTING) never fires "close" and so never enters the reconnect path below.
-    const connectTimeoutId = window.setTimeout(() => {
-      if (socket.readyState === WebSocket.CONNECTING) {
-        // See pendingLocalCloseReasonRef's declaration: a plain socket.close() carries no
-        // reason of its own, so this is the only place that can ever know WHY this
-        // particular close is about to happen.
-        pendingLocalCloseReasonRef.current = "Connection attempt timed out.";
-        socket.close();
-      }
-    }, CONNECT_TIMEOUT_MS);
-
-    // See HEARTBEAT_INTERVAL_MS/LIVENESS_TIMEOUT_MS above: proactively catches a zombie OPEN
-    // socket even while the tab stays foregrounded the whole time (so useWakeRetry's visibility
-    // events never fire to catch it), e.g. toggling DevTools' offline mode.
-    const heartbeatIntervalId = window.setInterval(() => {
-      if (socket.readyState !== WebSocket.OPEN) {
+    // Everything that ends this socket goes through here, whichever side closed it.
+    const drop = (code: number, reason: string): void => {
+      window.clearTimeout(stableTimeoutId);
+      healthRef.current = null;
+      const { retryDelayMs: delayMs } = applyConnectionEvent({ kind: "close", code, reason });
+      logConnection(instance.id, `close ${code} ${reason}`.trim());
+      if (delayMs === null) {
+        // Fatal (4004, see reconnectPolicy.ts): a final state, shown at once and never retried.
+        fatalInstances.set(instance.id, reason);
+        if (heldInputRef.current.clear()) showNotSent();
         return;
       }
-      if (performance.now() - lastActivityAtRef.current > LIVENESS_TIMEOUT_MS) {
-        pendingLocalCloseReasonRef.current = "Connection went silent (no response from the server).";
-        socket.close();
-        return;
-      }
-      socket.send(JSON.stringify({ type: "ping" }));
-    }, HEARTBEAT_INTERVAL_MS);
+      logConnection(instance.id, `retry in ${delayMs} ms`);
+      window.clearTimeout(retryTimeoutRef.current);
+      retryTimeoutRef.current = window.setTimeout(() => {
+        retryTimeoutRef.current = undefined;
+        if (isShown()) connect();
+        else retryPendingRef.current = true;
+      }, delayMs);
+    };
 
-    // See attachStreak's comment in reconnectPolicy.ts: this fires exactly once per
-    // connection attempt, the moment ANY frame (string output or the binary pong) arrives,
-    // and is the only proof that the server's bridge actually came up. Guards against
-    // calling applyConnectionEvent on every subsequent message, which would be harmless
-    // (bridgeReady is idempotent) but pointless.
-    let bridgeReadySignaled = false;
+    // A socket closed from this side may take long to say so (a dead network never does), so its
+    // handlers are removed and the reconnect starts now.
+    localCloseRef.current = (reason: string): void => {
+      if (socket.readyState !== WebSocket.CONNECTING && socket.readyState !== WebSocket.OPEN) return;
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.close();
+      drop(1006, reason);
+    };
 
     socket.onopen = () => {
-      window.clearTimeout(connectTimeoutId);
-      window.clearTimeout(disconnectedOverlayTimeoutIdRef.current);
+      health.opened();
       applyConnectionEvent({ kind: "open" });
-      lastActivityAtRef.current = performance.now();
-      setDisconnected(false);
       safeFit();
       const terminal = terminalRef.current;
       if (terminal !== null) {
@@ -1265,15 +1294,14 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
       // see bridgeTerminal in server/src/terminal.ts). This ping sits in the server's
       // pre-attach buffer until then, so the pong that eventually comes back is a
       // deterministic bridgeReady signal even for a session that produces no output on its
-      // own - without this, a silent session would leave attachStreak stale until the next
-      // HEARTBEAT_INTERVAL_MS tick, or forever if the socket drops before that.
+      // own. No other ping may go out before it: see SocketHealth.
       socket.send(JSON.stringify({ type: "ping" }));
     };
     socket.onmessage = (event: MessageEvent) => {
-      lastActivityAtRef.current = performance.now();
-      if (!bridgeReadySignaled) {
-        bridgeReadySignaled = true;
-        applyConnectionEvent({ kind: "bridgeReady" });
+      health.frame();
+      if (!firstFrameSeen) {
+        firstFrameSeen = true;
+        logConnection(instance.id, `first frame after ${elapsedMs()} ms`);
       }
       if (typeof event.data === "string") {
         // Apple Color Emoji has no art at all for U+23F5 (auto-accept), so without this
@@ -1298,82 +1326,122 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         // ahead of it has been parsed, so revealIfPainted here sees the buffer's true state
         // instead of racing it.
         terminalRef.current?.write("", revealIfPainted);
+        return;
+      }
+      // An empty binary frame: the pong.
+      const answered = health.pong();
+      if (answered === "validated") {
+        applyConnectionEvent({ kind: "bridgeReady" });
+        stableTimeoutId = window.setTimeout(() => {
+          applyConnectionEvent({ kind: "stable" });
+          resetIndicator();
+        }, STABLE_AFTER_MS);
+      } else if (answered === "probeAnswered") {
+        logConnection(instance.id, `probe answered after ${Math.round(performance.now() - probeStartedAtRef.current)} ms`);
+        resetIndicator();
+      }
+      if (answered !== null) {
+        setIndicator("none");
+        flushHeldInput();
       }
     };
     // A real disconnect (server restart from tsx watch, self-update, etc.) keeps retrying
     // on a growing backoff instead of stranding the user on the manual Reconnect button
-    let reconnectTimeoutId: number | undefined;
-    socket.onclose = (event: CloseEvent) => {
-      // A locally-forced close (connect-timeout/liveness-timeout/wake-stale) always carries
-      // an empty event.reason - only the SERVER can set one - so this is what lets the
-      // reducer show something more useful than a bare spinner for a disconnect this process
-      // caused itself. Read once and cleared immediately: it describes only THIS close.
-      const localReason = pendingLocalCloseReasonRef.current;
-      pendingLocalCloseReasonRef.current = null;
-      const { retryDelayMs: delayMs } = applyConnectionEvent({
-        kind: "close",
-        code: event.code,
-        reason: localReason ?? event.reason,
-      });
-      if (delayMs === null) {
-        // Fatal (4004/4005, see reconnectPolicy.ts): no point debouncing behind
-        // DISCONNECTED_OVERLAY_DELAY_MS, this is a final state, not a drop that might
-        // resolve itself in the next few hundred ms.
-        setDisconnected(true);
-        return;
-      }
-      disconnectedOverlayTimeoutIdRef.current = window.setTimeout(() => {
-        setDisconnected(true);
-      }, DISCONNECTED_OVERLAY_DELAY_MS);
-      reconnectTimeoutId = window.setTimeout(() => {
-        setConnectionEpoch((previousEpoch) => previousEpoch + 1);
-      }, delayMs);
-    };
+    socket.onclose = (event: CloseEvent) => drop(event.code, event.reason);
 
     return () => {
+      socket.onmessage = null;
       socket.onclose = null;
       socket.close();
-      window.clearTimeout(reconnectTimeoutId);
-      window.clearTimeout(connectTimeoutId);
-      window.clearTimeout(disconnectedOverlayTimeoutIdRef.current);
-      window.clearInterval(heartbeatIntervalId);
+      window.clearTimeout(stableTimeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectionEpoch, instance.id, hasBeenVisible, fontReady]);
 
-  // A backgrounded tab freezes JS timers, so the socket can die (a zombie half-open
-  // connection, see HEARTBEAT_INTERVAL_MS above, or a genuine server restart) without the
-  // in-effect heartbeat/connect-timeout getting a chance to catch it while backgrounded; this
-  // only runs once the tab wakes back up. Trusting readyState alone here used to be the bug:
-  // CONNECTING and OPEN both read as "leave it alone", which is exactly wrong for a socket
-  // that has been hanging in CONNECTING past its own timeout or sitting OPEN-but-dead past the
-  // liveness window the whole time it was backgrounded. Checking the same timestamps the
-  // in-effect watchdog uses instead of the raw readyState tells a genuinely fresh/live socket
-  // apart from a stuck one, and resetting the backoff on every wake (not just on eventual
-  // reconnect) means coming back to the app never inherits whatever delay had built up while
-  // it was hidden.
+  // The one clock of the connection: liveness, the indicators, held input going stale and
+  // retries waiting for this terminal to be shown. It only counts while the page is visible, so
+  // a frozen or throttled timer never kills a healthy socket or paints a late indicator.
+  useEffect(() => {
+    if (!hasBeenVisible) return;
+    let lastTickAt: number = performance.now();
+    const intervalId = window.setInterval(() => {
+      const now: number = performance.now();
+      const elapsed: number = now - lastTickAt;
+      lastTickAt = now;
+      if (document.visibilityState !== "visible") return;
+      if (heldInputRef.current.expire(Date.now())) showNotSent();
+      if (retryPendingRef.current && isShown()) connect();
+      const socket = socketRef.current;
+      const action = healthRef.current?.tick(elapsed) ?? null;
+      if (action === "ping" && socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "ping" }));
+      } else if (action === "dead") {
+        const reason: string =
+          socket?.readyState === WebSocket.CONNECTING
+            ? "Connection attempt timed out."
+            : "Connection went silent (no response from the server).";
+        localCloseRef.current(reason);
+      }
+      if (!isShown()) {
+        resetIndicator();
+      } else if (!isUnblocked()) {
+        waitingMsRef.current += Math.min(elapsed, TICK_STEP_CAP_MS);
+        setIndicator(indicatorLevel(waitingMsRef.current));
+      }
+    }, TICK_MS);
+    return () => window.clearInterval(intervalId);
+  }, [hasBeenVisible, connect, isShown, isUnblocked, resetIndicator, showNotSent]);
+
+  useEffect(() => {
+    const handleHidden = (): void => {
+      if (document.visibilityState !== "hidden") return;
+      healthRef.current?.hidden();
+      hiddenSinceReturnRef.current = true;
+      resetIndicator();
+    };
+    document.addEventListener("visibilitychange", handleHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", handleHidden);
+      window.clearTimeout(retryTimeoutRef.current);
+      window.clearTimeout(notSentTimeoutRef.current);
+    };
+  }, [resetIndicator]);
+
+  // Back to the page, or back online. A healthy socket is only checked, with no UI; one that is
+  // already gone is replaced at once. Several events arrive for one return.
   useWakeRetry(() => {
+    if (fatalInstances.has(instance.id)) return;
+    const now: number = performance.now();
     const socket = socketRef.current;
-    const now = performance.now();
-    if (socket !== null) {
-      if (socket.readyState === WebSocket.CONNECTING && now - connectStartedAtRef.current < CONNECT_TIMEOUT_MS) {
-        return;
-      }
-      if (socket.readyState === WebSocket.OPEN && now - lastActivityAtRef.current < LIVENESS_TIMEOUT_MS) {
-        return;
-      }
+    const wasHidden: boolean = hiddenSinceReturnRef.current;
+    const isNewReturn: boolean = wasHidden || now - lastReturnAtRef.current >= RETURN_COALESCE_MS;
+    hiddenSinceReturnRef.current = false;
+    lastReturnAtRef.current = now;
+    if (isNewReturn) {
+      resetIndicator();
+      if (socket !== null) logConnection(instance.id, `return, socket ${SOCKET_STATE_NAMES[socket.readyState]}`);
     }
     applyConnectionEvent({ kind: "wake" });
-    if (socket !== null && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) {
-      // Past its own timeout/liveness window: force a real "close" so the effect's
-      // onclose-driven backoff (now reset to attempt 0, so it fires almost immediately)
-      // picks it up, instead of silently doing nothing because readyState looked fine. See
-      // pendingLocalCloseReasonRef's declaration for why this must be set before close().
-      pendingLocalCloseReasonRef.current = "Reconnecting after the tab was inactive.";
-      socket.close();
+    if (retryTimeoutRef.current !== undefined || retryPendingRef.current) {
+      if (isShown()) connect();
       return;
     }
-    setConnectionEpoch((previousEpoch) => previousEpoch + 1);
+    if (socket === null) return;
+    const health = healthRef.current;
+    if (health?.validated && socket.readyState === WebSocket.OPEN) {
+      if (health.probe(now)) {
+        probeStartedAtRef.current = now;
+        socket.send(JSON.stringify({ type: "ping" }));
+      }
+      return;
+    }
+    // Still connecting or attaching: left alone, unless it has hung there since before a lock.
+    const isPending: boolean = socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN;
+    // wasHidden: a mere refocus of a visible page must not restart an attach that is just slow.
+    if (wasHidden && isPending && Date.now() - connectStartedAtRef.current > CONNECT_LIMIT_MS) {
+      localCloseRef.current("Reconnecting after the tab was inactive.");
+      if (isShown()) connect();
+    }
   });
 
   // The terminal already exists with the mount-time palette; on theme toggle
@@ -1486,11 +1554,13 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     }
   }, [suppressAutoFocus, visible, focusOnVisible]);
 
+  // No terminal reset: the last screen stays painted until tmux redraws it.
   const reconnect = (): void => {
-    terminalRef.current?.reset();
     applyConnectionEvent({ kind: "manualReconnect" });
-    setConnectionEpoch((previousEpoch) => previousEpoch + 1);
+    resetIndicator();
+    connect();
   };
+  const overlayShown: boolean = fatalDisconnectReason !== null || indicator === "overlay";
 
   const handleScrollToBottomClick = useCallback((): void => {
     // Kill any in-flight app-owned momentum coast immediately, so a mobile swipe-then-tap
@@ -1522,40 +1592,46 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         <div className={`h-full w-full ${surfacePaddingClassName}`}>
           <div ref={containerRef} className="h-full w-full" style={{ touchAction: "none" }} />
         </div>
-        {/* agentBooting wins over disconnected on purpose: a disconnect that happens while
-            the agent is still booting must not reveal the half-set-up terminal underneath the
-            (semi-transparent) DisconnectedOverlay - see AgentBootingOverlay's own comment. */}
-        {agentBooting ? (
-          <AgentBootingOverlay
-            providerLabel={
-              instance.shellOnly === true
-                ? "Terminal"
-                : (PROVIDER_OPTIONS.find((option) => option.value === instance.provider)?.label ?? "Terminal")
-            }
-          />
+        {/* A disconnect that lasts while the agent is still booting replaces the boot cover, and
+            is opaque then so the half set up terminal underneath never shows. */}
+        {overlayShown ? (
+          <DisconnectedOverlay onReconnect={reconnect} fatalReason={fatalDisconnectReason} opaque={agentBooting} />
         ) : (
-          disconnected && <DisconnectedOverlay onReconnect={reconnect} fatalReason={fatalDisconnectReason} />
+          agentBooting && (
+            <AgentBootingOverlay
+              providerLabel={
+                instance.shellOnly === true
+                  ? "Terminal"
+                  : (PROVIDER_OPTIONS.find((option) => option.value === instance.provider)?.label ?? "Terminal")
+              }
+            />
+          )
         )}
         {/* Both notices share one top-center stack (rather than each being independently
             absolutely-positioned at the same spot) because they CAN legitimately both be
             non-null at once: transientNotice (4007) deliberately survives a subsequent 4006
             close (see reconnectPolicy.test.ts), which is exactly when lastErrorReason gets
             set again - without stacking, the two would render on top of each other. */}
-        <div className="absolute top-[10px] left-1/2 flex -translate-x-1/2 flex-col items-center gap-[6px]">
+        <div className="absolute top-[10px] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-[6px]">
           {/* Non-blocking: a 4007 close (see reconnectPolicy.ts) means some input was dropped
               but the connection is still retrying normally, possibly without ever showing the
-              full DisconnectedOverlay at all (see DISCONNECTED_OVERLAY_DELAY_MS). Shown
-              independently of `disconnected` so the user actually sees it. */}
+              full DisconnectedOverlay at all. Shown independently of it so the user sees it. */}
           {transientNotice !== null && (
             <div className="rounded-md border border-border-strong bg-surface px-[12px] py-[6px] text-[11.5px] text-txt-secondary shadow-lg">
               {transientNotice}
             </div>
           )}
-          {/* See ReconnectIndicator's own comment: visible from the first failure, unlike
-              DisconnectedOverlay's 1.5s-delayed full-screen version below. Hidden while fatal
-              (fatalDisconnectReason set) since that overlay already shows the terminal reason
-              with its spinner stopped. */}
-          {lastErrorReason !== null && fatalDisconnectReason === null && <ReconnectIndicator reason={lastErrorReason} />}
+          {notSent && (
+            <div
+              role="status"
+              className="rounded-md border border-border-strong bg-surface px-[12px] py-[6px] text-[11.5px] text-txt-secondary shadow-lg"
+            >
+              {NOT_SENT_NOTICE}
+            </div>
+          )}
+          {indicator !== "none" && fatalDisconnectReason === null && (
+            <ReconnectIndicator reason={lastErrorReason ?? "Reconnecting..."} />
+          )}
         </div>
         {showScrollToBottom && (
           <button

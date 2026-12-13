@@ -216,7 +216,8 @@ export function App() {
   useFocusCycle(panelRef, panelChild !== undefined || deleteFromPanel);
   // Quick answers in the side panel and the inspector type into that session's own terminal.
   const sendToTerminal = useCallback(
-    (instanceId: string, data: string): boolean => terminalHandlesRef.current.get(instanceId)?.sendInput(data) ?? false,
+    (instanceId: string, data: string, options?: { confirmed: boolean }): boolean =>
+      terminalHandlesRef.current.get(instanceId)?.sendInput(data, options) ?? false,
     [],
   );
   const sendKeyToPanel = (data: string): void => {

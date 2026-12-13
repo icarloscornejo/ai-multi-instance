@@ -22,8 +22,10 @@ import { errorTextClassName, segmentedButtonClassName } from "../ui";
 import { linkClassName, Markdown } from "./Markdown";
 import { Button, MetricRow, StatusLabel } from "./primitives";
 
-// Types into that session's own terminal; false when its socket is not open.
-export const SendInputContext = createContext<(instanceId: string, text: string) => boolean>(() => false);
+// Types into that session's own terminal; false when nothing was sent or held. While the terminal
+// is reconnecting input is held for a moment, unless "confirmed" asks for a send that happens now.
+export type SendInput = (instanceId: string, text: string, options?: { confirmed: boolean }) => boolean;
+export const SendInputContext = createContext<SendInput>(() => false);
 
 const READ_TIMEOUT_MS = 10_000;
 const SEVERITY_CLASS_NAMES: Record<NonNullable<SessionEvent["severity"]>, string> = {
@@ -170,7 +172,7 @@ function useAnswer(instanceId: string, data: SessionData | undefined, unreachabl
       if (!aliveRef.current) return;
       if (latest.unreachable || !canAnswer(asked, latest.data, "waiting") || !canAnswer(asked, fresh, states[instanceId]?.state)) {
         refuse("the question changed, went stale or the session is no longer waiting");
-      } else if (!send(instanceId, literalText(text))) {
+      } else if (!send(instanceId, literalText(text), { confirmed: true })) {
         refuse("the terminal is not connected");
       } else {
         typed = true;

@@ -37,18 +37,19 @@ const DEFAULT_OVERFLOW_REASON = "Some input was discarded and could not be sent.
 
 export type ConnectionEvent =
   | { kind: "open" }
-  | { kind: "bridgeReady" } // first frame received from the server; the only valid proof the bridge is operational
+  | { kind: "bridgeReady" } // the server's first pong; the only valid proof the bridge is operational
+  | { kind: "stable" } // the bridge has stayed up long enough to call the outage over
   | { kind: "wake" }
   | { kind: "manualReconnect" }
   | { kind: "close"; code: number; reason: string };
 
 export interface ReconnectState {
-  // Counts consecutive drops of an ALREADY-BRIDGED connection (server restart, network
-  // blip). Reset by "open" (a fresh handshake is in flight) and by "bridgeReady"/"wake"/
-  // "manualReconnect". This is the counter TerminalView.tsx used to reset directly inside
-  // onopen; that reset-on-open is exactly what made the original bug (backoff never
-  // growing for pre-bridge failures) possible once it was reused for close code 4006.
+  // Counts consecutive drops (server restart, network blip) after the immediate retry below.
+  // Reset by "stable"/"wake"/"manualReconnect", never by "open" or "bridgeReady": a server can
+  // answer and exit at once, over and over.
   normalAttempt: number;
+  // The first drop of an outage retries at 0 ms. Re-armed by "stable" and "manualReconnect".
+  immediateRetry: boolean;
   // Counts consecutive PRE-BRIDGE attach failures (close code 4006). Deliberately NOT
   // reset by "open", since the WebSocket handshake always completes before the server-side
   // attach can fail (see index.ts: handleUpgrade finishes before bridgeTerminal runs) - if
@@ -65,15 +66,10 @@ export interface ReconnectState {
   // clear it - clearing it on "open" would let a fast successive overflow erase the first
   // notice before it was ever rendered.
   transientNotice: string | null;
-  // The last non-empty close reason from an ATTACH_FAILURE (4006) or otherwise-uncategorized
-  // close, surfaced so the UI can show WHY it's retrying instead of just a bare spinner (see
-  // TerminalView.tsx's compact reconnect indicator). Deliberately NOT cleared on "open", for
-  // the exact same reason attachStreak isn't: the handshake completes before the server's
-  // attach can fail, so clearing this on "open" would erase the message right as the user is
-  // about to read it. Only "bridgeReady" (real proof the connection recovered) or
-  // "manualReconnect" clear it. A 4007 (input overflow) close explicitly clears it instead of
-  // setting it - see reduceClose below - so a stale attach-failure message can never sit
-  // alongside transientNotice's own, unrelated "input was discarded" text at the same time.
+  // Why it is retrying, shown in the compact indicator. Replaced by every non-fatal close
+  // (null when the close had no reason, and on a 4007, which has its own transientNotice);
+  // also cleared by "bridgeReady" and "manualReconnect". Not by "open": the handshake
+  // completes before the server's attach can fail.
   lastErrorReason: string | null;
 }
 
@@ -85,6 +81,7 @@ export interface ReconnectEffect {
 
 export const INITIAL_RECONNECT_STATE: ReconnectState = {
   normalAttempt: 0,
+  immediateRetry: true,
   attachStreak: 0,
   fatalReason: null,
   transientNotice: null,
@@ -99,15 +96,19 @@ export function reduceConnection(
 ): { state: ReconnectState; effect: ReconnectEffect } {
   switch (event.kind) {
     case "open":
-      // A fresh handshake is in flight; only the normal-drop counter and fatalReason reset
-      // here (mirrors today's onopen behavior, which also clears fatalDisconnectReason).
-      // attachStreak and transientNotice are untouched: this event fires before the server
+      // A fresh handshake is in flight. No counter resets: this event fires before the server
       // has had any chance to prove (or fail) the attach - see attachStreak's own comment.
-      return { state: { ...state, normalAttempt: 0, fatalReason: null }, effect: NO_EFFECT };
+      return { state: { ...state, fatalReason: null }, effect: NO_EFFECT };
 
     case "bridgeReady":
-      // The only event that is real proof the attach succeeded: safe to reset everything.
-      return { state: { ...INITIAL_RECONNECT_STATE }, effect: NO_EFFECT };
+      // Real proof the attach succeeded: its failure streak and messages are over.
+      return {
+        state: { ...state, attachStreak: 0, transientNotice: null, lastErrorReason: null },
+        effect: NO_EFFECT,
+      };
+
+    case "stable":
+      return { state: { ...state, normalAttempt: 0, immediateRetry: true }, effect: NO_EFFECT };
 
     case "wake":
       // Mirrors today's useWakeRetry: only the normal-drop counter resets, so coming back
@@ -144,11 +145,7 @@ function reduceClose(
         ...state,
         attachStreak: state.attachStreak + 1,
         fatalReason: null,
-        // reason is effectively always non-empty here (the server truncates but never sends
-        // an empty attach-failure message, see closeSocketSafely in server/src/terminal.ts),
-        // but the `|| state.lastErrorReason` fallback is kept anyway so a reason-less 4006
-        // (should one ever happen) doesn't blank out a message the user hasn't seen yet.
-        lastErrorReason: reason || state.lastErrorReason,
+        lastErrorReason: reason || null,
       },
       effect: { retryDelayMs: delayMs },
     };
@@ -175,16 +172,15 @@ function reduceClose(
     };
   }
 
-  // Everything else (4000, 1006, a plain server restart, a locally-forced close from the
-  // connect-timeout/liveness-timeout/wake-stale watchdogs in TerminalView.tsx, ...): today's
-  // normal backoff. transientNotice, if any, is intentionally left untouched here too.
-  // `reason` for a locally-forced close is populated by TerminalView.tsx BEFORE it calls
-  // socket.close() (a plain 1006/no-status close from the browser itself carries no reason at
-  // all) - this is what makes it possible to show something more useful than a bare spinner
-  // for the most common disconnect of all, one this process caused itself.
-  const delayMs = retryDelayMs(state.normalAttempt, RETRY_MAX_DELAY_MS);
+  // Everything else (4000, 1006, a server restart, and closes this client makes itself, whose
+  // reason TerminalView.tsx passes in): one immediate retry, then normal backoff.
+  // transientNotice, if any, is intentionally left untouched here too.
+  const next: ReconnectState = { ...state, fatalReason: null, lastErrorReason: reason || null };
+  if (state.immediateRetry) {
+    return { state: { ...next, immediateRetry: false }, effect: { retryDelayMs: 0 } };
+  }
   return {
-    state: { ...state, normalAttempt: state.normalAttempt + 1, fatalReason: null, lastErrorReason: reason || state.lastErrorReason },
-    effect: { retryDelayMs: delayMs },
+    state: { ...next, normalAttempt: state.normalAttempt + 1 },
+    effect: { retryDelayMs: retryDelayMs(state.normalAttempt, RETRY_MAX_DELAY_MS) },
   };
 }

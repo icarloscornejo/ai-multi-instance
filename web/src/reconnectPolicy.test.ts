@@ -50,7 +50,8 @@ describe("reduceConnection", () => {
     ({ state } = reduceConnection(state, { kind: "open" }));
     ({ state } = reduceConnection(state, closeEvent(4006)));
     ({ state } = reduceConnection(state, { kind: "open" }));
-    ({ state } = reduceConnection(state, closeEvent(4000))); // a normal drop too
+    ({ state } = reduceConnection(state, closeEvent(4000))); // the immediate retry
+    ({ state } = reduceConnection(state, closeEvent(4000))); // a backed off drop
     expect(state.attachStreak).toBe(1);
     expect(state.normalAttempt).toBe(1);
 
@@ -145,6 +146,33 @@ describe("reduceConnection", () => {
     expect(attachDelay2).toBe(500); // attachStreak was 1, unaffected by the 4007 in between
   });
 
+  describe("immediate retry", () => {
+    // One bridge that came up and dropped before being stable, per cycle.
+    function cycle(state: ReconnectState): { state: ReconnectState; delayMs: number | null } {
+      ({ state } = reduceConnection(state, { kind: "open" }));
+      ({ state } = reduceConnection(state, { kind: "bridgeReady" }));
+      const result = reduceConnection(state, closeEvent(1006));
+      return { state: result.state, delayMs: result.effect.retryDelayMs };
+    }
+
+    it("retries at 0 ms once, then backs off while no bridge stays up", () => {
+      let state: ReconnectState = INITIAL_RECONNECT_STATE;
+      const delays: (number | null)[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        const step = cycle(state);
+        state = step.state;
+        delays.push(step.delayMs);
+      }
+      expect(delays).toEqual([0, 250, 500]);
+    });
+
+    it("is re-armed by a stable bridge", () => {
+      let state: ReconnectState = cycle(cycle(INITIAL_RECONNECT_STATE).state).state;
+      ({ state } = reduceConnection(state, { kind: "stable" }));
+      expect(cycle(state).delayMs).toBe(0);
+    });
+  });
+
   describe("lastErrorReason", () => {
     it("is set from a 4006 close's reason", () => {
       const { state } = reduceConnection(INITIAL_RECONNECT_STATE, closeEvent(4006, "posix_spawnp failed."));
@@ -174,10 +202,10 @@ describe("reduceConnection", () => {
       expect(state.lastErrorReason).toBeNull();
     });
 
-    it("a reason-less close does not blank out a previous message", () => {
+    it("a reason-less close leaves no message, so the indicator falls back to its own text", () => {
       let state = reduceConnection(INITIAL_RECONNECT_STATE, closeEvent(4006, "posix_spawnp failed.")).state;
       ({ state } = reduceConnection(state, closeEvent(1006, "")));
-      expect(state.lastErrorReason).toBe("posix_spawnp failed.");
+      expect(state.lastErrorReason).toBeNull();
     });
 
     // C2: precedence between a stale attach-failure message and a fresh, unrelated 4007

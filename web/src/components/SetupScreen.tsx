@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { api, ApiError } from "../api";
 import { useModalEscapeStack } from "./Modal";
 import { NotificationsSection } from "./NotificationsSection";
+import { ConnectionLogSection } from "./ConnectionLogSection";
 import { AppearanceSection } from "./AppearanceSection";
 import { GradientEffect } from "./GradientEffect";
 import type { ThemePreference } from "../theme";
@@ -875,6 +876,8 @@ export function SetupScreen({
             )}
 
             {onClose !== undefined && <NotificationsSection panelClassName={PANEL_CLASS_NAME} />}
+
+            {onClose !== undefined && <ConnectionLogSection panelClassName={PANEL_CLASS_NAME} />}
 
             {initialGitlabTokenEnv !== undefined && (
               <section className="flex flex-col gap-[10px]">
