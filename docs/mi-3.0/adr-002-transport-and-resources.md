@@ -83,6 +83,29 @@ found in the bytes read. `null` is the start of history.
 A `snapshot` or `page` may add `incomplete: true`: history older than its `before` cannot be read (lost
 or unavailable source). The client keeps the flag that came with the cursor it holds and says so.
 
+## History API
+
+`server/src/conversationHistory.ts`. `GET /api/instances/:instanceId/conversation` answers a
+`snapshot` of the last page; with `?before=` it answers a `page`. It only reads, needs the dashboard
+session and is closed to conductor tokens.
+
+- **Parsers.** A provider adapter adds one entry to `HISTORY_PARSERS`: a transcript record in,
+  contract events out. A live watcher turns its records into events with `eventsOfRecord` and
+  `fileKeyOf`, so both give the same ids. A provider without an entry reads as unsupported. Cursor
+  also needs its identity to name a transcript and a root for it.
+- **States** come in `capabilities.read`: `supported` (available), `unknown` with a reason (starting,
+  no report, no transcript, ambiguous) or `unavailable` (no agent, unsupported). `send` is always
+  unavailable, which is what read-only means. `status` comes from the hook or Codex state of the
+  running process, never from the transcript; without evidence it is `unknown`.
+- **Cursor:** conversation, epoch, byte offset and a check of the bytes before it. A page copies the
+  epoch of its cursor, so it belongs to whoever made the snapshot (at most 64 characters).
+  `cursor-stale` cannot be retried: recovery is a new snapshot.
+- **Errors:** `invalid-payload`, `cursor-stale`, `session-stale` (the pane could not be checked, keep
+  what is held), `history-busy`, `transcript-unreadable`, `instance-not-found`, `internal`.
+- **Counters.** `GET /api/conversation/counters`, local network only, since the last restart, by
+  `resolver`, `parser`, `stream`, `auth` and `capability`. The server log names a category and code at
+  most once a minute, never content.
+
 ## Ownership
 
 - One watcher per conversation identity, fanned out to its clients.

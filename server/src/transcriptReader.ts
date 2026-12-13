@@ -2,6 +2,7 @@
 // mean (docs/mi-3.0/adr-002-transport-and-resources.md). It never reads the whole file, holds no
 // descriptor between reads, and opens only a regular file under roots the server verified: the path
 // never comes from a browser.
+import { createHash } from "node:crypto";
 import { constants, promises as fs, type Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -69,6 +70,14 @@ interface Position {
 
 class Refused {
   constructor(readonly reason: TranscriptUnavailable) {}
+}
+
+function unavailable(error: unknown): { status: "unavailable"; reason: TranscriptUnavailable } {
+  if (error instanceof Refused) return { status: "unavailable", reason: error.reason };
+  const code: string | undefined = (error as NodeJS.ErrnoException).code;
+  // Anything that is not a file system error is a bug and must surface.
+  if (code === undefined) throw error;
+  return { status: "unavailable", reason: code === "ENOENT" ? "missing" : "unreadable" };
 }
 
 function isInside(root: string, file: string): boolean {
@@ -222,11 +231,7 @@ export function createTranscriptReader(
         await handle.close();
       }
     } catch (error) {
-      if (error instanceof Refused) return { status: "unavailable", reason: error.reason };
-      const code: string | undefined = (error as NodeJS.ErrnoException).code;
-      // Anything that is not a file system error is a bug and must surface.
-      if (code === undefined) throw error;
-      return { status: "unavailable", reason: code === "ENOENT" ? "missing" : "unreadable" };
+      return unavailable(error);
     }
   }
 
@@ -237,6 +242,149 @@ export function createTranscriptReader(
       return next;
     },
   };
+}
+
+export interface HistoryLimits {
+  chunkBytes: number;
+  // Must stay well over maxLineBytes, or a normal line can be given up as oversized.
+  maxBytes: number;
+  maxLineBytes: number;
+  // Test seam: runs after each chunk is read.
+  onChunk?: () => void;
+}
+
+export const HISTORY_LIMITS: HistoryLimits = {
+  chunkBytes: 256 * 1024,
+  maxBytes: 8 * 1024 * 1024,
+  maxLineBytes: 1024 * 1024,
+};
+
+// Where an older read goes on from. `skipping`: inside an oversized line whose start is not found
+// yet. `check` proves the bytes before the offset are still the ones read.
+export interface HistoryPosition {
+  offset: number;
+  skipping: boolean;
+  check: string;
+}
+
+export type HistoryRead =
+  | {
+      status: "ok";
+      // Null at the start of the file.
+      before: HistoryPosition | null;
+      // Older content is there and could not be read.
+      incomplete: boolean;
+    }
+  | { status: "stale" }
+  | { status: "unavailable"; reason: TranscriptUnavailable };
+
+async function checkOf(handle: FileHandle, stats: Stats, offset: number): Promise<string> {
+  const window: Buffer = await readAt(handle, Math.max(0, offset - WINDOW_BYTES), Math.min(WINDOW_BYTES, offset));
+  return createHash("sha256").update(`${stats.dev}:${stats.ino}:`).update(window).digest("hex").slice(0, 32);
+}
+
+async function readBack(
+  handle: FileHandle,
+  stats: Stats,
+  from: HistoryPosition | null,
+  accept: (record: TranscriptRecord, modifiedAt: string) => boolean,
+  { chunkBytes, maxBytes, maxLineBytes, onChunk }: HistoryLimits
+): Promise<HistoryRead> {
+  const end: number = from?.offset ?? stats.size;
+  if (end > stats.size) return { status: "stale" };
+  const endCheck: string = await checkOf(handle, stats, end);
+  if (from !== null && from.check !== endCheck) return { status: "stale" };
+  const modifiedAt: string = stats.mtime.toISOString();
+
+  // Bytes below `position` are unread; `oldest` starts the oldest record consumed.
+  let position: number = end;
+  let oldest: number = end;
+  // The end of the line whose start is not found yet, never over maxLineBytes.
+  let pieces: Buffer[] = [];
+  let pending = 0;
+  let skipping: boolean = from?.skipping ?? false;
+  // What follows the last newline of the file is a write in progress.
+  let unfinished: boolean = from === null;
+  let full = false;
+  let incomplete = false;
+  let spent = 0;
+
+  // False when the caller takes no more: the line is left for the next read.
+  const take = (offset: number, line: Buffer): boolean => {
+    if (!unfinished) {
+      const records: TranscriptRecord[] = [];
+      if (skipping || line.length > maxLineBytes) records.push({ type: "oversized", offset });
+      else parseLine(line, offset, records);
+      if (records.length > 0 && !accept(records[0], modifiedAt)) return false;
+    }
+    unfinished = false;
+    skipping = false;
+    oldest = offset;
+    pieces = [];
+    pending = 0;
+    return true;
+  };
+
+  try {
+    // Past the budget while still in the unfinished line, so no cursor ever points into it.
+    while (position > 0 && (unfinished || spent < maxBytes) && !full) {
+      const length: number = Math.min(chunkBytes, position, unfinished ? chunkBytes : maxBytes - spent);
+      const chunk: Buffer = await readAt(handle, position - length, length);
+      onChunk?.();
+      if (chunk.length < length) return { status: "stale" };
+      position -= length;
+      spent += length;
+      let right: number = chunk.length;
+      while (!full) {
+        const newline: number = chunk.subarray(0, right).lastIndexOf(NEWLINE);
+        if (newline < 0) break;
+        const line: Buffer = Buffer.concat([chunk.subarray(newline + 1, right), ...pieces]);
+        if (!take(position + newline + 1, line)) full = true;
+        right = newline;
+      }
+      if (full || skipping) continue;
+      pieces.unshift(Buffer.from(chunk.subarray(0, right)));
+      pending += right;
+      if (pending > maxLineBytes) {
+        skipping = true;
+        pieces = [];
+      }
+    }
+    if (!full && position === 0 && end > 0) full = !take(0, Buffer.concat(pieces));
+  } catch (error) {
+    // Only a read failure after something was consumed still has a page to give.
+    if ((error as NodeJS.ErrnoException).code === undefined || oldest === end) throw error;
+    incomplete = true;
+  }
+
+  if ((await handle.stat()).size < end || (await checkOf(handle, stats, end)) !== endCheck) return { status: "stale" };
+  // Out of budget inside an oversized line: the next read goes on from inside it.
+  const inside: boolean = !full && !incomplete && position > 0 && (skipping || oldest === end);
+  const offset: number = inside ? position : oldest;
+  const before: HistoryPosition | null =
+    offset === 0 ? null : { offset, skipping: inside, check: await checkOf(handle, stats, offset) };
+  return { status: "ok", before, incomplete };
+}
+
+// One page of older content, read from `from` (the end of the file when null) towards the start.
+// Records reach `accept` newest first.
+export async function readHistory(
+  file: string,
+  roots: readonly string[],
+  from: HistoryPosition | null,
+  accept: (record: TranscriptRecord, modifiedAt: string) => boolean,
+  limits: Partial<HistoryLimits> = {}
+): Promise<HistoryRead> {
+  try {
+    const { handle, stats } = await openVerified(file, roots);
+    try {
+      return await readBack(handle, stats, from, accept, { ...HISTORY_LIMITS, ...limits });
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    return unavailable(error);
+  }
 }
 
 // The visible marker for a line that cannot be shown, the same for every provider. `fileKey` is a

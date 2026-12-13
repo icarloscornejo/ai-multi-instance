@@ -47,6 +47,8 @@ import { PASTED_IMAGE_EXTENSIONS, savePastedImage } from "./pastedImages";
 import { loadState, updateState } from "./store";
 import { capturePane, getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, signalChannel } from "./tmux";
 import { conversationTail } from "./restartCommand";
+import { conversationCounters } from "./conversationCounters";
+import { createConversationHistory, historyError, type HistoryReply } from "./conversationHistory";
 import {
   branchUpstream,
   currentBranch,
@@ -651,6 +653,15 @@ apiRouter.use((request: Request, response: Response, next: NextFunction): void =
     });
     return;
   }
+  next();
+});
+
+// Ahead of the gates, to count the conversation requests they refuse.
+apiRouter.use("/instances/:id/conversation", (_request: Request, response: Response, next: NextFunction): void => {
+  response.on("finish", () => {
+    if (response.statusCode === 401) conversationCounters.count("auth", "unauthorized");
+    if (response.statusCode === 403) conversationCounters.count("auth", "forbidden");
+  });
   next();
 });
 
@@ -1954,6 +1965,35 @@ apiRouter.patch(
     response.json(publicInstance(outcome.instance));
   })
 );
+
+const conversationHistory = createConversationHistory();
+
+// The transcript of the session, read only (docs/mi-3.0/adr-002-transport-and-resources.md).
+apiRouter.get(
+  "/instances/:id/conversation",
+  wrapAsync(async (request, response) => {
+    const before: unknown = request.query.before;
+    let reply: HistoryReply;
+    try {
+      const instance = await readableInstance(request.params.id, response);
+      reply =
+        instance === undefined
+          ? historyError("instance-not-found")
+          : before !== undefined && typeof before !== "string"
+            ? historyError("invalid-payload")
+            : await conversationHistory.read(instance, { before });
+    } catch (error) {
+      // The app's error handler would send the message, which can name a path.
+      console.error(`[server] conversation history failed: ${(error as Error).name}`);
+      reply = historyError("internal");
+    }
+    response.status(reply.status).set("Cache-Control", "no-store").json(reply.body);
+  })
+);
+
+apiRouter.get("/conversation/counters", requireLocalHost, (_request: Request, response: Response): void => {
+  response.json(conversationCounters.snapshot());
+});
 
 apiRouter.get(
   "/instances/:id/git",

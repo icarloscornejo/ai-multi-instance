@@ -73,8 +73,9 @@ const readReportFile = (name: string): Promise<string | null> =>
 
 export const defaultIdentityDeps: IdentityDeps = {
   findAgent: (tmuxSession) => findPaneAgent(tmuxSession, Date.now(), { bypassCache: true }),
-  sessionPresence: getSessionPresence,
-  getPaneId: getOriginalPaneId,
+  // Wrapped: nothing of tmux is read just by importing the routes.
+  sessionPresence: (tmuxSession) => getSessionPresence(tmuxSession),
+  getPaneId: (tmuxSession) => getOriginalPaneId(tmuxSession),
   readAgentArgs,
   readProfile: async (agentPid) => (await readAgentConfigDir(agentPid)).configDir,
   readCwd: readAgentCwd,

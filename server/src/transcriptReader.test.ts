@@ -7,6 +7,10 @@ import { parseConversationEvent } from "./conversationContract";
 import {
   createTranscriptReader,
   markerEvent,
+  readHistory,
+  type HistoryLimits,
+  type HistoryPosition,
+  type HistoryRead,
   type TranscriptRead,
   type TranscriptReader,
   type TranscriptRecord,
@@ -262,5 +266,119 @@ describe("what it opens", () => {
     writeFileSync(path.join(real, "projects", "a.jsonl"), line(1));
     symlinkSync(real, path.join(dir, "root"));
     expect(await read(path.join(dir, "root", "projects", "a.jsonl"), [path.join(dir, "root")])).toMatchObject({ status: "ok" });
+  });
+});
+
+describe("history", () => {
+  type Seen = { offset: number; value: unknown };
+
+  const seen = (record: TranscriptRecord): Seen => ({
+    offset: record.offset,
+    value: record.type === "record" ? record.value.n : record.type,
+  });
+
+  // One request that takes at most `size` records, newest first.
+  async function page(from: HistoryPosition | null, size = 2, limits: Partial<HistoryLimits> = {}) {
+    const records: Seen[] = [];
+    const accept = (record: TranscriptRecord): boolean => {
+      if (records.length === size) return false;
+      records.push(seen(record));
+      return true;
+    };
+    const result: HistoryRead = await readHistory(file, [dir], from, accept, limits);
+    return { result, records };
+  }
+
+  // Every record back to the start, newest first.
+  async function all(size = 2, limits: Partial<HistoryLimits> = {}): Promise<Seen[]> {
+    const records: Seen[] = [];
+    let from: HistoryPosition | null = null;
+    for (let requests = 0; requests < 1000; requests += 1) {
+      const { result, records: some } = await page(from, size, limits);
+      if (result.status !== "ok") throw new Error(result.status);
+      records.push(...some);
+      if (result.before === null) return records;
+      if (from !== null) expect(result.before.offset).toBeLessThan(from.offset);
+      from = result.before;
+    }
+    throw new Error("never reached the start");
+  }
+
+  async function older(): Promise<HistoryPosition> {
+    const { result } = await page(null);
+    if (result.status !== "ok" || result.before === null) throw new Error("no older history");
+    return result.before;
+  }
+
+  it("pages back to the start with no record repeated or lost, whatever the chunk size", async () => {
+    writeFileSync(file, lines(1, 9));
+    for (const chunkBytes of [3, 10, 17, 1024]) {
+      const records = await all(2, { chunkBytes });
+      expect(records.map((record) => record.value)).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1]);
+      expect(records.map((record) => record.offset)).toEqual([80, 70, 60, 50, 40, 30, 20, 10, 0]);
+    }
+  });
+
+  it("says nothing of an empty file and leaves an unfinished last line alone", async () => {
+    writeFileSync(file, "");
+    expect(await page(null)).toMatchObject({ result: { status: "ok", before: null, incomplete: false }, records: [] });
+    writeFileSync(file, `${line(1)}{"n":2`);
+    expect((await all()).map((record) => record.value)).toEqual([1]);
+  });
+
+  it("gives an oversized line one marker, at its start, even across requests", async () => {
+    writeFileSync(file, `${line(1)}{"n":"${"x".repeat(100)}"}\n${line(3)}`);
+    const records = await all(10, { chunkBytes: 8, maxLineBytes: 20, maxBytes: 40 });
+    expect(records.map((record) => record.value)).toEqual([3, "oversized", 1]);
+    expect(records[1].offset).toBe(10);
+  });
+
+  it("never shows an unfinished line, even one longer than a whole read", async () => {
+    writeFileSync(file, `${line(1)}{"n":"${"x".repeat(100)}`);
+    const records = await all(10, { chunkBytes: 8, maxLineBytes: 20, maxBytes: 40 });
+    expect(records.map((record) => record.value)).toEqual([1]);
+  });
+
+  it("answers stale once the bytes behind a position changed or are gone", async () => {
+    writeFileSync(file, lines(1, 9));
+    const from: HistoryPosition = await older();
+    writeFileSync(file, lines(20, 28));
+    expect((await page(from)).result).toEqual({ status: "stale" });
+    writeFileSync(file, lines(1, 2));
+    expect((await page(from)).result).toEqual({ status: "stale" });
+  });
+
+  it("answers stale when the file is cut while it is being read", async () => {
+    writeFileSync(file, lines(1, 9));
+    const result: HistoryRead = await readHistory(file, [dir], null, () => true, {
+      chunkBytes: 20,
+      onChunk: () => writeFileSync(file, lines(1, 2)),
+    });
+    expect(result).toEqual({ status: "stale" });
+  });
+
+  it("is incomplete when an older chunk cannot be read after newer ones were", async () => {
+    writeFileSync(file, lines(1, 9));
+    let chunks = 0;
+    const { result, records } = await page(null, 10, {
+      chunkBytes: 30,
+      onChunk: () => {
+        chunks += 1;
+        if (chunks === 2) throw Object.assign(new Error("disk"), { code: "EIO" });
+      },
+    });
+    expect(result).toMatchObject({ status: "ok", incomplete: true });
+    // Line 7 starts the first chunk, so it is not known to be whole yet.
+    expect(records.map((record) => record.value)).toEqual([9, 8]);
+  });
+
+  it("refuses a link and a file outside the roots", async () => {
+    writeFileSync(file, line(1));
+    const link: string = path.join(dir, "link.jsonl");
+    symlinkSync(file, link);
+    const refusedFor = (target: string, root: string) => readHistory(target, [root], null, () => true);
+    expect(await refusedFor(link, dir)).toEqual({ status: "unavailable", reason: "symlink" });
+    expect(await refusedFor(file, path.join(dir, "other"))).toEqual({ status: "unavailable", reason: "outside-roots" });
+    expect(await refusedFor(path.join(dir, "none"), dir)).toEqual({ status: "unavailable", reason: "missing" });
   });
 });
