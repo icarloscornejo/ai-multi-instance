@@ -10,6 +10,7 @@ import { MobileHome } from "./components/MobileHome";
 import { MobileKeyBar } from "./components/MobileKeyBar";
 import { MobileTerminalChrome, SwitcherDialog } from "./components/MobileTerminalChrome";
 import { SessionActions } from "./components/SessionActions";
+import { ConversationBoundary } from "./components/ConversationBoundary";
 import { ConversationPanel } from "./components/ConversationPanel";
 import { DetailsTab, SessionTabs, ViewTopbar, WorkspaceInspector, type SessionTabKey } from "./components/WorkspaceViews";
 import { NeedsYou } from "./components/NeedsYou";
@@ -279,6 +280,12 @@ export function App() {
   useEffect(() => {
     if (!sessionShown) setTabKeyboardFocus(false);
   }, [sessionShown]);
+  // From a conversation to its terminal: the focus lands on the tab, and stays there.
+  const openTerminalTab = (): void => {
+    setSessionTab(null);
+    setTabKeyboardFocus(true);
+    document.querySelector<HTMLElement>('[aria-label="Session views"] [role="tab"]')?.focus();
+  };
 
   // Single live-status poll for the active instance, shared by the inspector (Sidebar) and the
   // board. Off on mobile unless the board shows: InstanceSettingsSheet runs its own scoped poll.
@@ -1293,7 +1300,9 @@ export function App() {
                 ))
               )}
               {conversationShown && panelChild === undefined && activeInstance !== undefined && (
-                <ConversationPanel key={activeInstance.id} instanceId={activeInstance.id} />
+                <ConversationBoundary key={activeInstance.id} instanceId={activeInstance.id} onOpenTerminal={openTerminalTab}>
+                  <ConversationPanel instanceId={activeInstance.id} onOpenTerminal={openTerminalTab} />
+                </ConversationBoundary>
               )}
               {detailsShown && panelChild === undefined && activeInstance !== undefined && (
                 <DetailsTab key={activeInstance.id} instanceId={activeInstance.id}>

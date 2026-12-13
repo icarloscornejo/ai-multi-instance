@@ -242,6 +242,8 @@ const messageTypes = {
     status,
     events,
     before: historyCursor,
+    // History older than `before` cannot be read.
+    incomplete: optional(boolean),
     after: cursor,
   }),
   event: object({ ...header, type: literal("event"), epoch: id(), seq: integer(1), event }),
@@ -252,6 +254,7 @@ const messageTypes = {
     epoch: id(),
     events,
     before: historyCursor,
+    incomplete: optional(boolean),
   }),
   receipt: object({ ...header, type: literal("receipt"), ...receipt }),
   error: object({ ...header, type: literal("error"), error: conversationError }),

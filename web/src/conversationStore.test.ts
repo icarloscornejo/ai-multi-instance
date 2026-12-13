@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { conversationStore, createConversationStore, type ConversationIo, type ConversationSocket, type ConversationStore } from "./conversationStore";
+import { conversationStore, createConversationStore, sensitiveActionsAllowed, type ConversationIo, type ConversationSocket, type ConversationStore } from "./conversationStore";
 
 const AT = "2026-03-02T12:00:00.000Z";
 const supported = { support: "supported" };
@@ -370,5 +370,103 @@ describe("lifecycle", () => {
   it("hands every consumer of one instance the same store", () => {
     expect(conversationStore("a")).toBe(conversationStore("a"));
     expect(conversationStore("a")).not.toBe(conversationStore("b"));
+  });
+});
+
+describe("freshness, retry and history trouble", () => {
+  const at = (time: string): void => {
+    vi.setSystemTime(new Date(time));
+  };
+
+  it("dates the content when it first goes stale and clears it with the next snapshot", async () => {
+    const { store, socket } = opened();
+    expect(store.getState().freshAt).toBeUndefined();
+    at("2000-01-01T10:00:00.000Z");
+    socket().drop();
+    at("2000-01-01T10:05:00.000Z");
+    await vi.advanceTimersByTimeAsync(60_000);
+    socket().drop();
+    expect(store.getState().freshAt).toBe("2000-01-01T10:00:00.000Z");
+    await vi.advanceTimersByTimeAsync(60_000);
+    socket().send(snapshot());
+    expect(store.getState().freshAt).toBeUndefined();
+  });
+
+  it("allows sensitive actions only on live, current content", () => {
+    const { store, socket } = opened();
+    expect(sensitiveActionsAllowed(store.getState())).toBe(true);
+    socket().drop();
+    expect(sensitiveActionsAllowed(store.getState())).toBe(false);
+  });
+
+  it("retries by opening one new socket, after a closed one too", async () => {
+    const { store, sockets, socket } = opened();
+    socket().drop(4008);
+    expect(store.getState().connection).toBe("closed");
+    store.retry();
+    expect(sockets).toHaveLength(2);
+    expect(store.getState()).toMatchObject({ connection: "connecting", stale: true, error: undefined });
+    socket().send(snapshot());
+    store.retry();
+    expect(sockets[1].closed).toBe(true);
+    expect(sensitiveActionsAllowed(store.getState())).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(3);
+  });
+
+  it("lets a retry clear the incomplete history flag", () => {
+    const { store, socket } = harness();
+    store.subscribe(() => {});
+    socket().send({ ...snapshot(), incomplete: true });
+    store.retry();
+    socket().send(snapshot({ before: "h1" }));
+    expect(store.getState()).toMatchObject({ incomplete: false, before: "h1" });
+  });
+
+  it("is connecting, not live, once the last watcher left", () => {
+    const { store, unsubscribe } = opened();
+    unsubscribe();
+    expect(store.getState()).toMatchObject({ connection: "connecting", stale: true });
+  });
+
+  it("does not open anything when nobody is watching", () => {
+    const { store, sockets } = harness();
+    store.retry();
+    expect(sockets).toHaveLength(0);
+  });
+
+  it("marks a page that changed nothing as failed, until a retry or a replaced content", async () => {
+    const { store, requests, socket } = opened({ before: "h1" });
+    for (const body of [{ type: "page" }, snapshot(), page([], null, "k-b")]) {
+      void store.loadOlder();
+      expect(store.getState().pageFailed).toBe(false);
+      requests[requests.length - 1].resolve(body);
+      await settle();
+      expect(store.getState().pageFailed).toBe(true);
+    }
+    void store.loadOlder();
+    requests[requests.length - 1].reject(new Error("offline"));
+    await settle();
+    expect(store.getState().pageFailed).toBe(true);
+    socket().send(snapshot({ events: [message("e9", "nine")], seq: 9, before: "h9" }));
+    expect(store.getState().pageFailed).toBe(false);
+    void store.loadOlder();
+    requests[requests.length - 1].reject(new Error("offline"));
+    await settle();
+    store.retry();
+    expect(store.getState().pageFailed).toBe(false);
+  });
+
+  it("keeps the incomplete history flag with the cursor it describes", async () => {
+    const { store, requests, socket } = opened({ before: "h1" });
+    expect(store.getState().incomplete).toBe(false);
+    void store.loadOlder();
+    requests[0].resolve({ ...page([message("e0", "zero")], null), incomplete: true });
+    await settle();
+    expect(store.getState().incomplete).toBe(true);
+    socket().send(snapshot({ events: [message("e1", "one")], before: "h1" }));
+    expect(store.getState().incomplete).toBe(true);
+    socket().send({ ...snapshot({ events: [message("e9", "nine")], seq: 9 }), incomplete: false });
+    expect(store.getState().incomplete).toBe(false);
   });
 });

@@ -116,7 +116,7 @@ test("keeps the content, marked stale, until the reconnect snapshot", async ({ p
   await expect(stale).toHaveText("");
   server.answering = false;
   await server.conversations[0].socket.close({ code: 1012 });
-  await expect(stale).toHaveText("Showing the last content received.");
+  await expect(stale).toContainText("Showing the last content received.");
   await expect(conversation(page)).toContainText("All tests pass.");
   await expect.poll(() => server.conversations.length).toBe(2);
   server.conversations[1].socket.send(snapshot("e2e-1", [...thread("e2e-1"), say("e2e-1", "e6", "assistant", "Back again.")]));
@@ -133,7 +133,8 @@ test("says why when this session cannot be read", async ({ page }) => {
   server.conversations[0].socket.send(
     snapshot("e2e-1", [], { capabilities: { ...capabilities, read: { support: "unavailable", reason: "Custom commands are terminal only" } } }),
   );
-  await expect(conversation(page)).toContainText("Conversation is not available for this session. Custom commands are terminal only");
+  await expect(conversation(page)).toContainText("Conversation is not available for this session");
+  await expect(conversation(page)).toContainText("Custom commands are terminal only");
   await tab(page, "Terminal").click();
   await expect(terminal(page)).toHaveCount(1);
 });

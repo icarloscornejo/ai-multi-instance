@@ -294,3 +294,12 @@ describe("one definition of the contract", () => {
     }
   });
 });
+
+describe("incomplete history", () => {
+  it("is an optional flag of snapshots and pages", () => {
+    for (const message of [snapshot, messages[2]]) {
+      expect(parse({ ...message, incomplete: true })).toEqual({ ok: true, message: { ...message, incomplete: true } });
+      expect(code({ ...message, incomplete: "yes" })).toBe("invalid-payload");
+    }
+  });
+});

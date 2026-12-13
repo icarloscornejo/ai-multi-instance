@@ -27,8 +27,14 @@ export interface ConversationState {
   connection: "connecting" | "live" | "reconnecting" | "closed";
   // The content may be behind the server's: true from a drop or a gap until the next snapshot.
   stale: boolean;
+  // When stale content was last known current.
+  freshAt?: string;
   error?: ConversationError;
+  // History older than `before` cannot be read.
+  incomplete: boolean;
   loadingOlder: boolean;
+  // The last older page asked for brought nothing: asking again is up to the person.
+  pageFailed: boolean;
   // Counts the times the content was replaced: a page asked before that no longer fits it.
   generation: number;
 }
@@ -48,6 +54,18 @@ export interface ConversationStore {
   subscribe(listener: () => void): () => void;
   getState(): ConversationState;
   loadOlder(): Promise<void>;
+  // Asks the server for the content again. It only reads.
+  retry(): void;
+}
+
+// Whatever changes the session (sending, approving) asks this first.
+export function sensitiveActionsAllowed({ connection, stale }: ConversationState): boolean {
+  return connection === "live" && !stale;
+}
+
+// Stale content keeps the time it was first left behind.
+function outdated(state: ConversationState): Pick<ConversationState, "stale" | "freshAt"> {
+  return { stale: true, freshAt: state.stale ? state.freshAt : new Date().toISOString() };
 }
 
 const EMPTY: ConversationState = {
@@ -57,19 +75,22 @@ const EMPTY: ConversationState = {
   seq: 0,
   connection: "connecting",
   stale: false,
+  incomplete: false,
   loadingOlder: false,
+  pageFailed: false,
   generation: 0,
 };
 
 type Message<T extends ConversationMessage["type"]> = Extract<ConversationMessage, { type: T }>;
 
-function applySnapshot(state: ConversationState, snapshot: Message<"snapshot">): ConversationState {
+// `replace`: nothing already loaded is kept.
+function applySnapshot(state: ConversationState, snapshot: Message<"snapshot">, replace: boolean): ConversationState {
   const { identity } = snapshot;
   // The server's ring can hold a partial and its final: fold them as live deltas are.
   const events: ConversationEvent[] = snapshot.events.reduce(addEvent, []);
   const same: boolean = state.identity?.conversationKey === identity.conversationKey && state.identity.epoch === identity.epoch;
   // A snapshot also arrives on a capability change: the older pages already loaded stay in front.
-  const overlap: number = same ? state.events.findIndex((held) => held.eventId === events[0]?.eventId) : -1;
+  const overlap: number = same && !replace ? state.events.findIndex((held) => held.eventId === events[0]?.eventId) : -1;
   return {
     ...state,
     identity,
@@ -80,7 +101,10 @@ function applySnapshot(state: ConversationState, snapshot: Message<"snapshot">):
     seq: snapshot.after.seq,
     connection: "live",
     stale: false,
+    freshAt: undefined,
     error: undefined,
+    incomplete: overlap < 0 ? (snapshot.incomplete ?? false) : state.incomplete,
+    pageFailed: overlap < 0 ? false : state.pageFailed,
     generation: overlap < 0 ? state.generation + 1 : state.generation,
   };
 }
@@ -115,7 +139,12 @@ function applyDelta(state: ConversationState, delta: Message<"event">): Conversa
 
 function applyPage(state: ConversationState, page: Message<"page">): ConversationState {
   if (state.identity?.conversationKey !== page.conversationKey || state.identity.epoch !== page.epoch) return state;
-  return { ...state, events: [...page.events, ...state.events].reduce(addEvent, []), before: page.before };
+  return {
+    ...state,
+    events: [...page.events, ...state.events].reduce(addEvent, []),
+    before: page.before,
+    incomplete: page.incomplete ?? false,
+  };
 }
 
 export function createConversationStore(instanceId: string, io: ConversationIo): ConversationStore {
@@ -125,6 +154,8 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
   let retryId: ReturnType<typeof setTimeout> | undefined;
   let attempt: number = 0;
   let fatal: boolean = false;
+  // Set by a retry over incomplete history: only a whole new content can complete it.
+  let replace: boolean = false;
   let pageAbort: AbortController | null = null;
 
   const set = (next: ConversationState): void => {
@@ -150,10 +181,10 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
   const lost = (code: number): void => {
     detach();
     if (fatal || code === TOO_MANY_CLIENTS) {
-      set({ ...state, connection: "closed", stale: true });
+      set({ ...state, ...outdated(state), connection: "closed" });
       return;
     }
-    set({ ...state, connection: "reconnecting", stale: true });
+    set({ ...state, ...outdated(state), connection: "reconnecting" });
     retryId = setTimeout(connect, retryDelayMs(attempt++));
   };
 
@@ -178,7 +209,8 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
       attempt = 0;
       fatal = false;
       const generation: number = state.generation;
-      set(applySnapshot(state, message));
+      set(applySnapshot(state, message, replace));
+      replace = false;
       if (state.generation !== generation) cancelPage();
     } else if (message.type === "event") {
       const next = applyDelta(state, message);
@@ -186,7 +218,7 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
         set(next);
         return;
       }
-      set({ ...state, connection: "reconnecting", stale: true });
+      set({ ...state, ...outdated(state), connection: "reconnecting" });
       detach();
       connect();
     } else if (message.type === "error") {
@@ -207,11 +239,22 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
     clearTimeout(retryId);
     detach();
     cancelPage();
-    set({ ...state, stale: true });
+    set({ ...state, ...outdated(state), connection: "connecting" });
   };
 
   return {
     getState: () => state,
+    retry() {
+      if (listeners.size === 0) return;
+      clearTimeout(retryId);
+      detach();
+      cancelPage();
+      attempt = 0;
+      fatal = false;
+      replace = state.incomplete;
+      set({ ...state, ...outdated(state), connection: "connecting", error: undefined, pageFailed: false });
+      connect();
+    },
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) {
@@ -229,14 +272,22 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
       if (before === null || state.stale || state.loadingOlder) return;
       const abort = new AbortController();
       pageAbort = abort;
-      set({ ...state, loadingOlder: true });
+      set({ ...state, loadingOlder: true, pageFailed: false });
+      // The cursor stays on a failure: asking again is the retry.
+      const failed = (): void => {
+        if (!abort.signal.aborted && state.generation === generation && state.before === before) {
+          set({ ...state, pageFailed: true });
+        }
+      };
       try {
         const body: unknown = await io.fetchPage(instanceId, before, abort.signal);
         const parsed = parseConversationMessage(JSON.stringify(body));
         if (abort.signal.aborted || state.generation !== generation || state.before !== before) return;
-        if (parsed.ok && parsed.message.type === "page") set(applyPage(state, parsed.message));
+        const next: ConversationState = parsed.ok && parsed.message.type === "page" ? applyPage(state, parsed.message) : state;
+        if (next === state) failed();
+        else set(next);
       } catch {
-        // The cursor stays: asking again is the retry.
+        failed();
       } finally {
         if (pageAbort === abort) {
           pageAbort = null;
@@ -264,6 +315,11 @@ export function conversationStore(instanceId: string): ConversationStore {
     stores.set(instanceId, store);
   }
   return store;
+}
+
+// Content that cannot be drawn is dropped, so the next look starts from the server.
+export function forgetConversation(instanceId: string): void {
+  stores.delete(instanceId);
 }
 
 export function useConversation(instanceId: string): ConversationState {

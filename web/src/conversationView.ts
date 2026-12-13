@@ -1,0 +1,64 @@
+// What the Conversation view says about the state of its store, and which buttons go with it.
+import type { ConversationState } from "./conversationStore";
+
+export interface ConversationNotice {
+  title: string;
+  detail?: string;
+  warn?: boolean;
+  retry?: boolean;
+  terminal?: boolean;
+}
+
+export interface ConversationView {
+  // false: the notice is all there is.
+  thread: boolean;
+  notice?: ConversationNotice;
+}
+
+const NOT_LOADED: string = "Could not load the conversation";
+
+export const clockTime = (iso: string): string =>
+  new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+
+function staleNotice({ connection, freshAt, error }: ConversationState, formatTime: (iso: string) => string): ConversationNotice {
+  const closed: boolean = connection === "closed";
+  const what: string =
+    connection === "connecting" ? "Updating…" : closed ? "Disconnected." : "Disconnected. Reconnecting…";
+  const since: string = freshAt === undefined ? "" : ` Last up to date at ${formatTime(freshAt)}.`;
+  const why: string = error === undefined ? "" : ` ${error.message}`;
+  return {
+    title: "Showing the last content received.",
+    detail: `${what}${since}${why}`,
+    ...(connection !== "connecting" && { warn: true }),
+    ...((closed || error !== undefined) && { retry: true, terminal: true }),
+  };
+}
+
+export function conversationView(state: ConversationState, formatTime: (iso: string) => string = clockTime): ConversationView {
+  const { identity, capabilities, connection, stale, error, events, before } = state;
+  const read = capabilities?.read;
+  if (read !== undefined && read.support !== "supported") {
+    const title: string =
+      read.support === "unavailable" ? "Conversation is not available for this session" : "Waiting for conversation";
+    return { thread: false, notice: { title, detail: read.reason, terminal: true } };
+  }
+  if (identity === undefined) {
+    // Dropped before the first snapshot counts as not loaded, even while it keeps trying.
+    if (error === undefined && connection === "connecting") return { thread: false, notice: { title: "Loading the conversation" } };
+    return { thread: false, notice: { title: NOT_LOADED, detail: error?.message, warn: true, retry: true, terminal: true } };
+  }
+  if (stale) return { thread: true, notice: staleNotice(state, formatTime) };
+  // Status events draw nothing. A cursor means there is history to ask for.
+  const empty: boolean = before === null && !state.incomplete && events.every((event) => event.kind === "status");
+  if (error !== undefined) {
+    return { thread: !empty, notice: { title: NOT_LOADED, detail: error.message, warn: true, retry: true, terminal: true } };
+  }
+  if (empty) {
+    return { thread: false, notice: { title: "No messages yet", detail: "Messages show up here as the agent writes them.", terminal: true } };
+  }
+  const send = capabilities?.send;
+  if (send !== undefined && send.support !== "supported") {
+    return { thread: true, notice: { title: "Conversation is read-only for this session", detail: send.reason, terminal: true } };
+  }
+  return { thread: true };
+}

@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import { CONVERSATION_CAPABILITY_NAMES, type ConversationCapabilities } from "../../server/src/conversationContract";
+import type { ConversationState } from "./conversationStore";
+import { conversationView, type ConversationView } from "./conversationView";
+
+const capabilities = (over: Partial<ConversationCapabilities> = {}): ConversationCapabilities => ({
+  ...(Object.fromEntries(CONVERSATION_CAPABILITY_NAMES.map((name) => [name, { support: "supported" }])) as ConversationCapabilities),
+  ...over,
+});
+
+const envelope = { conversationKey: "k", timestamp: "2000-01-01T00:00:00.000Z" };
+const loaded: ConversationState = {
+  identity: { conversationKey: "k", instanceId: "a", provider: "claude", sessionId: "s", generation: "g", epoch: "p" },
+  capabilities: capabilities(),
+  status: "idle",
+  events: [{ ...envelope, eventId: "e1", source: "transcript", kind: "message", role: "user", text: "hi", phase: "final" }],
+  before: null,
+  incomplete: false,
+  pageFailed: false,
+  seq: 1,
+  connection: "live",
+  stale: false,
+  loadingOlder: false,
+  generation: 1,
+};
+const nothing: ConversationState = { ...loaded, identity: undefined, capabilities: undefined, events: [], connection: "connecting" };
+const view = (over: Partial<ConversationState>, base: ConversationState = loaded): ConversationView =>
+  conversationView({ ...base, ...over }, () => "10:00");
+
+const failed = { code: "boom", message: "The transcript is unreadable", retryable: true };
+
+describe("conversationView", () => {
+  it("shows the thread alone when everything works", () => {
+    expect(view({})).toEqual({ thread: true });
+  });
+
+  it("is loading before the first snapshot", () => {
+    expect(view({}, nothing)).toEqual({ thread: false, notice: { title: "Loading the conversation" } });
+  });
+
+  it("offers Retry and the terminal when it could not load", () => {
+    expect(view({ error: failed }, nothing)).toEqual({
+      thread: false,
+      notice: { title: "Could not load the conversation", detail: failed.message, warn: true, retry: true, terminal: true },
+    });
+    expect(view({ connection: "closed" }, nothing).notice).toMatchObject({ retry: true, terminal: true });
+  });
+
+  it("does not stay loading once the socket dropped before the first snapshot", () => {
+    expect(view({ connection: "reconnecting" }, nothing).notice).toMatchObject({ retry: true, terminal: true });
+  });
+
+  it("shows a server error while stale, and keeps incomplete history out of the empty state", () => {
+    expect(view({ stale: true, connection: "reconnecting", error: failed }).notice).toMatchObject({
+      detail: `Disconnected. Reconnecting… ${failed.message}`,
+      retry: true,
+      terminal: true,
+    });
+    expect(view({ events: [], incomplete: true })).toEqual({ thread: true });
+  });
+
+  it.each([
+    ["unavailable", "Conversation is not available for this session"],
+    ["unknown", "Waiting for conversation"],
+  ] as const)("tells a %s source apart, with the terminal only", (support, title) => {
+    expect(view({ capabilities: capabilities({ read: { support, reason: "why" } }) })).toEqual({
+      thread: false,
+      notice: { title, detail: "why", terminal: true },
+    });
+  });
+
+  it("says when stale content was last current, however it is stale", () => {
+    const stale = { stale: true, freshAt: "2000-01-01T10:00:00.000Z" };
+    const title = "Showing the last content received.";
+    expect(view({ ...stale, connection: "connecting" }).notice).toEqual({ title, detail: "Updating… Last up to date at 10:00." });
+    expect(view({ ...stale, connection: "reconnecting" }).notice).toMatchObject({
+      detail: "Disconnected. Reconnecting… Last up to date at 10:00.",
+      warn: true,
+    });
+    expect(view({ ...stale, connection: "closed", error: failed }).notice).toMatchObject({
+      detail: `Disconnected. Last up to date at 10:00. ${failed.message}`,
+      retry: true,
+      terminal: true,
+    });
+    expect(view({ ...stale, connection: "reconnecting" }).thread).toBe(true);
+  });
+
+  it("keeps the content under a server error", () => {
+    expect(view({ error: failed })).toMatchObject({ thread: true, notice: { detail: failed.message, retry: true, terminal: true } });
+  });
+
+  it("is empty with no message to show, even when only status arrived or sending is off", () => {
+    const status: ConversationState["events"] = [{ ...envelope, eventId: "s1", source: "hook", kind: "status", value: "idle" }];
+    const off = capabilities({ send: { support: "unavailable", reason: "why" } });
+    for (const over of [{ events: [] }, { events: status }, { events: [], capabilities: off }]) {
+      expect(view(over)).toMatchObject({ thread: false, notice: { title: "No messages yet", terminal: true } });
+    }
+    expect(view({ events: [], before: "h1" })).toEqual({ thread: true });
+  });
+
+  it("says why a session is read-only and keeps the thread", () => {
+    expect(view({ capabilities: capabilities({ send: { support: "unavailable", reason: "No confirmation" } }) })).toEqual({
+      thread: true,
+      notice: { title: "Conversation is read-only for this session", detail: "No confirmation", terminal: true },
+    });
+  });
+});

@@ -58,6 +58,9 @@ deferred by size or count is not consumed. `events` may be empty when everything
 `before` moves strictly backward on every request, inside an oversized record if no line start is
 found in the bytes read. `null` is the start of history.
 
+A `snapshot` or `page` may add `incomplete: true`: history older than its `before` cannot be read (lost
+or unavailable source). The client keeps the flag that came with the cursor it holds and says so.
+
 ## Ownership
 
 - One watcher per conversation identity, fanned out to its clients.
