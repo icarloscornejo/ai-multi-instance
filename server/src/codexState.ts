@@ -127,6 +127,14 @@ async function hasOtherCandidate(sessionFile: string, cwd: string | undefined, s
   return false;
 }
 
+// Does this rollout still prove which thread the process that started at startedAtMs runs? Throws
+// when the rollout cannot be read, so the caller can tell that apart from a "no".
+export async function codexClaimHolds(sessionFile: string, sessionId: string, startedAtMs: number): Promise<boolean> {
+  const meta: RolloutMeta = await readMeta(sessionFile);
+  if (meta.source !== "cli" || meta.id !== sessionId) return false;
+  return !(await hasOtherCandidate(sessionFile, meta.cwd, startedAtMs));
+}
+
 export async function readCodexSnapshot(
   instanceId: string,
   directory: string = snapshotDirectory()
