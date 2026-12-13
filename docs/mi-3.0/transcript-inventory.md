@@ -35,7 +35,7 @@ readiness and hooks are in [send-readiness.md](send-readiness.md).
 | Record ids | `uuid`, `parentUuid`, `promptId`, `requestId`, `message.id`, `tool_use.id` | `turn_id`, `call_id`, message and item ids | none seen in the JSONL keys |
 | User message | `user` record with string content; a long paste is wrapped in `<pasted_content id="..">` | `response_item` message `role:user` and `event_msg` `item_completed` `UserMessage` (paginated); injected instructions are also `role:user` | `role: user` |
 | Assistant message | `assistant` records, one per content block, sharing `message.id` | `response_item` message with `phase` `commentary` or `final_answer` | `role: assistant` |
-| Tool call and result | `tool_use` block; `tool_result` in a `user` record, `is_error` on failure | `custom_tool_call` / `function_call` and their `_output`; `item_completed` `CommandExecution` with `status` | unknown |
+| Tool call and result | `tool_use` block; `tool_result` in a `user` record, `is_error` on failure | `custom_tool_call` / `function_call` and their `_output`; `item_completed` `CommandExecution` with `status` | `tool_use` blocks (`name`, `input`, no id); no results seen in 8 JSONL files, `store.db` not examined ([MI-99](cursor-transcripts.md)) |
 | Turn status | `system` `stop_hook_summary` and `turn_duration` at the end | `task_started`, then `task_complete` or `turn_aborted` | `turn_ended` |
 | Interrupt | before any output: no marker at all. At a permission prompt: `toolDenialKind: user-rejected` and a `[Request interrupted by user for tool use]` text | `turn_aborted` with `reason: interrupted` | unknown |
 | Approvals | no record for the prompt itself; only the outcome | no record; a pending call may be running or waiting | unknown |
