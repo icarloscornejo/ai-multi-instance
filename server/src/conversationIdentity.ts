@@ -33,6 +33,8 @@ export interface LiveIdentity {
   conversationKey: string;
   instanceId: string;
   paneId: string;
+  // The pane job a report must come from to be about this process.
+  paneJobPid: number;
   generation: string;
   provider: DetectableProvider;
   // Server side only, like transcript: neither path goes to a client.
@@ -260,7 +262,18 @@ async function resolveAgent(
   const conversationKey: string = digest([instance.id, generation, provider, profile, sessionId]);
   return {
     status: "resolved",
-    identity: { conversationKey, instanceId: instance.id, paneId, generation, provider, profile, sessionId, transcript, link },
+    identity: {
+      conversationKey,
+      instanceId: instance.id,
+      paneId,
+      paneJobPid: agent.paneJobPid,
+      generation,
+      provider,
+      profile,
+      sessionId,
+      transcript,
+      link,
+    },
   };
 }
 

@@ -36,6 +36,7 @@ vi.mock("./conversationIdentity", () => ({
       instanceId: "inst",
       paneId: "%1",
       generation: "g".repeat(32),
+      paneJobPid: 100,
       provider: "claude",
       profile: stored.profile,
       sessionId: "session-1",

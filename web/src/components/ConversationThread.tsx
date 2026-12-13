@@ -54,8 +54,11 @@ export function keyTurns(turns: { rows: { key: string }[] }[], known: Map<string
   return keys;
 }
 
+// A notice about the whole conversation, so it is drawn once and never as something the agent said.
+const isUnverified = (event: ConversationEvent): boolean => event.kind === "unsupported" && event.category === "unverified-version";
+
 const shown = (event: ConversationEvent): boolean =>
-  event.kind !== "status" && !(event.kind === "message" && event.text.trim() === "");
+  event.kind !== "status" && !isUnverified(event) && !(event.kind === "message" && event.text.trim() === "");
 
 // A message's item inside its scope: two subagents may use the same item id.
 const itemOf = (event: Of<"message"> & { itemId: string }): string =>
@@ -253,6 +256,11 @@ export function Thread({ events, agent }: { events: ConversationEvent[]; agent: 
   return (
     // Markdown's own sizes are for the inspector; the variants give it the thread's.
     <div className="flex flex-col gap-[24px] text-[15px] leading-[1.55] text-txt-primary empty:hidden [&_h3]:text-[15px] [&_p]:whitespace-pre-wrap [&_pre]:text-[12px] [&_pre]:leading-[1.5]">
+      {events.some(isUnverified) && (
+        <p role="note" className="rounded-md border border-line px-[12px] py-[8px] text-[13px] text-txt-secondary">
+          This CLI version is not verified. Parts of the conversation may be missing.
+        </p>
+      )}
       {turns.map((turn, index) => (
         <article
           key={keys[index]}

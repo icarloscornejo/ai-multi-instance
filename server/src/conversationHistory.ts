@@ -7,6 +7,7 @@ import path from "node:path";
 import { isAgentReady } from "./agentReadiness";
 import { parseCodexRecord } from "./codexConversation";
 import { probePaneAgent, readAgentStateFile, resolveAgentStates, type AgentState, type AgentStateEntry } from "./agentState";
+import { claudeHistoryParser } from "./claudeAdapter";
 import { readCodexSnapshot } from "./codexState";
 import {
   CONVERSATION_CAPABILITY_NAMES,
@@ -51,7 +52,7 @@ export type HistoryParser = (
 ) => ConversationEvent[];
 
 // Each provider adapter adds its own. Without one, its sessions read as unsupported.
-export const HISTORY_PARSERS: Partial<Record<DetectableProvider, HistoryParser>> = { codex: parseCodexRecord };
+export const HISTORY_PARSERS: Partial<Record<DetectableProvider, HistoryParser>> = { claude: claudeHistoryParser, codex: parseCodexRecord };
 
 const digest = (value: string, length: number): string => createHash("sha256").update(value).digest("hex").slice(0, length);
 
@@ -220,6 +221,8 @@ async function readPage(
   const groups: ConversationEvent[][] = [];
   let count = 0;
   let bytes = 0;
+  // A parser reading one record at a time repeats what it says about the whole transcript.
+  const seen: Set<string> = new Set();
   const fileKey: string = fileKeyOf(source.transcript);
   const read: HistoryRead = await readHistory(
     source.transcript,
@@ -229,7 +232,7 @@ async function readPage(
       const stamp: unknown = record.type === "record" ? record.value.timestamp : undefined;
       const timestamp: string = typeof stamp === "string" && !Number.isNaN(Date.parse(stamp)) ? new Date(stamp).toISOString() : modifiedAt;
       const context = { conversationKey, fileKey, timestamp, counters: deps.counters };
-      let events: ConversationEvent[] = eventsOfRecord(source.parser, record, context);
+      let events: ConversationEvent[] = eventsOfRecord(source.parser, record, context).filter((event) => !seen.has(event.eventId));
       let size: number = Buffer.byteLength(JSON.stringify(events));
       // A record that can never fit a page would leave the history stuck behind it.
       if (events.length > CONVERSATION_MAX_EVENTS || size > PAGE_MAX_BYTES) {
@@ -238,6 +241,7 @@ async function readPage(
       }
       if (groups.length > 0 && (count + events.length > CONVERSATION_MAX_EVENTS || bytes + size > PAGE_MAX_BYTES)) return false;
       if (events.length > 0) groups.push(events);
+      for (const event of events) seen.add(event.eventId);
       count += events.length;
       bytes += size;
       return true;

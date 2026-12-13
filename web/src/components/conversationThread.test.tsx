@@ -122,6 +122,15 @@ describe("Thread", () => {
     expect(row).not.toContain("end of summary");
   });
 
+  it("says once, above the turns, that the CLI version is not verified", () => {
+    const marker = event({ kind: "unsupported", category: "unverified-version" });
+    const html: string = render([say("user", "Hi"), marker, say("assistant", "Hello")]);
+    expect(count(html, "This CLI version is not verified")).toBe(1);
+    expect(html.indexOf("This CLI version is not verified")).toBeLessThan(html.indexOf("<article"));
+    expect(html).not.toContain("Unsupported content");
+    expect(count(html, '<article aria-label="Claude"')).toBe(1);
+  });
+
   it("shows unknown events neutrally and keeps going", () => {
     const html: string = render([say("user", "Hi"), event({ kind: "hologram" }), say("assistant", "Still here.")]);
     expect(html).toContain("Unsupported content");

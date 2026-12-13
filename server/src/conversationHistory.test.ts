@@ -9,6 +9,7 @@ import {
   createConversationHistory,
   decodeCursor,
   encodeCursor,
+  HISTORY_PARSERS,
   type ConversationHistoryDeps,
   type HistoryParser,
   type HistoryReply,
@@ -35,6 +36,7 @@ const identity = (overrides: Partial<LiveIdentity> = {}): LiveIdentity => ({
   instanceId: "inst",
   paneId: "%42",
   generation: "g".repeat(32),
+  paneJobPid: 100,
   provider: "claude",
   profile,
   sessionId: "session-1",
@@ -394,6 +396,26 @@ describe("limits and failures", () => {
     release();
     expect((await Promise.all(running)).map((reply) => reply.status)).toEqual([200, 200, 200, 200]);
     expect((await history.read(instance, {})).status).toBe(200);
+  });
+});
+
+describe("Claude Code history", () => {
+  const entry = (n: number, type: "user" | "assistant", text: string, version: string): string =>
+    record({ type, uuid: `u${n}`, timestamp: NOW, version, message: { role: type, content: [{ type: "text", text }] } });
+
+  it("reads a Claude transcript with the registered parser", async () => {
+    writeFileSync(transcript, entry(1, "user", "hello", "2.1.346") + entry(2, "assistant", "hi", "2.1.346"));
+    const body = await snapshot(service({ parsers: HISTORY_PARSERS }));
+    expect(read(body)).toEqual(["supported", undefined]);
+    expect(texts(body.events)).toEqual(["hello", "hi"]);
+  });
+
+  it("says once per page that a version is not verified, without spending the page on it", async () => {
+    writeFileSync(transcript, Array.from({ length: 150 }, (_, index) => entry(index, "user", `p${index}`, "9.9.9")).join(""));
+    const body = await snapshot(service({ parsers: HISTORY_PARSERS }));
+    expect(body.events).toHaveLength(151);
+    expect(body.events.filter((event) => event.eventId === "unverified-version")).toHaveLength(1);
+    expect(body.events[0].kind).toBe("message");
   });
 });
 

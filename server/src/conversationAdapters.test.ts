@@ -16,6 +16,7 @@ function resolved(conversationKey: string, provider: LiveIdentity["provider"] = 
       conversationKey,
       instanceId: "aaaaaaaa",
       paneId: "%1",
+      paneJobPid: 200,
       generation: "g",
       provider,
       profile: "/p",

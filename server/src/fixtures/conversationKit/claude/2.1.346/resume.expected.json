@@ -1,0 +1,6 @@
+[
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000067:0","timestamp":"2000-01-01T00:00:00.000Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000065","kind":"message","role":"user","text":"<redacted>","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000070:0","timestamp":"2000-01-01T00:00:12.173Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000069","kind":"message","role":"user","text":"mi74 resume: reply with the single word ok","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000074:0","timestamp":"2000-01-01T00:00:13.048Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000069","kind":"message","role":"assistant","text":"ok","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000076:0","timestamp":"2000-01-01T00:00:13.192Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000069","kind":"status","value":"completed"}
+]

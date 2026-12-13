@@ -1,0 +1,5 @@
+[
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000098:0","timestamp":"2000-01-01T00:00:00.000Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000097","kind":"message","role":"user","text":"mi74 same-cwd b: reply with the single word ok","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000103:0","timestamp":"2000-01-01T00:00:00.826Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000097","kind":"message","role":"assistant","text":"ok","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000106:0","timestamp":"2000-01-01T00:00:00.967Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000097","kind":"status","value":"completed"}
+]

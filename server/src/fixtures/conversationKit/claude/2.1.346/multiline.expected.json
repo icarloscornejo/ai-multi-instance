@@ -1,0 +1,5 @@
+[
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000029:0","timestamp":"2000-01-01T00:00:00.000Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000028","kind":"message","role":"user","text":"mi74 multiline: reply with the single word ok\nsecond line\nthird line","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000035:0","timestamp":"2000-01-01T00:00:01.437Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000028","kind":"message","role":"assistant","text":"ok","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000037:0","timestamp":"2000-01-01T00:00:01.510Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000028","kind":"status","value":"completed"}
+]

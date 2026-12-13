@@ -1,0 +1,7 @@
+[
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000039:0","timestamp":"2000-01-01T00:00:00.000Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000038","kind":"message","role":"user","text":"mi74 error: read the file missing-file.txt with the Read tool and reply with the single word done","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000044:0","timestamp":"2000-01-01T00:00:01.472Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000038","kind":"tool_call","callId":"toolu_0000000000000042","name":"Read","tool":"read","summary":"<redacted>"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000045:0","timestamp":"2000-01-01T00:00:01.697Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000038","kind":"tool_result","callId":"toolu_0000000000000042","status":"error","output":"<redacted>"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000050:0","timestamp":"2000-01-01T00:00:03.319Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000038","kind":"message","role":"assistant","text":"<redacted>","phase":"final"},
+  {"conversationKey":"kit","eventId":"00000000-0000-4000-8000-000000000052:0","timestamp":"2000-01-01T00:00:03.503Z","source":"transcript","turnId":"00000000-0000-4000-8000-000000000038","kind":"status","value":"completed"}
+]

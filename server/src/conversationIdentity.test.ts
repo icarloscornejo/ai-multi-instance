@@ -114,6 +114,7 @@ describe("identity of a reported session", () => {
     expect(identity).toMatchObject({
       instanceId: instance.id,
       paneId: "%1",
+      paneJobPid: 200,
       provider: "claude",
       profile,
       sessionId: SESSION,
