@@ -182,7 +182,7 @@ test("the N shortcut from a keyboard chosen tab focuses the terminal it opens", 
   await expect(xtermInput(page)).toBeFocused();
 });
 
-test("phones have no Conversation tab, and narrowing the window falls back to the terminal", async ({ page }) => {
+test("narrowing the window to a phone keeps the Conversation tab", async ({ page }) => {
   await openApp(page);
   await tab(page, "Conversation").click();
   await expect(conversation(page)).toBeVisible();
@@ -190,10 +190,13 @@ test("phones have no Conversation tab, and narrowing the window falls back to th
   // Narrowing lands on the phone home; the session is one tap away.
   await expect(page.getByRole("tablist", { name: "Session views" })).toHaveCount(0);
   await page.getByText("api-gateway").first().click();
+  await expect(tab(page, "Conversation")).toHaveAttribute("aria-selected", "true");
+  await expect(conversation(page)).toBeVisible();
+  await expect(terminal(page)).toHaveCount(0);
+  await expect(page.getByTitle("Escape", { exact: true })).toHaveCount(0);
+  await tab(page, "Terminal").click();
   await expect(terminal(page)).toHaveCount(1);
-  await expect(conversation(page)).toHaveCount(0);
-  await expect(tab(page, "Conversation")).toHaveCount(0);
-  await expect(tab(page, "Terminal")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTitle("Escape", { exact: true })).toBeVisible();
 });
 
 for (const [name, width] of [["wide", 1440], ["narrow", 1024]] as const) {

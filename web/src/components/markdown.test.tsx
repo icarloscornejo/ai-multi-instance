@@ -17,6 +17,13 @@ describe("fenced code", () => {
     expect(html).toContain("<p>after</p>");
   });
 
+  it("wraps the block, unless the caller asks it to scroll on its own", () => {
+    expect(markdown("```\nx\n```")).toContain("whitespace-pre-wrap");
+    const scrolling: string = renderToStaticMarkup(<Markdown source={"```\nx\n```"} scrollCode />);
+    expect(scrolling).toContain("overflow-x-auto");
+    expect(scrolling).toContain('tabindex="0"');
+  });
+
   it("closes only on the same character, at least as long, alone on its line", () => {
     expect(codeBlocks(markdown("````md\n```js\ncode\n```\n````"))).toEqual(["```js\ncode\n```"]);
     expect(codeBlocks(markdown("~~~\n```\n~~~"))).toEqual(["```"]);

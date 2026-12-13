@@ -113,7 +113,7 @@ export function SessionPanel(props: SessionPanelProps) {
   const externalTabs: SessionTab[] = data?.snapshot?.tabs ?? [];
   const tabs: { key: string; name: string }[] = [
     { key: TERMINAL, name: "Terminal" },
-    // Phones have no Conversation tab.
+    // The panel has no Conversation tab on a phone.
     ...(isMobile ? [] : [{ key: CONVERSATION, name: "Conversation" }]),
     { key: DETAILS, name: "Details" },
     ...externalTabs.map((tab) => ({

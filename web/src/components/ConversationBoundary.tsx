@@ -1,7 +1,7 @@
 // A failure while drawing a conversation stays inside its panel: the terminal is a sibling of it.
 import { Component, type ReactNode } from "react";
 import { forgetConversation } from "../conversationStore";
-import { Notice } from "./ConversationPanel";
+import { Notice, panelClassName } from "./ConversationPanel";
 
 interface Props {
   instanceId: string;
@@ -20,7 +20,7 @@ export class ConversationBoundary extends Component<Props, { failed: boolean }> 
   render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div id={this.props.id} role="tabpanel" aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 overflow-auto bg-terminal">
+      <div id={this.props.id} role="tabpanel" aria-label="Conversation" className={`${panelClassName} overflow-auto`}>
         <div role="alert" className="m-auto">
           <Notice
             notice={{

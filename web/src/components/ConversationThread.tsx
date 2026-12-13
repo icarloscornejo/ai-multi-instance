@@ -155,7 +155,7 @@ const caption = (text: string): ReactNode => <p className="text-[12px] font-[650
 function Content({ event }: { event: ConversationEvent }): ReactNode {
   switch (event.kind) {
     case "message":
-      return <Markdown source={event.text} />;
+      return <Markdown source={event.text} scrollCode />;
     case "error":
       return (
         <div className="rounded-md border border-diff-removed-border bg-diff-removed-dim px-[12px] py-[8px]">

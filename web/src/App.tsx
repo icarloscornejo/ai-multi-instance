@@ -276,14 +276,12 @@ export function App() {
   const sessionInstance: Instance | undefined = instances.find((candidate) => candidate.id === activeInstanceId);
   const sessionShown: boolean =
     view === null && !boardShown && (!isMobile || mobileScreen === "terminal") && sessionInstance !== undefined;
-  const chosenTab: SessionTabKey =
+  const shownTab: SessionTabKey =
     !sessionShown || sessionInstance === undefined
       ? "terminal"
       : sessionTab?.instanceId === sessionInstance.id
         ? sessionTab.key
         : preferredView(sessionInstance.id, sessionInstance.provider);
-  // Phones have no Conversation tab, so a window narrowed with it open shows the terminal.
-  const shownTab: SessionTabKey = isMobile && chosenTab === "conversation" ? "terminal" : chosenTab;
   const detailsShown: boolean = shownTab === "details";
   const conversationShown: boolean = shownTab === "conversation";
   // The tabs can go away while focused, and React reports no blur then.
@@ -1053,7 +1051,8 @@ export function App() {
     <ShownStatesContext.Provider value={shownStates}>
     <SendInputContext.Provider value={sendToTerminal}>
     <div
-      className="flex h-dvh-full flex-col"
+      // index.html asks for viewport-fit=cover, so a notched phone held sideways needs the insets.
+      className="pl-safe pr-safe flex h-dvh-full flex-col"
       // dvh already tracks the native keyboard on Android (interactive-widget=resizes-content
       // in index.html), but iOS Safari never shrinks dvh for the keyboard; pinning to the
       // measured visualViewport height covers that case without needing a fixed/offset
@@ -1227,7 +1226,6 @@ export function App() {
           {sessionShown && (
             <SessionTabs
               value={shownTab}
-              conversation={!isMobile}
               onChange={(next, clicked) => {
                 if (activeInstanceId === null) return;
                 if (clicked && next !== "details") setHostInstanceView(activeInstanceId, next);
@@ -1433,7 +1431,7 @@ export function App() {
         )}
       </div>
 
-      {isMobile && sessionShown && !detailsShown && activeInstance !== undefined && panelChild === undefined && (
+      {isMobile && sessionShown && shownTab === "terminal" && activeInstance !== undefined && panelChild === undefined && (
         <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToActiveTerminal} />
       )}
 

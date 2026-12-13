@@ -101,6 +101,11 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
   );
 }
 
+// Shared with the panel's error fallback. pb-safe: a phone has no key bar under this tab. On touch,
+// everything to tap is 44 px.
+export const panelClassName: string =
+  "pb-safe flex min-h-0 min-w-0 flex-1 bg-terminal pointer-coarse:[&_button]:min-h-[44px] pointer-coarse:[&_button]:min-w-[44px] pointer-coarse:[&_summary]:min-h-[44px]";
+
 export function ConversationPanel({ instanceId, id, onOpenTerminal }: { instanceId: string; id?: string; onOpenTerminal: () => void }) {
   const state: ConversationState = useConversation(instanceId);
   const store = conversationStore(instanceId);
@@ -109,7 +114,7 @@ export function ConversationPanel({ instanceId, id, onOpenTerminal }: { instance
     if (!state.pageFailed) void store.loadOlder();
   });
   return (
-    <div id={id} role="tabpanel" aria-label="Conversation" tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col bg-terminal">
+    <div id={id} role="tabpanel" aria-label="Conversation" tabIndex={-1} className={`${panelClassName} flex-col`}>
       {/* Kept while empty, so the scroll is wired from the start. */}
       <div className={thread ? "relative min-h-0 flex-1" : "hidden"}>
         <div
@@ -118,7 +123,7 @@ export function ConversationPanel({ instanceId, id, onOpenTerminal }: { instance
           aria-label="Messages"
           tabIndex={0}
           onScroll={onScroll}
-          className="relative h-full overflow-auto p-[20px] [overflow-anchor:none]"
+          className="relative h-full overflow-auto p-[20px] [overflow-anchor:none] max-md:px-[14px]"
         >
           <div ref={content} className="mx-auto flex max-w-[820px] flex-col gap-[16px]">
             {/* Headings inside a message are h3: this keeps the page's outline in order. */}

@@ -90,20 +90,26 @@ export function CopyButton({ label, value }: { label: string; value: string }): 
   );
 }
 
-function CodeBlock({ info, code }: { info: string; code: string }): ReactElement {
+function CodeBlock({ info, code, scroll }: { info: string; code: string; scroll: boolean }): ReactElement {
   return (
     <div className="rounded-sm bg-soft">
       <div className="flex items-center justify-between gap-[8px] px-[8px] pt-[4px] text-[11px] text-txt-secondary">
         <span className="truncate font-mono">{info.trim().split(/\s/)[0].slice(0, 20)}</span>
         <CopyButton label="Copy code" value={code} />
       </div>
-      <pre className="whitespace-pre-wrap px-[8px] pb-[8px] font-mono text-[11px]">{code}</pre>
+      {/* One that scrolls inside itself has to be reachable with the keyboard. */}
+      <pre
+        {...(scroll && { role: "group", "aria-label": "Code", tabIndex: 0 })}
+        className={`${scroll ? "overflow-x-auto whitespace-pre" : "whitespace-pre-wrap"} px-[8px] pb-[8px] font-mono text-[11px]`}
+      >
+        {code}
+      </pre>
     </div>
   );
 }
 
 // Memoized: the views re-render on every poll with the same source.
-export const Markdown = memo(function Markdown({ source }: { source: string }): ReactElement {
+export const Markdown = memo(function Markdown({ source, scrollCode = false }: { source: string; scrollCode?: boolean }): ReactElement {
   const lines: string[] = source.split(/\r?\n/);
   const blocks: ReactNode[] = [];
   let index = 0;
@@ -122,7 +128,7 @@ export const Markdown = memo(function Markdown({ source }: { source: string }): 
       // Unclosed runs to the end: that is a block still being written.
       for (index++; index < lines.length && !closes(lines[index], marker); index++) code.push(lines[index].replace(indented, ""));
       index++;
-      blocks.push(<CodeBlock key={key} info={info} code={code.join("\n")} />);
+      blocks.push(<CodeBlock key={key} info={info} code={code.join("\n")} scroll={scrollCode} />);
     } else if (header !== null && header.length <= cellsLeft) {
       cellsLeft -= header.length;
       const rows: ReactNode[] = [];

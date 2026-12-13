@@ -35,7 +35,7 @@ function HeaderButton({ label, onClick, children }: { label: string; onClick: ()
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="flex min-h-[40px] shrink-0 items-center justify-center rounded-sm border border-transparent bg-transparent px-[11px] py-[8px] text-[13px] leading-[normal] text-txt-primary hover:bg-soft"
+      className="flex min-h-[40px] shrink-0 items-center justify-center rounded-sm border border-transparent bg-transparent px-[11px] py-[8px] text-[13px] leading-[normal] text-txt-primary hover:bg-soft pointer-coarse:min-h-[44px] pointer-coarse:min-w-[40px]"
     >
       {children}
     </button>
