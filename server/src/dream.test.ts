@@ -350,7 +350,7 @@ describe("learnings and proposals", () => {
       expect((await runDream(options())).status, JSON.stringify(proposal).slice(0, 80)).toBe("no-proposals");
     }
     expect(branches()).toBe("");
-  });
+  }, 30_000); // 13 dream runs in a row: about 2s alone, over the 5s default on a loaded machine
 
   it("accepts a new test file and text appended to an existing document", async () => {
     await oneSession();

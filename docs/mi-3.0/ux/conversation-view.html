@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>MI 3.0 Conversation View prototype (fixture data)</title>
+<style>
+  /* Values copied from web/src/index.css. A test compares them, so edit them there first. */
+  :root {
+    --color-app: #0b0b0c;
+    --color-surface: #151516;
+    --color-raised: #1b1b1d;
+    --color-raised-2: #242426;
+    --color-overlay: rgba(0, 0, 0, 0.28);
+    --color-accent: #f5f5f7;
+    --color-on-accent: #0b0b0c;
+    --color-soft: rgba(255, 255, 255, 0.075);
+    --color-txt-primary: #f5f5f7;
+    --color-txt-secondary: #b8b8bd;
+    --color-diff-added: #65b37a;
+    --color-diff-removed: #de686c;
+    --color-status-warn: #d0a04b;
+    --color-status-info: #8fb8e6;
+    --color-border: rgba(255, 255, 255, 0.085);
+    --color-border-strong: rgba(255, 255, 255, 0.15);
+    --color-terminal: #101011;
+    --color-terminal-text: #ededf0;
+    --color-terminal-muted: #a2a2a8;
+    --radius-sm: 9px;
+    --radius-md: 12px;
+    --radius-lg: 15px;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 30px rgba(0, 0, 0, 0.27);
+    --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.32), 0 24px 70px rgba(0, 0, 0, 0.36);
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    --color-panel: var(--color-surface);
+    --color-panel2: var(--color-raised);
+    --color-panel3: var(--color-raised-2);
+    --color-line: var(--color-border);
+    --color-line2: var(--color-border-strong);
+    --color-ink: var(--color-accent);
+    --color-ink-on: var(--color-on-accent);
+  }
+  :root.light {
+    --color-app: #f5f5f7;
+    --color-surface: #ffffff;
+    --color-raised: #fafafa;
+    --color-raised-2: #efeff1;
+    --color-overlay: rgba(0, 0, 0, 0.28);
+    --color-accent: #111113;
+    --color-on-accent: #ffffff;
+    --color-soft: rgba(0, 0, 0, 0.055);
+    --color-txt-primary: #1d1d1f;
+    --color-txt-secondary: #5b5b61;
+    --color-diff-added: #2f7d4a;
+    --color-diff-removed: #b33f43;
+    --color-status-warn: #926317;
+    --color-status-info: #3d6a98;
+    --color-border: rgba(0, 0, 0, 0.085);
+    --color-border-strong: rgba(0, 0, 0, 0.14);
+    --color-terminal: #ffffff;
+    --color-terminal-text: #202124;
+    --color-terminal-muted: #626268;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.055);
+    --shadow-2: 0 2px 5px rgba(0, 0, 0, 0.06), 0 20px 60px rgba(0, 0, 0, 0.11);
+  }
+  html { color-scheme: dark; }
+  html.light { color-scheme: light; }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--color-raised-2); color: var(--color-txt-primary); font: 13px/1.4 var(--font-ui); }
+  button, textarea, select { font: inherit; color: inherit; }
+  button { background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; }
+  button:disabled { cursor: default; opacity: 0.45; }
+  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 3px; }
+  h1, h2, h3, p { margin: 0; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; background: var(--color-surface); border-bottom: 1px solid var(--color-line2); }
+  .controls label { display: flex; gap: 6px; align-items: center; color: var(--color-txt-secondary); }
+  .controls select { min-height: 32px; padding: 0 8px; background: var(--color-panel2); border: 1px solid var(--color-line2); border-radius: var(--radius-sm); }
+  .stage { margin: 16px auto; overflow: hidden; box-shadow: var(--shadow-2); }
+  .bare .stage { margin: 0; box-shadow: none; }
+
+  #frame { position: relative; display: flex; overflow: hidden; background: var(--color-app); transform-origin: top left; }
+  #frame[data-shell="phone"] { flex-direction: column; }
+  .rail { width: 248px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 12px 10px; min-height: 0; background: var(--color-surface); border-right: 1px solid var(--color-line); }
+  .brand { display: flex; gap: 10px; align-items: center; padding: 0 9px 4px; font-size: 15px; font-weight: 700; }
+  .brand span:first-child { display: grid; place-items: center; width: 29px; height: 29px; border-radius: var(--radius-sm); background: var(--color-ink); color: var(--color-ink-on); font-size: 12px; }
+  .row { display: flex; flex: none; gap: 8px; align-items: center; width: 100%; min-height: 37px; padding: 0 9px; text-align: left; border: 1px solid transparent; border-radius: var(--radius-sm); }
+  .row.current { background: var(--color-soft); border-color: var(--color-line); font-weight: 650; }
+  .row.child { min-height: 32px; padding-left: 27px; font-size: 12px; }
+  .row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sessions { flex: 1; min-height: 0; overflow-y: auto; padding: 2px; }
+  .sessions :focus-visible { outline-offset: -2px; }
+  .section { padding: 14px 9px 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.09em; color: var(--color-txt-secondary); }
+  .status { font-size: 11px; font-weight: 650; color: var(--color-txt-secondary); white-space: nowrap; }
+  .status.warn { color: var(--color-status-warn); }
+  .status.info { color: var(--color-status-info); }
+  .foot { flex: none; border-top: 1px solid var(--color-line); padding-top: 6px; }
+  .foot .row { min-height: 32px; }
+
+  .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .header { flex: none; display: flex; gap: 8px; align-items: center; height: 58px; padding: 0 20px; background: var(--color-panel); border-bottom: 1px solid var(--color-line); }
+  .header h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 650; }
+  [data-shell="phone"] .header { gap: 2px; padding: 0 8px; }
+  .icon { display: grid; place-items: center; flex: none; min-width: 38px; min-height: 40px; }
+  .tabbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 43px; padding: 0 15px; background: var(--color-panel); border-bottom: 1px solid var(--color-line); }
+  .tabs { display: flex; gap: 4px; height: 100%; }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 11px; color: var(--color-txt-secondary); }
+  .tabs button[aria-selected="true"] { border-color: var(--color-ink); color: var(--color-txt-primary); font-weight: 650; }
+  .tabs button:focus-visible { outline-offset: -2px; }
+  .fixture { font-size: 11px; color: var(--color-txt-secondary); white-space: nowrap; }
+  .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--color-terminal); }
+  .column { width: 100%; max-width: 820px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
+  [data-shell="phone"] .column { padding-left: 14px; padding-right: 14px; }
+
+  .thread { flex: 1; min-height: 0; overflow-y: auto; font-size: 15px; line-height: 1.55; }
+  .thread .column { display: flex; flex-direction: column; gap: 24px; padding-top: 20px; padding-bottom: 12px; }
+  .turn { display: flex; flex-direction: column; gap: 8px; }
+  .msg { overflow-wrap: anywhere; white-space: pre-wrap; }
+  .msg.user { align-self: flex-end; max-width: 85%; padding: 8px 14px; border-radius: var(--radius-lg); background: var(--color-panel3); }
+  .who { font-size: 12px; font-weight: 650; color: var(--color-txt-secondary); }
+  details { font-size: 13px; }
+  summary { display: flex; gap: 8px; align-items: center; min-height: 32px; cursor: pointer; border-radius: var(--radius-sm); list-style: none; color: var(--color-txt-secondary); }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▸"; }
+  details[open] summary::before { content: "▾"; }
+  summary .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  [data-layout^="phone"] summary { min-height: 44px; }
+  pre { margin: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--font-mono); }
+  details pre { padding: 10px 12px; border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-panel2); }
+  .marker { text-align: center; font-size: 12px; color: var(--color-txt-secondary); border-bottom: 1px dashed var(--color-line2); padding-bottom: 8px; }
+  .empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px; text-align: center; color: var(--color-txt-secondary); }
+  .empty strong { font-size: 15px; color: var(--color-txt-primary); }
+
+  .dock { flex: none; }
+  .dock .column { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; padding-bottom: 12px; }
+  .notice { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 12px; border: 1px solid var(--color-line2); border-radius: var(--radius-md); background: var(--color-panel2); }
+  .notice .grow { flex: 1 1 180px; min-width: 0; color: var(--color-txt-secondary); }
+  .notice strong { display: block; color: var(--color-txt-primary); }
+  .notice.warn strong { color: var(--color-status-warn); }
+  .notice.info strong { color: var(--color-status-info); }
+  .btn { flex: none; min-height: 36px; padding: 0 14px; border-color: var(--color-line2); color: var(--color-txt-primary); }
+  .btn.primary { background: var(--color-ink); color: var(--color-ink-on); border-color: var(--color-ink); font-weight: 650; }
+  [data-layout^="phone"] .btn { min-height: 44px; }
+  .composer { display: flex; gap: 8px; align-items: flex-end; padding: 6px; border: 1px solid var(--color-line2); border-radius: var(--radius-lg); background: var(--color-panel); box-shadow: var(--shadow-1); }
+  .composer textarea { flex: 1; min-width: 0; min-height: 36px; max-height: min(160px, calc(var(--frame-height) * 0.3)); resize: none; padding: 8px; border: 0; background: transparent; font-size: 15px; line-height: 1.35; }
+  .composer textarea::placeholder { color: var(--color-txt-secondary); }
+  [data-layout="phone-portrait"] .composer textarea { min-height: 44px; padding-top: 12px; }
+  /* Under 16px iOS zooms the page when the field takes focus. */
+  [data-layout^="phone"] .composer textarea { font-size: 16px; }
+  .composer:has(textarea:disabled) { background: var(--color-panel3); box-shadow: none; }
+
+  .terminal { flex: 1; min-height: 0; padding: 14px 16px; color: var(--color-terminal-text); }
+  .terminal span { color: var(--color-terminal-muted); }
+  .keybar { flex: none; display: flex; background: var(--color-panel); border-top: 1px solid var(--color-line); }
+  .keybar span { flex: 1; padding: 16px 0; text-align: center; font-size: 11px; font-weight: 700; color: var(--color-txt-secondary); }
+
+  .details { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px; background: var(--color-terminal); }
+  .details:focus-visible { outline-offset: -2px; }
+  .metrics h2 { font-size: 14px; margin-bottom: 8px; }
+  .metrics h3 { margin: 14px 0 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--color-txt-secondary); }
+  .metrics p { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 12px; color: var(--color-txt-secondary); }
+  .metrics b { color: var(--color-txt-primary); }
+  .inspector { width: 286px; flex: none; overflow-y: auto; padding: 18px; background: var(--color-panel2); border-left: 1px solid var(--color-line); }
+  .inspector.overlay { position: absolute; top: 58px; right: 0; bottom: 0; z-index: 2; box-shadow: var(--shadow-2); }
+
+  .backdrop { position: absolute; inset: 0; z-index: 3; display: flex; align-items: flex-end; background: var(--color-overlay); }
+  .dialog { width: 100%; max-height: 85%; overflow-y: auto; padding: 14px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--color-panel); box-shadow: var(--shadow-2); }
+  .dialog .title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .dialog .title h2 { font-size: 15px; }
+  .dialog .row { min-height: 44px; }
+</style>
+</head>
+<body>
+<div id="controls" class="controls" role="region" aria-label="Prototype controls"></div>
+<div id="stage" class="stage"><div id="frame"></div></div>
+<script>
+"use strict";
+
+const SIZES = { wide: [1440, 900], narrow: [1024, 768], "phone-portrait": [390, 844], "phone-landscape": [844, 390] };
+const VIEWS = ["terminal", "conversation"];
+const TABS = ["terminal", "conversation", "details"];
+const PHONE_MAX_WIDTH = 767;
+const PENDING = "Allow Claude to run npm run migrate?";
+
+// One row per state: what the composer does, which buttons exist and what is said.
+// composer: enabled | send-disabled | disabled | none. thread: whether messages are shown.
+const STATES = {
+  idle: { composer: "enabled", thread: true, buttons: [] },
+  working: { composer: "send-disabled", thread: true, buttons: ["Stop"], tone: "info", title: "Working", detail: "Claude is running the tests." },
+  waiting: { composer: "none", thread: false, buttons: ["Open Terminal"], title: "Waiting for conversation", detail: "The agent has not written a transcript yet." },
+  "read-only": { composer: "none", thread: true, buttons: ["Open Terminal"], title: "Conversation is read-only for this session", detail: "This CLI version does not confirm messages sent from here." },
+  "needs-input": { composer: "disabled", thread: true, buttons: ["Open Terminal"], tone: "warn", title: PENDING, detail: "Answer it in the terminal." },
+  stale: { composer: "disabled", thread: true, buttons: [], tone: "warn", title: "Disconnected. Showing the last content received.", detail: "Reconnecting…" },
+  partial: { composer: "enabled", thread: true, buttons: [] },
+  unsupported: { composer: "none", thread: false, buttons: ["Open Terminal"], title: "Conversation is not available for this session", detail: "A custom command has no structured transcript." },
+  error: { composer: "none", thread: false, buttons: ["Retry", "Open Terminal"], tone: "warn", title: "Could not load the conversation", detail: "The session itself keeps running." },
+};
+
+// Orchestrator children first, as in the rail.
+const SESSIONS = [
+  { name: "release-android", status: "Working", tone: "info", child: true },
+  { name: "release-ios", status: "Idle", child: true },
+  { name: "api-gateway", status: "Waiting", tone: "warn" },
+  { name: "web-app", status: "Working", tone: "info" },
+  { name: "docs-site", status: "Idle" },
+];
+
+const TOOLS = [
+  { label: "Explored 8 files", result: "", output: "src/retry.ts\nsrc/reconnectPolicy.ts\n6 more files" },
+  { label: "Updated 2 files", result: "+62 −12", output: "src/retry.ts  +48 −9\nsrc/retry.test.ts  +14 −3" },
+  { label: "Ran unit tests", result: "Passed", output: "$ npm test\n214 passed" },
+];
+
+const query = new URLSearchParams(location.search);
+const bare = query.get("bare") === "1";
+const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
+
+// Orientation first; chosen once, so an opening keyboard never changes it.
+function windowLayout() {
+  const { innerWidth: width, innerHeight: height } = window;
+  if (width > height && height <= 500) return "phone-landscape";
+  if (width <= PHONE_MAX_WIDTH) return "phone-portrait";
+  return width <= 1150 ? "narrow" : "wide";
+}
+const bareShell = window.innerWidth <= PHONE_MAX_WIDTH ? "phone" : "desktop";
+
+const ui = {
+  theme: pick(query.get("theme"), ["light", "dark"], "light"),
+  layout: pick(query.get("layout"), Object.keys(SIZES), bare ? windowLayout() : "wide"),
+  view: pick(query.get("view"), VIEWS, "terminal"),
+  state: pick(query.get("state"), Object.keys(STATES), "idle"),
+  session: "api-gateway",
+  inspectorOpen: false,
+  dialog: null,
+  // Memory only: never written to storage.
+  draft: "",
+  sent: [],
+  openTools: new Set(),
+};
+ui.inspectorOpen = ui.layout === "wide";
+
+const frame = document.getElementById("frame");
+const stage = document.getElementById("stage");
+const controls = document.getElementById("controls");
+
+const shell = () => (bare ? bareShell : SIZES[ui.layout][0] <= PHONE_MAX_WIDTH ? "phone" : "desktop");
+const touch = () => ui.layout.startsWith("phone") || shell() === "phone";
+
+function element(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
+    else if (value !== false && value !== null) node.setAttribute(name, value === true ? "" : value);
+  }
+  node.append(...children.flat().filter((child) => child !== null && child !== false));
+  return node;
+}
+
+// Focus is kept across renders by the data-key of the focused control.
+function update(changes, focusKey) {
+  const key = focusKey ?? document.activeElement?.dataset?.key;
+  Object.assign(ui, changes);
+  render();
+  if (key) document.querySelector(`[data-key="${key}"]`)?.focus();
+}
+
+const button = (label, key, onclick, attributes = {}, ...content) =>
+  element("button", { type: "button", "data-key": key, onclick, ...attributes }, content.length ? content : label);
+
+const inert = (className, ...content) => element("span", { class: className }, ...content);
+const status = (session) => inert(`status ${session.tone ?? ""}`, `● ${session.status}`);
+
+function sessionRow(session) {
+  return button(session.name, `session-${session.name}`, () => update({ session: session.name, dialog: null }, ui.dialog ? "switch" : undefined), {
+    class: `row${session.child ? " child" : ""}${session.name === ui.session ? " current" : ""}`,
+    "data-session": session.name,
+    "aria-current": session.name === ui.session ? "true" : false,
+  }, inert("grow", session.name), status(session));
+}
+
+function rail() {
+  const plainRow = (label) => element("div", { class: "row" }, label);
+  return element("nav", { class: "rail", "aria-label": "Instances" },
+    element("div", { class: "brand" }, element("span", { "aria-hidden": "true" }, "MI"), "Multi-Instance"),
+    element("div", { class: "row current" }, inert("grow", "Needs you"), inert("status warn", "1")),
+    element("div", { class: "sessions" },
+      plainRow("Workspace"),
+      element("div", { class: "section" }, "Orchestrators"),
+      element("div", { class: "row" }, inert("grow", "⌄ release"), inert("status", "2")),
+      SESSIONS.filter((session) => session.child).map(sessionRow),
+      element("div", { class: "section" }, "Instances"),
+      SESSIONS.filter((session) => !session.child).map(sessionRow),
+      plainRow("＋ New instance"),
+    ),
+    element("div", { class: "foot" }, plainRow("◐ Appearance"), plainRow("History"), plainRow("Settings")),
+  );
+}
+
+function toggleInspector() {
+  if (shell() === "phone") update({ dialog: "details" }, "close");
+  else update({ inspectorOpen: !ui.inspectorOpen });
+}
+
+function header() {
+  const inspector = button("Inspector", "inspector", toggleInspector, {
+    class: "icon", "aria-label": "Inspector", title: "Inspector",
+    "aria-expanded": String(shell() === "phone" ? ui.dialog === "details" : ui.inspectorOpen),
+  }, "◨");
+  const title = element("h1", { "data-session-title": true }, ui.session);
+  if (shell() === "desktop") return element("header", { class: "header" }, title, inspector);
+  return element("header", { class: "header" },
+    inert("icon", "‹"), title, inert("icon", "✉ 1"), inert("icon", "⚙"), inspector,
+    button("Switch instance", "switch", () => update({ dialog: "switch" }, "close"), { class: "icon", "aria-label": "Switch instance", title: "Switch instance" }, "☰"),
+    inert("icon", "⋯"),
+  );
+}
+
+function selectTab(name, focus) {
+  update({ view: name }, focus ? `tab-${name}` : undefined);
+}
+
+function onTabKey(event) {
+  const index = TABS.indexOf(ui.view);
+  const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  selectTab(TABS[(next + TABS.length) % TABS.length], true);
+}
+
+const titleCase = (word) => word[0].toUpperCase() + word.slice(1);
+
+function tabBar() {
+  return element("div", { class: "tabbar" },
+    element("div", { class: "tabs", role: "tablist", "aria-label": "Session views", onkeydown: onTabKey },
+      TABS.map((name) => button(titleCase(name), `tab-${name}`, () => selectTab(name, true), {
+        role: "tab", id: `tab-${name}`, "aria-selected": String(name === ui.view),
+        "aria-controls": name === ui.view ? "panel" : false, tabindex: name === ui.view ? "0" : "-1",
+      })),
+    ),
+    element("span", { class: "fixture" }, "Fixture data"),
+  );
+}
+
+function metrics() {
+  const line = (label, value) => element("p", {}, label, element("b", {}, value));
+  return element("div", { class: "metrics" },
+    element("h2", {}, "Instance details"),
+    element("h3", {}, "Session"), line("Provider", "Claude Code"), line("Model", "claude-opus-5-5"), line("Effort", "high"),
+    element("h3", {}, "Location"), line("Folder", "projects / shop"), line("Branch", "feature/checkout"),
+    element("h3", {}, "Provider status"), line("Context", "76k/200k (38%)"), line("Session cost", "$1.32"),
+  );
+}
+
+function terminalPanel() {
+  const output = element("pre", { class: "terminal" },
+    element("span", {}, "Static fixture of the terminal. The real view does not change.\n\n"),
+    "$ claude\n> Refactor the retry policy so the backoff is capped.\n\n⏺ I'll read the existing flow first.\n⏺ Read 8 files\n",
+    ui.state === "needs-input" ? `\n${PENDING}\n❯ 1. Yes\n  2. No` : "\n> ",
+  );
+  const keys = shell() === "phone"
+    ? element("div", { class: "keybar", "aria-hidden": "true" }, ["Esc", "Tab", "⇧Tab", "^C", "↑", "↓", "Enter"].map((key) => element("span", {}, key)))
+    : null;
+  return [output, keys];
+}
+
+function thread() {
+  const tool = (row, index) => {
+    const node = element("details", { open: ui.openTools.has(index) },
+      element("summary", { "data-key": `tool-${index}` }, inert("grow", row.label), inert("status", row.result)),
+      element("pre", {}, row.output));
+    node.addEventListener("toggle", () => (node.open ? ui.openTools.add(index) : ui.openTools.delete(index)));
+    return node;
+  };
+  const message = (text) => element("p", { class: "msg user" }, text);
+  return element("div", { class: "thread", role: "log", "aria-label": "Messages" },
+    element("div", { class: "column" },
+      ui.state === "partial" ? element("p", { class: "marker" }, "Older history is missing") : null,
+      element("div", { class: "turn" }, message("Refactor the retry policy so the backoff is capped.")),
+      element("div", { class: "turn" },
+        element("span", { class: "who" }, "Claude"),
+        element("p", { class: "msg" }, "I'll read the existing flow first."),
+        TOOLS.map(tool),
+        element("p", { class: "msg" }, "The retry logic now lives in one place and the delay stops at 30 s."),
+      ),
+      ui.sent.map((text) => element("div", { class: "turn" }, message(text))),
+    ),
+  );
+}
+
+const ACTIONS = {
+  Stop: () => update({ state: "idle" }, "composer"),
+  Retry: () => update({ state: "idle" }, "composer"),
+  "Open Terminal": () => selectTab("terminal", true),
+};
+
+function actions(row) {
+  return row.buttons.map((label) =>
+    button(label, label, ACTIONS[label], { class: `btn${label === "Open Terminal" ? " primary" : ""}` }));
+}
+
+function send() {
+  const text = ui.draft.trim();
+  if (STATES[ui.state].composer !== "enabled" || !text) return;
+  update({ sent: [...ui.sent, text], draft: "" }, "composer");
+}
+
+function grow(textarea) {
+  textarea.style.height = "auto";
+  textarea.style.height = `${textarea.scrollHeight}px`;
+}
+
+function composer(row) {
+  const input = element("textarea", {
+    rows: "1", "aria-label": "Message", placeholder: row.composer === "disabled" ? "Sending is off" : "Message Claude…", "data-key": "composer",
+    title: row.composer === "disabled" ? "Messages cannot be sent in this state" : false,
+    disabled: row.composer === "disabled",
+    oninput: (event) => {
+      ui.draft = event.target.value;
+      grow(event.target);
+    },
+    onkeydown: (event) => {
+      // Phone: Enter is a new line. Never send in the middle of an IME composition.
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing || touch()) return;
+      event.preventDefault();
+      send();
+    },
+  });
+  input.value = ui.draft;
+  return element("div", { class: "composer" }, input,
+    button("Send", "send", send, { class: "btn primary", disabled: row.composer !== "enabled" }));
+}
+
+function conversationPanel() {
+  const row = STATES[ui.state];
+  const words = row.title ? [element("strong", {}, row.title), row.detail] : null;
+  if (!row.thread) {
+    return [element("div", { class: "empty", role: "status" }, words, actions(row))];
+  }
+  const notice = words
+    ? element("div", { class: `notice ${row.tone ?? ""}`, role: "status" }, element("div", { class: "grow" }, words), actions(row))
+    : null;
+  const input = row.composer === "none" ? null : composer(row);
+  return [thread(), notice || input ? element("div", { class: "dock" }, element("div", { class: "column" }, notice, input)) : null];
+}
+
+function panel() {
+  const attributes = { role: "tabpanel", id: "panel", "aria-label": titleCase(ui.view) };
+  if (ui.view === "details") return element("div", { ...attributes, class: "details", tabindex: "0", "data-key": "details" }, metrics());
+  return element("div", { ...attributes, class: "panel" }, ui.view === "terminal" ? terminalPanel() : conversationPanel());
+}
+
+const closeDialog = () => update({ dialog: null }, ui.dialog === "details" ? "inspector" : "switch");
+
+// As web/src/components/Modal.tsx: a div inside the frame, so it scales with it.
+function dialog() {
+  const title = ui.dialog === "details" ? "Details" : "Switch instance";
+  const sheet = element("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title },
+    element("div", { class: "title" }, element("h2", {}, title), button("Close dialog", "close", closeDialog, { class: "icon", "aria-label": "Close dialog" }, "✕")),
+    ui.dialog === "details" ? metrics() : SESSIONS.map(sessionRow),
+  );
+  sheet.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    const items = [...sheet.querySelectorAll("button")];
+    const next = (items.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1) + items.length) % items.length;
+    event.preventDefault();
+    items[next].focus();
+  });
+  return element("div", { class: "backdrop", onclick: (event) => event.target === event.currentTarget && closeDialog() }, sheet);
+}
+
+function fit() {
+  if (bare) {
+    const height = ui.layout.startsWith("phone") || shell() === "phone" ? window.visualViewport?.height ?? window.innerHeight : window.innerHeight;
+    frame.style.width = "100vw";
+    frame.style.height = `${height}px`;
+    frame.style.setProperty("--frame-height", `${height}px`);
+  } else {
+    const [width, height] = SIZES[ui.layout];
+    const scale = Math.min(1, (window.innerWidth - 32) / width, Math.max(0.3, (window.innerHeight - controls.offsetHeight - 32) / height));
+    frame.style.width = `${width}px`;
+    frame.style.height = `${height}px`;
+    frame.style.setProperty("--frame-height", `${height}px`);
+    frame.style.transform = `scale(${scale})`;
+    stage.style.width = `${width * scale}px`;
+    stage.style.height = `${height * scale}px`;
+  }
+  const textarea = frame.querySelector("textarea");
+  if (textarea) grow(textarea);
+}
+
+function render() {
+  document.documentElement.classList.toggle("light", ui.theme === "light");
+  Object.assign(frame.dataset, { layout: ui.layout, shell: shell(), view: ui.view, state: ui.state });
+  const desktop = shell() === "desktop";
+  const main = element("main", { class: "main" }, desktop ? header() : null, tabBar(), panel());
+  const inspector = desktop && ui.inspectorOpen
+    ? element("aside", { class: `inspector${ui.layout === "wide" ? "" : " overlay"}`, "aria-label": "Instance details" }, metrics())
+    : null;
+  frame.replaceChildren(...[desktop ? rail() : header(), main, inspector, ui.dialog ? dialog() : null].filter(Boolean));
+  // The frame can change view and state too (tabs, Stop, Retry, Open Terminal).
+  for (const field of controls.querySelectorAll("select")) field.value = ui[field.dataset.field];
+  fit();
+  const messages = frame.querySelector(".thread");
+  if (messages) messages.scrollTop = messages.scrollHeight;
+}
+
+function buildControls() {
+  if (bare) {
+    document.body.classList.add("bare");
+    controls.remove();
+    return;
+  }
+  const select = (label, field, options) => {
+    const node = element("select", {
+      "aria-label": label,
+      onchange: (event) => {
+        const changes = { [field]: event.target.value, dialog: null };
+        if (field === "layout") changes.inspectorOpen = event.target.value === "wide";
+        // A state is only visible in the conversation.
+        if (field === "state") changes.view = "conversation";
+        update(changes);
+      },
+    }, options.map((option) => element("option", { value: option }, option)));
+    node.value = ui[field];
+    node.dataset.field = field;
+    return element("label", {}, element("span", { "aria-hidden": "true" }, label), node);
+  };
+  controls.append(
+    element("strong", {}, "Conversation View prototype · Fixture data"),
+    select("Theme", "theme", ["light", "dark"]),
+    select("Viewport", "layout", Object.keys(SIZES)),
+    select("View", "view", VIEWS),
+    select("State", "state", Object.keys(STATES)),
+  );
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && ui.dialog) closeDialog();
+});
+window.addEventListener("resize", fit);
+window.visualViewport?.addEventListener("resize", fit);
+
+buildControls();
+render();
+</script>
+</body>
+</html>

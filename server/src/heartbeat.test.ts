@@ -18,7 +18,9 @@ function sleep(ms: number): Promise<void> {
 function startTestServer(): { httpServer: http.Server; wss: WebSocketServer; stopHeartbeat: () => void } {
   const httpServer = http.createServer();
   const wss = new WebSocketServer({ noServer: true });
-  const stopHeartbeat = startHeartbeat(wss, 20);
+  // 100ms, not less: on a loaded machine a pong can take longer than a very short tick, and the
+  // sweep then terminates a healthy client.
+  const stopHeartbeat = startHeartbeat(wss, 100);
 
   httpServer.on("upgrade", (request, socket, head) => {
     wss.handleUpgrade(request, socket, head, (webSocket) => {
@@ -55,10 +57,10 @@ describe("heartbeat", () => {
       client.once("error", reject);
     });
 
-    // 20ms interval: 150ms covers 7+ heartbeat sweeps. Before the fix (heartbeat wired to a
+    // 100ms interval: 750ms covers 7 heartbeat sweeps. Before the fix (heartbeat wired to a
     // "connection" listener that never fires under noServer), the socket read as "didn't
     // answer" on the very first sweep and was terminated well within this window.
-    await sleep(150);
+    await sleep(750);
 
     expect(client.readyState).toBe(WebSocket.OPEN);
   });
