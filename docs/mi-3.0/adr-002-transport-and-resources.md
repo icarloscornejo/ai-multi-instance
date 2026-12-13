@@ -21,7 +21,8 @@ Not the terminal socket: its frames stay exactly as they are.
 
 The socket only carries server to client messages. Over REST:
 
-- `GET` older pages with the history cursor.
+- `GET` older pages with the history cursor:
+  `/api/instances/:instanceId/conversation?before=<cursor>`, answered with a `page` message.
 - `POST` a send, with its own body limit of 512 KiB (the global `express.json()` default of 100 kB
   is too small for 64 KiB characters).
 

@@ -1,5 +1,5 @@
-// Conversation types have one definition, in the server. The first import of a runtime value from it
-// also has to add that file to vite.config.ts's fs.allow.
+// Conversation types have one definition, in the server. Its runtime imports go through
+// vite.config.ts's fs.allow.
 export type * from "../../server/src/conversationContract";
 
 export type AgentProvider = "claude" | "codex" | "cursor" | "custom";

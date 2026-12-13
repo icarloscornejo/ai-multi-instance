@@ -63,6 +63,10 @@ export const api = {
 
   getConfig: (): Promise<DashboardConfig> => requestJson("/api/config"),
 
+  // Unchecked on purpose: the conversation store validates it against the contract.
+  getConversationPage: (instanceId: string, before: string, signal: AbortSignal): Promise<unknown> =>
+    requestJson(`/api/instances/${instanceId}/conversation?before=${encodeURIComponent(before)}`, { signal }),
+
   getUpdateStatus: (): Promise<UpdateStatus> => requestJson("/api/update-status"),
 
   checkForUpdate: (): Promise<UpdateStatus> => requestJson("/api/update/check", { method: "POST" }),

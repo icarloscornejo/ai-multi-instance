@@ -10,7 +10,8 @@ import { MobileHome } from "./components/MobileHome";
 import { MobileKeyBar } from "./components/MobileKeyBar";
 import { MobileTerminalChrome, SwitcherDialog } from "./components/MobileTerminalChrome";
 import { SessionActions } from "./components/SessionActions";
-import { DetailsTab, SessionTabs, ViewTopbar, WorkspaceInspector } from "./components/WorkspaceViews";
+import { ConversationPanel } from "./components/ConversationPanel";
+import { DetailsTab, SessionTabs, ViewTopbar, WorkspaceInspector, type SessionTabKey } from "./components/WorkspaceViews";
 import { NeedsYou } from "./components/NeedsYou";
 import { isOpenOldestKey, listNeeds, type Need } from "./needsYou";
 import { NewInstanceModal } from "./components/NewInstanceModal";
@@ -237,8 +238,9 @@ export function App() {
   // as an id in the history entry too, so a reload keeps the scope.
   const [historyParentId, setHistoryParentId] = useState<string | undefined>(() => window.history.state?.historyParent);
   const historyParent: Instance | undefined = instances.find((candidate) => candidate.id === historyParentId);
-  // The session whose Details tab is selected; any other session shows its terminal.
-  const [detailsId, setDetailsId] = useState<string | null>(null);
+  // The last tab chosen and its session; any other session shows its terminal.
+  const [sessionTab, setSessionTab] = useState<{ instanceId: string; key: SessionTabKey } | null>(null);
+  const [tabKeyboardFocus, setTabKeyboardFocus] = useState<boolean>(false);
   // The session whose "Session actions" menu is open, and the phone's instance switcher.
   const [actionsId, setActionsId] = useState<string | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState<boolean>(false);
@@ -265,10 +267,18 @@ export function App() {
     activeOrchestrator === undefined ? undefined : boardIds.includes(activeOrchestrator.id) ? "board" : "terminal";
   const boardShown: boolean = workspaceView === "board" && view === null && (!isMobile || mobileScreen === "terminal");
 
-  // The terminal screen of the active session, where the Terminal and Details tabs live.
+  // The terminal screen of the active session, where the session tabs live.
   const sessionShown: boolean =
     view === null && !boardShown && (!isMobile || mobileScreen === "terminal") && instances.some((candidate) => candidate.id === activeInstanceId);
-  const detailsShown: boolean = sessionShown && detailsId === activeInstanceId;
+  const chosenTab: SessionTabKey = sessionShown && sessionTab?.instanceId === activeInstanceId ? sessionTab.key : "terminal";
+  // Phones have no Conversation tab, so a window narrowed with it open shows the terminal.
+  const shownTab: SessionTabKey = isMobile && chosenTab === "conversation" ? "terminal" : chosenTab;
+  const detailsShown: boolean = shownTab === "details";
+  const conversationShown: boolean = shownTab === "conversation";
+  // The tabs can go away while focused, and React reports no blur then.
+  useEffect(() => {
+    if (!sessionShown) setTabKeyboardFocus(false);
+  }, [sessionShown]);
 
   // Single live-status poll for the active instance, shared by the inspector (Sidebar) and the
   // board. Off on mobile unless the board shows: InstanceSettingsSheet runs its own scoped poll.
@@ -711,7 +721,9 @@ export function App() {
     (instanceId: string): void => {
       setView(null);
       setPanelId(null);
-      setDetailsId(null);
+      setSessionTab(null);
+      // A shortcut goes to a session with the focus still on a tab: its terminal takes it.
+      setTabKeyboardFocus(false);
       if (isMobileRef.current) {
         // The view's or panel's entry becomes the terminal's, so Back skips what was left.
         // Not while Settings is up: its own entry stays until Settings is left.
@@ -1186,8 +1198,10 @@ export function App() {
           )}
           {sessionShown && (
             <SessionTabs
-              value={detailsShown ? "details" : "terminal"}
-              onChange={(next) => setDetailsId(next === "details" ? activeInstanceId : null)}
+              value={shownTab}
+              conversation={!isMobile}
+              onChange={(next) => setSessionTab(activeInstanceId === null ? null : { instanceId: activeInstanceId, key: next })}
+              onKeyboardFocus={setTabKeyboardFocus}
             />
           )}
           {/* bg-terminal only while there are terminals: the empty state sits on the app
@@ -1268,15 +1282,18 @@ export function App() {
                     visible={
                       panelChild !== undefined
                         ? instance.id === panelChild.id
-                        : instance.id === activeInstanceId && view === null && !boardShown && !detailsShown
+                        : instance.id === activeInstanceId && view === null && !boardShown && shownTab === "terminal"
                     }
                     zoomScope={panelChild?.id === instance.id ? "panel" : "main"}
                     theme={theme}
                     focusOnVisible={!isMobile && panelChild === undefined}
-                    suppressAutoFocus={!isMobile && railEditingActive}
+                    suppressAutoFocus={!isMobile && (railEditingActive || tabKeyboardFocus)}
                     awaitingAgentReady={awaitingAgentReadyIds.has(instance.id)}
                   />
                 ))
+              )}
+              {conversationShown && panelChild === undefined && activeInstance !== undefined && (
+                <ConversationPanel key={activeInstance.id} instanceId={activeInstance.id} />
               )}
               {detailsShown && panelChild === undefined && activeInstance !== undefined && (
                 <DetailsTab key={activeInstance.id} instanceId={activeInstance.id}>

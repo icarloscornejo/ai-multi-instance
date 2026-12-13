@@ -17,7 +17,8 @@ export default defineConfig({
       // explicitly to just this project and the hoisted root node_modules (where
       // @fontsource/* and @xterm/xterm's CSS actually live).
       strict: true,
-      allow: [import.meta.dirname, path.join(repoRoot, "node_modules")],
+      // The one server file the web imports at runtime: pure, no secrets.
+      allow: [import.meta.dirname, path.join(repoRoot, "node_modules"), path.join(repoRoot, "server/src/conversationContract.ts")],
       // Re-list Vite's own defaults (fs.deny replaces them, it doesn't merge) plus the
       // one directory that must never be servable: data/ holds the scrypt password
       // hash and full app state.

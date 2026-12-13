@@ -1,0 +1,272 @@
+// The web's one copy of each conversation: every surface showing an instance reads the same store
+// (docs/mi-3.0/adr-002-transport-and-resources.md).
+import { useSyncExternalStore } from "react";
+import { parseConversationMessage } from "../../server/src/conversationContract";
+import { api } from "./api";
+import { retryDelayMs } from "./retry";
+import type {
+  ConversationCapabilities,
+  ConversationError,
+  ConversationEvent,
+  ConversationIdentity,
+  ConversationMessage,
+  ConversationStatus,
+} from "./types";
+
+// ADR-002: the server has too many clients of this conversation; reconnecting would not help.
+const TOO_MANY_CLIENTS = 4008;
+
+export interface ConversationState {
+  identity?: ConversationIdentity;
+  capabilities?: ConversationCapabilities;
+  status: ConversationStatus;
+  events: ConversationEvent[];
+  // Where older history starts, null at its beginning.
+  before: string | null;
+  seq: number;
+  connection: "connecting" | "live" | "reconnecting" | "closed";
+  // The content may be behind the server's: true from a drop or a gap until the next snapshot.
+  stale: boolean;
+  error?: ConversationError;
+  loadingOlder: boolean;
+  // Counts the times the content was replaced: a page asked before that no longer fits it.
+  generation: number;
+}
+
+export interface ConversationSocket {
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onclose: ((event: { code: number }) => void) | null;
+  close(): void;
+}
+
+export interface ConversationIo {
+  openSocket(path: string): ConversationSocket;
+  fetchPage(instanceId: string, before: string, signal: AbortSignal): Promise<unknown>;
+}
+
+export interface ConversationStore {
+  subscribe(listener: () => void): () => void;
+  getState(): ConversationState;
+  loadOlder(): Promise<void>;
+}
+
+const EMPTY: ConversationState = {
+  status: "unknown",
+  events: [],
+  before: null,
+  seq: 0,
+  connection: "connecting",
+  stale: false,
+  loadingOlder: false,
+  generation: 0,
+};
+
+type Message<T extends ConversationMessage["type"]> = Extract<ConversationMessage, { type: T }>;
+
+function applySnapshot(state: ConversationState, snapshot: Message<"snapshot">): ConversationState {
+  const { identity } = snapshot;
+  // The server's ring can hold a partial and its final: fold them as live deltas are.
+  const events: ConversationEvent[] = snapshot.events.reduce(addEvent, []);
+  const same: boolean = state.identity?.conversationKey === identity.conversationKey && state.identity.epoch === identity.epoch;
+  // A snapshot also arrives on a capability change: the older pages already loaded stay in front.
+  const overlap: number = same ? state.events.findIndex((held) => held.eventId === events[0]?.eventId) : -1;
+  return {
+    ...state,
+    identity,
+    capabilities: snapshot.capabilities,
+    status: snapshot.status,
+    events: overlap < 0 ? events : [...state.events.slice(0, overlap), ...events],
+    before: overlap < 0 ? snapshot.before : state.before,
+    seq: snapshot.after.seq,
+    connection: "live",
+    stale: false,
+    error: undefined,
+    generation: overlap < 0 ? state.generation + 1 : state.generation,
+  };
+}
+
+// A message of a known item replaces it in place, and a partial never replaces a final one.
+function addEvent(events: ConversationEvent[], event: ConversationEvent): ConversationEvent[] {
+  if (events.some((held) => held.eventId === event.eventId)) return events;
+  if (event.kind === "message" && event.itemId !== undefined) {
+    const index: number = events.findIndex((held) => held.kind === "message" && held.itemId === event.itemId);
+    const held: ConversationEvent | undefined = events[index];
+    if (held?.kind === "message") {
+      return held.phase === "final" && event.phase === "partial" ? events : events.map((other) => (other === held ? event : other));
+    }
+  }
+  return [...events, event];
+}
+
+// "gap": a change was lost, and only a new snapshot brings the content back.
+function applyDelta(state: ConversationState, delta: Message<"event">): ConversationState | "gap" {
+  const { identity } = state;
+  if (identity === undefined || state.stale) return state;
+  if (delta.epoch !== identity.epoch || delta.event.conversationKey !== identity.conversationKey) return state;
+  if (delta.seq <= state.seq) return state;
+  if (delta.seq > state.seq + 1) return "gap";
+  return {
+    ...state,
+    seq: delta.seq,
+    status: delta.event.kind === "status" ? delta.event.value : state.status,
+    events: addEvent(state.events, delta.event),
+  };
+}
+
+function applyPage(state: ConversationState, page: Message<"page">): ConversationState {
+  if (state.identity?.conversationKey !== page.conversationKey || state.identity.epoch !== page.epoch) return state;
+  return { ...state, events: [...page.events, ...state.events].reduce(addEvent, []), before: page.before };
+}
+
+export function createConversationStore(instanceId: string, io: ConversationIo): ConversationStore {
+  let state: ConversationState = EMPTY;
+  const listeners = new Set<() => void>();
+  let socket: ConversationSocket | null = null;
+  let retryId: ReturnType<typeof setTimeout> | undefined;
+  let attempt: number = 0;
+  let fatal: boolean = false;
+  let pageAbort: AbortController | null = null;
+
+  const set = (next: ConversationState): void => {
+    if (next === state) return;
+    state = next;
+    for (const listener of listeners) listener();
+  };
+
+  const cancelPage = (): void => {
+    pageAbort?.abort();
+    pageAbort = null;
+    set({ ...state, loadingOlder: false });
+  };
+
+  const detach = (): void => {
+    if (socket === null) return;
+    socket.onmessage = null;
+    socket.onclose = null;
+    socket.close();
+    socket = null;
+  };
+
+  const lost = (code: number): void => {
+    detach();
+    if (fatal || code === TOO_MANY_CLIENTS) {
+      set({ ...state, connection: "closed", stale: true });
+      return;
+    }
+    set({ ...state, connection: "reconnecting", stale: true });
+    retryId = setTimeout(connect, retryDelayMs(attempt++));
+  };
+
+  const receive = (data: unknown): void => {
+    if (typeof data !== "string") return;
+    const parsed = parseConversationMessage(data);
+    if (!parsed.ok) {
+      // Anything else unreadable is skipped: a lost change shows up as a gap. Waiting for a
+      // snapshot, there is no gap to see, so the reason is kept.
+      if (parsed.error.code !== "schema-incompatible") {
+        if (state.identity === undefined || state.stale) set({ ...state, error: parsed.error });
+        return;
+      }
+      fatal = true;
+      set({ ...state, error: parsed.error });
+      lost(0);
+      return;
+    }
+    const { message } = parsed;
+    if (message.type === "snapshot") {
+      if (message.identity.instanceId !== instanceId) return;
+      attempt = 0;
+      fatal = false;
+      const generation: number = state.generation;
+      set(applySnapshot(state, message));
+      if (state.generation !== generation) cancelPage();
+    } else if (message.type === "event") {
+      const next = applyDelta(state, message);
+      if (next !== "gap") {
+        set(next);
+        return;
+      }
+      set({ ...state, connection: "reconnecting", stale: true });
+      detach();
+      connect();
+    } else if (message.type === "error") {
+      fatal = !message.error.retryable;
+      set({ ...state, error: message.error });
+    }
+    // Receipts belong to sending, pages only come over HTTP.
+  };
+
+  function connect(): void {
+    const opened: ConversationSocket = io.openSocket(`/ws/conversation/${instanceId}`);
+    socket = opened;
+    opened.onmessage = (event) => receive(event.data);
+    opened.onclose = (event) => lost(event.code);
+  }
+
+  const stop = (): void => {
+    clearTimeout(retryId);
+    detach();
+    cancelPage();
+    set({ ...state, stale: true });
+  };
+
+  return {
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      if (listeners.size === 1) {
+        attempt = 0;
+        fatal = false;
+        set({ ...state, connection: "connecting", error: undefined });
+        connect();
+      }
+      return () => {
+        if (listeners.delete(listener) && listeners.size === 0) stop();
+      };
+    },
+    async loadOlder() {
+      const { before, generation } = state;
+      if (before === null || state.stale || state.loadingOlder) return;
+      const abort = new AbortController();
+      pageAbort = abort;
+      set({ ...state, loadingOlder: true });
+      try {
+        const body: unknown = await io.fetchPage(instanceId, before, abort.signal);
+        const parsed = parseConversationMessage(JSON.stringify(body));
+        if (abort.signal.aborted || state.generation !== generation || state.before !== before) return;
+        if (parsed.ok && parsed.message.type === "page") set(applyPage(state, parsed.message));
+      } catch {
+        // The cursor stays: asking again is the retry.
+      } finally {
+        if (pageAbort === abort) {
+          pageAbort = null;
+          set({ ...state, loadingOlder: false });
+        }
+      }
+    },
+  };
+}
+
+const browserIo: ConversationIo = {
+  // The DOM's handlers take a full MessageEvent; the store only reads `data` and `code`.
+  openSocket: (path) =>
+    new WebSocket(`${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${path}`) as ConversationSocket,
+  fetchPage: (instanceId, before, signal) => api.getConversationPage(instanceId, before, signal),
+};
+
+// ponytail: stores live as long as the page and keep what they loaded; evict when that weighs.
+const stores = new Map<string, ConversationStore>();
+
+export function conversationStore(instanceId: string): ConversationStore {
+  let store: ConversationStore | undefined = stores.get(instanceId);
+  if (store === undefined) {
+    store = createConversationStore(instanceId, browserIo);
+    stores.set(instanceId, store);
+  }
+  return store;
+}
+
+export function useConversation(instanceId: string): ConversationState {
+  const store: ConversationStore = conversationStore(instanceId);
+  return useSyncExternalStore(store.subscribe, store.getState, store.getState);
+}
