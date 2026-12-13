@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -46,10 +48,12 @@ async function transcript(sessionId: string, profileDir: string = profile): Prom
   return file;
 }
 
+const rolloutPath = (sessionId: string): string =>
+  path.join(root, "codex", "sessions", "2026", "12", "12", `rollout-2026-12-12T10-00-00-${sessionId}.jsonl`);
+
 async function rollout(sessionId: string): Promise<string> {
-  const directory: string = path.join(root, "codex", "sessions", "2026", "12", "12");
-  await fs.mkdir(directory, { recursive: true });
-  const file: string = path.join(directory, `rollout-x-${sessionId}.jsonl`);
+  const file: string = rolloutPath(sessionId);
+  await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, `${JSON.stringify({ type: "session_meta", payload: { id: sessionId, cwd, source: "cli" } })}\n`);
   // Written "while the process runs", whatever the clock of this machine says.
   await fs.utimes(file, (START + 5_000) / 1000, (START + 5_000) / 1000);
@@ -82,6 +86,11 @@ function deps(overrides: Partial<IdentityDeps> = {}): IdentityDeps {
     readSnapshot: async () => null,
     readSiblings: async () => [],
     findCodexSessionFile: async () => undefined,
+    // The pane holds the SESSION rollout, when the test wrote it.
+    openRollouts: async () => fs.realpath(rolloutPath(SESSION)).then(
+      (file) => [file],
+      () => []
+    ),
     ...overrides,
   };
 }
@@ -122,7 +131,11 @@ describe("identity of a reported session", () => {
       findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex")),
       readSnapshot: async () => snapshot("codex", SESSION, { sessionFile: file }),
     });
-    expect(identity).toMatchObject({ provider: "codex", transcript: file, profile: path.join(root, "codex"), link: "reported" });
+    const real: string = await fs.realpath(file);
+    expect(identity).toMatchObject({ provider: "codex", transcript: real, profile: path.resolve(real, "../../../../.."), link: "reported" });
+    // The same rollout found without a report is the same conversation.
+    const held: LiveIdentity = await identityOf({ findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex")) });
+    expect(held.conversationKey).toBe(identity.conversationKey);
   });
 
   it("gives Cursor an identity with no transcript link", async () => {
@@ -288,6 +301,106 @@ describe("no crossing between sessions", () => {
       readSnapshot: async () => snapshot("codex", SESSION, { sessionFile: file }),
     });
     expect(resolution).toMatchObject({ status: "unresolved", reason: "ambiguous" });
+  });
+
+  // Two Codex in one folder: the idle one can claim the only rollout, which the other one writes.
+  it("refuses a Codex rollout that the pane's own process group does not hold open", async () => {
+    const file: string = await rollout(SESSION);
+    const asked: number[] = [];
+    const resolution = await resolve({
+      findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex")),
+      readSnapshot: async () => snapshot("codex", SESSION, { sessionFile: file }),
+      openRollouts: async (processGroup) => {
+        asked.push(processGroup);
+        return [];
+      },
+    });
+    expect(resolution).toMatchObject({ status: "unresolved", reason: "ambiguous" });
+    expect(asked).toEqual([200]);
+  });
+
+  it("refuses a resume id whose rollout the process does not hold", async () => {
+    const file: string = await rollout(SESSION);
+    const resolution = await resolve({
+      findAgent: async () => paneWith(row(200, SHELL_PID, 200, `codex resume ${SESSION}`)),
+      findCodexSessionFile: async () => file,
+      openRollouts: async () => [],
+    });
+    expect(resolution).toMatchObject({ status: "unresolved", reason: "ambiguous" });
+  });
+
+  // The watcher gives up after half a minute, and the rollout only appears with the first prompt.
+  it("links the one rollout the process holds when nothing was reported", async () => {
+    const file: string = await rollout(SESSION);
+    const identity: LiveIdentity = await identityOf({ findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex")) });
+    expect(identity).toMatchObject({ sessionId: SESSION, transcript: await fs.realpath(file), link: "reported" });
+  });
+
+  it("links the held rollout when a flag follows resume", async () => {
+    await rollout(SESSION);
+    const identity: LiveIdentity = await identityOf({
+      findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex resume --full-auto")),
+    });
+    expect(identity.sessionId).toBe(SESSION);
+  });
+
+  it("links nothing when nothing was reported and the process holds two rollouts", async () => {
+    const held: string[] = [await rollout(SESSION), await rollout(OTHER_SESSION)];
+    const resolution = await resolve({
+      findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex")),
+      openRollouts: async () => held,
+    });
+    expect(resolution).toMatchObject({ status: "unresolved", reason: "ambiguous" });
+  });
+
+  it("says there is no report when nothing was reported and nothing is held", async () => {
+    const resolution = await resolve({
+      findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex")),
+      openRollouts: async () => [],
+    });
+    expect(resolution).toMatchObject({ status: "unresolved", reason: "no-report" });
+  });
+
+  it("says unknown when the open files cannot be listed", async () => {
+    const resolution = await resolve({
+      findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex")),
+      openRollouts: async () => {
+        throw new Error("lsof");
+      },
+    });
+    expect(resolution).toEqual({ status: "unknown" });
+  });
+
+  it("links nothing when the Codex rollout is gone", async () => {
+    const resolution = await resolve({
+      findAgent: async () => paneWith(row(200, SHELL_PID, 200, "codex")),
+      readSnapshot: async () => snapshot("codex", SESSION, { sessionFile: path.join(root, "gone.jsonl") }),
+    });
+    expect(resolution).toMatchObject({ status: "unresolved", reason: "no-transcript" });
+  });
+});
+
+describe("open files of a process group", () => {
+  it("lists the interactive rollouts held by the group, a child included, and no other", async () => {
+    const file: string = await rollout(SESSION);
+    await rollout(OTHER_SESSION);
+    const subagent: string = rolloutPath("33333333-3333-4333-8333-333333333333");
+    await fs.writeFile(subagent, `${JSON.stringify({ type: "session_meta", payload: { source: { subagent: "review" } } })}\n`);
+    const archived: string = path.join(root, "codex", "archived_sessions", "rollout-archived.jsonl");
+    await fs.mkdir(path.dirname(archived), { recursive: true });
+    await fs.copyFile(file, archived);
+    // The holder is a child of the group leader, like the binary under the npm wrapper.
+    const holder = spawn("sh", ["-c", `sleep 30 3>>"$0" 4>>"$1" 5>>"$2" & echo ready; wait`, file, subagent, archived], {
+      detached: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    try {
+      await once(holder.stdout, "data");
+      const held: string[] = [await fs.realpath(file)];
+      await expect.poll(() => defaultIdentityDeps.openRollouts(holder.pid as number)).toEqual(held);
+    } finally {
+      process.kill(-(holder.pid as number));
+    }
   });
 });
 

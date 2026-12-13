@@ -1,0 +1,11 @@
+{"timestamp":"2000-01-01T00:00:00.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000201","cwd":"/work/repo","originator":"codex-tui","cli_version":"0.172.0","source":"cli","history_mode":"paginated"}}
+{"timestamp":"2000-01-01T00:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"00000000-0000-4000-8000-000000000202"}}
+{"timestamp":"2000-01-01T00:00:01.010Z","type":"response_item","payload":{"type":"additional_tools","role":"developer"}}
+{"timestamp":"2000-01-01T00:00:01.020Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"synthetic system prompt"}]}}
+{"timestamp":"2000-01-01T00:00:01.030Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"synthetic injected context"}]}}
+{"timestamp":"2000-01-01T00:00:01.040Z","type":"world_state","payload":{}}
+{"timestamp":"2000-01-01T00:00:01.050Z","type":"turn_context","payload":{"approval_policy":"on-request"}}
+{"timestamp":"2000-01-01T00:00:01.060Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"mi82 manual launch"}]}}
+{"timestamp":"2000-01-01T00:00:01.070Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"00000000-0000-4000-8000-000000000202","item":{"type":"UserMessage","id":"00000000-0000-4000-8000-000000000203","content":[{"type":"text","text":"mi82 manual launch"}]}}}
+{"timestamp":"2000-01-01T00:00:02.000Z","type":"event_msg","payload":{"type":"token_count"}}
+{"timestamp":"2000-01-01T00:00:03.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"00000000-0000-4000-8000-000000000202","last_agent_message":null,"error":{"message":"You've hit your usage limit.","codex_error_info":"usage_limit_exceeded"}}}

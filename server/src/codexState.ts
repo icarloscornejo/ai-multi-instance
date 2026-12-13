@@ -101,7 +101,7 @@ function listRollouts(sessionsRoot: string): Promise<{ file: string; mtimeMs: nu
   return files;
 }
 
-async function readMeta(file: string): Promise<RolloutMeta> {
+export async function readMeta(file: string): Promise<RolloutMeta> {
   const handle = await fs.open(file, "r");
   try {
     const buffer = Buffer.alloc(64 * 1024);

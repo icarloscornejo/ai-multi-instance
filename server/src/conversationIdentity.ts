@@ -1,6 +1,6 @@
 // Which conversation an instance's pane is running right now. Only what the foreground process
-// itself reported, or the session it was launched to resume, links a transcript: never the newest
-// file of a folder. Anything that cannot be proven links nothing.
+// itself reported, the session it was launched to resume or the Codex rollout it holds open links a
+// transcript: never the newest file of a folder. Anything that cannot be proven links nothing.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promises as fs, type Stats } from "node:fs";
@@ -17,7 +17,7 @@ import {
   type ConfigDirReading,
 } from "./agentFallback";
 import { parseAgentStateFile } from "./agentState";
-import { codexClaimHolds } from "./codexState";
+import { codexClaimHolds, readMeta } from "./codexState";
 import { listSiblingSnapshots, ownedSessionIds, snapshotDirectory, type SiblingSnapshot, type Snapshot } from "./liveStatus";
 import { findPaneAgent, type AgentFound, type DetectableProvider, type PaneAgent } from "./paneAgent";
 import { isValidSessionId } from "./restartCommand";
@@ -40,7 +40,8 @@ export interface LiveIdentity {
   sessionId: string;
   // Null for a provider whose transcript MI does not read.
   transcript: string | null;
-  // How sure the link is: the process reported the session, or was only launched to resume it.
+  // How sure the link is: the process reported the session (or holds its rollout open), or was only
+  // launched to resume it.
   link: "reported" | "launch-argument";
 }
 
@@ -62,6 +63,34 @@ export interface IdentityDeps {
   readSnapshot: (instanceId: string) => Promise<Snapshot | null>;
   readSiblings: () => Promise<SiblingSnapshot[]>;
   findCodexSessionFile: (sessionId: string) => Promise<string | undefined>;
+  // Real paths of the interactive rollouts the process group has open.
+  openRollouts: (processGroup: number) => Promise<string[]>;
+}
+
+// Only under the sessions tree: an archived rollout is no live conversation.
+const ROLLOUT_NAME = /\/sessions\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]*\.jsonl$/;
+const ROLLOUT_SESSION_ID = /([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/;
+
+// Codex keeps the rollout of its thread open, so this says which process writes it, which the watcher
+// cannot: it claims by folder and time. The group covers the native child of the npm wrapper.
+async function openRollouts(processGroup: number): Promise<string[]> {
+  const { stdout } = await execFileAsync("lsof", ["-w", "-g", String(processGroup), "-Fn"], {
+    timeout: 5_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const files: string[] = [...new Set(stdout.split("\n").filter((line) => line.startsWith("n") && ROLLOUT_NAME.test(line)))].map(
+    (line) => line.slice(1)
+  );
+  // A subagent's rollout is held by the same process and is not the conversation; an unreadable one still counts.
+  const interactive: boolean[] = await Promise.all(
+    files.map((file) =>
+      readMeta(file).then(
+        (meta) => meta.source === "cli",
+        () => true
+      )
+    )
+  );
+  return files.filter((_file, index) => interactive[index]);
 }
 
 // Null only when there is no such file: any other failure must not read as "no report".
@@ -94,6 +123,7 @@ export const defaultIdentityDeps: IdentityDeps = {
   },
   readSiblings: () => listSiblingSnapshots(),
   findCodexSessionFile,
+  openRollouts,
 };
 
 // The listing and the per-pid reads are separate calls; a pid reused between them shows here.
@@ -173,6 +203,7 @@ async function resolveAgent(
   const args: string = await deps.readAgentArgs(agent.agentPid);
   const profileReading: ConfigDirReading | null = provider === "claude" ? await deps.readProfile(agent.agentPid) : null;
   const cwd: string | null = provider === "claude" ? await deps.readCwd(agent.agentPid) : null;
+  const rollouts: string[] = provider === "codex" ? await deps.openRollouts(agent.paneJobPid) : [];
   // Read last: a start that still matches proves the reads above saw the same process.
   const processStart: string = await deps.readProcessStart(agent.agentPid);
   const startMs: number = Date.parse(processStart);
@@ -182,9 +213,18 @@ async function resolveAgent(
   const [newest, second] = await ownReports(instance.id, agent, startMs, deps);
   let sessionId: string;
   let link: LiveIdentity["link"] = "reported";
+  let heldFile: string | undefined;
   if (newest !== undefined) {
     if (second !== undefined && second.atMs === newest.atMs && second.sessionId !== newest.sessionId) return unresolved("ambiguous");
     sessionId = newest.sessionId;
+    // A flag after `resume` reads as an id, so only a valid one counts.
+  } else if (rollouts.length > 0 && (agent.resumeId === null || !isValidSessionId(agent.resumeId))) {
+    // The watcher gives up before a late first prompt creates the rollout.
+    const id: string | undefined = ROLLOUT_SESSION_ID.exec(rollouts[0])?.[1];
+    if (rollouts.length > 1) return unresolved("ambiguous");
+    if (id === undefined) return unresolved("no-report");
+    sessionId = id;
+    heldFile = rollouts[0];
   } else {
     // A fork gets a new id, so the one it was given is not the conversation it runs.
     if (agent.resumeId === null || !isValidSessionId(agent.resumeId) || /(^|\s)--fork-session(\s|=|$)/.test(args)) {
@@ -204,12 +244,14 @@ async function resolveAgent(
     transcript = path.join(profileDir, "projects", claudeProjectDirName(cwd), `${sessionId}.jsonl`);
     if (!(await isRegularFile(transcript))) return unresolved("no-transcript");
   } else if (provider === "codex") {
-    const file: string | undefined = newest?.sessionFile ?? (await deps.findCodexSessionFile(sessionId));
+    const file: string | undefined = heldFile ?? newest?.sessionFile ?? (await deps.findCodexSessionFile(sessionId));
     if (file === undefined || !(await isRegularFile(file))) return unresolved("no-transcript");
-    if (!(await codexClaimHolds(file, sessionId, startMs))) return unresolved("ambiguous");
+    // One form of the path whatever found it, or the conversation key would change.
+    const real: string = await fs.realpath(file);
+    if (!rollouts.includes(real) || !(await codexClaimHolds(real, sessionId, startMs))) return unresolved("ambiguous");
     // <CODEX_HOME>/sessions/YYYY/MM/DD/<file>
-    profile = path.resolve(file, "../../../../..");
-    transcript = file;
+    profile = path.resolve(real, "../../../../..");
+    transcript = real;
   } else {
     profile = path.join(os.homedir(), ".cursor");
   }

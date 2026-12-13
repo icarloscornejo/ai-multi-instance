@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { isAgentReady } from "./agentReadiness";
+import { parseCodexRecord } from "./codexConversation";
 import { probePaneAgent, readAgentStateFile, resolveAgentStates, type AgentState, type AgentStateEntry } from "./agentState";
 import { readCodexSnapshot } from "./codexState";
 import {
@@ -50,7 +51,7 @@ export type HistoryParser = (
 ) => ConversationEvent[];
 
 // Each provider adapter adds its own. Without one, its sessions read as unsupported.
-export const HISTORY_PARSERS: Partial<Record<DetectableProvider, HistoryParser>> = {};
+export const HISTORY_PARSERS: Partial<Record<DetectableProvider, HistoryParser>> = { codex: parseCodexRecord };
 
 const digest = (value: string, length: number): string => createHash("sha256").update(value).digest("hex").slice(0, length);
 
