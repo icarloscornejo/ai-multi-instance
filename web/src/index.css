@@ -29,6 +29,7 @@
   --color-txt-placeholder: #7f7f86;
   --color-diff-added: #65b37a;
   --color-diff-removed: #de686c;
+  --color-diff-added-dim: rgba(101, 179, 122, 0.14);
   --color-diff-removed-dim: rgba(222, 104, 108, 0.14);
   --color-diff-removed-border: rgba(222, 104, 108, 0.4);
   --color-status-yellow: #d0a04b;
@@ -99,6 +100,7 @@
   --color-txt-placeholder: #86868b;
   --color-diff-added: #2f7d4a;
   --color-diff-removed: #b33f43;
+  --color-diff-added-dim: rgba(47, 125, 74, 0.1);
   --color-diff-removed-dim: rgba(179, 63, 67, 0.1);
   --color-diff-removed-border: rgba(179, 63, 67, 0.45);
   --color-status-yellow: #926317;

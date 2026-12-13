@@ -47,6 +47,15 @@ on a breaking change; a field or event kind added within it is optional for read
 - After every snapshot and reconnect the server sends again the latest `receipt` of each unresolved
   or recently ended attempt (idempotent by `actionId`).
 
+## Tool events
+
+A `tool_call` may say what it does (`tool`: `read`, `search`, `edit`, `command`, `unknown`), so the
+client never reads a provider's tool names. A `tool_result` may carry `exitCode` and `changes` (up to
+50 files: `path`, `change`, and `diff` or `binary` when the source says so). The producer sets only
+what the source recorded: never a diff read from the worktree, never an assumed exit code. Fifty
+diffs of 64 KiB do not fit in one message, so the producer cuts them to stay under it and sets
+`truncated`, which makes the client drop the added and removed counts.
+
 ## History
 
 The history cursor is opaque, at most 256 characters, and holds only server side references

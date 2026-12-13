@@ -11,6 +11,7 @@ const MAX_ERROR_MESSAGE = 4 * 1024;
 const MAX_TEXT = 64 * 1024;
 const MAX_OPTIONS = 20;
 const MAX_CATEGORY = 64;
+const MAX_CHANGES = 50;
 const UNREADABLE_CAPABILITY = "not understood by this version";
 
 class Invalid {
@@ -175,6 +176,18 @@ export type ConversationStatus = Infer<typeof status>;
 
 const options = optional(list(object({ id: id(), label: text(MAX_LABEL) }), MAX_OPTIONS));
 
+// What a tool call does, told by the producer so readers never look at a provider's tool names.
+const tool = oneOf(["read", "search", "edit", "command", "unknown"], "unknown");
+
+// What happened to a file, with the diff only when the source recorded one.
+const fileChange = object({
+  path: id(MAX_LABEL),
+  change: oneOf(["add", "modify", "delete", "unknown"], "unknown"),
+  diff: optional(text()),
+  binary: optional(boolean),
+});
+export type ConversationFileChange = Infer<typeof fileChange>;
+
 const eventKinds = {
   // A final message replaces the partial ones of the same itemId.
   message: object({
@@ -184,13 +197,15 @@ const eventKinds = {
     text: text(),
     phase: oneOf(["partial", "final"]),
   }),
-  tool_call: object({ ...envelope, kind: literal("tool_call"), callId: id(), name: id(), summary: optional(text()) }),
+  tool_call: object({ ...envelope, kind: literal("tool_call"), callId: id(), name: id(), tool: optional(tool), summary: optional(text()) }),
   tool_result: object({
     ...envelope,
     kind: literal("tool_result"),
     callId: id(),
     status: oneOf(["success", "error", "unknown"], "unknown"),
     output: optional(text()),
+    exitCode: optional(integer(Number.MIN_SAFE_INTEGER)),
+    changes: optional(list(fileChange, MAX_CHANGES)),
   }),
   status: object({ ...envelope, kind: literal("status"), value: status }),
   // A record only informs: it can be answered only while the server says the request is open.

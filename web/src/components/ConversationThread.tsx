@@ -2,14 +2,13 @@
 // contract's event kinds, never a provider's.
 import { useRef, type ReactElement, type ReactNode } from "react";
 import type { ConversationEvent } from "../types";
+import { Tool, type ToolProps } from "./ConversationTool";
 import { Markdown } from "./Markdown";
 
 type Of<K extends ConversationEvent["kind"]> = Extract<ConversationEvent, { kind: K }>;
 
-interface ToolRow {
+interface ToolRow extends ToolProps {
   key: string;
-  call?: Of<"tool_call">;
-  result?: Of<"tool_result">;
 }
 type Row = ToolRow | { key: string; event: ConversationEvent };
 
@@ -60,25 +59,6 @@ function toTurns(events: ConversationEvent[]): Turn[] {
     agentTurn.rows.push(row);
   }
   return turns;
-}
-
-const STATUS_WORD: Record<Of<"tool_result">["status"], string> = { success: "Done", error: "Failed", unknown: "Unknown" };
-const BLOCK = "whitespace-pre-wrap rounded-md border border-line bg-panel2 px-[12px] py-[10px] font-mono [overflow-wrap:anywhere]";
-
-function Tool({ call, result }: ToolRow): ReactElement {
-  return (
-    <details className="text-[13px]">
-      <summary className="flex min-h-[32px] cursor-pointer list-none items-center gap-[8px] rounded-sm text-txt-secondary before:content-['▸'] [[open]>&]:before:content-['▾'] [&::-webkit-details-marker]:hidden">
-        <span className="flex-none font-[650]">{call?.name ?? "Result"}</span>
-        <span className="min-w-0 flex-1 truncate">{call?.summary?.slice(0, 200)}</span>
-        {result && <span className={`flex-none ${result.status === "error" ? "font-[650] text-diff-removed" : ""}`}>{STATUS_WORD[result.status]}</span>}
-      </summary>
-      <div className="flex flex-col gap-[6px]">
-        {call?.summary && <pre className={BLOCK}>{call.summary}</pre>}
-        {result?.output && <pre className={BLOCK}>{result.output}</pre>}
-      </div>
-    </details>
-  );
 }
 
 const muted = (text: string): ReactNode => <p className="break-words text-[13px] text-txt-secondary">{text}</p>;

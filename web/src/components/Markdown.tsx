@@ -76,19 +76,26 @@ function tableHeader(line: string, next: string): string[] | null {
   return header.length === delimiter.length ? header : null;
 }
 
-function CodeBlock({ info, code }: { info: string; code: string }): ReactElement {
+// Copies the whole value, which may be more than what is on screen. It only writes the clipboard.
+export function CopyButton({ label, value }: { label: string; value: string }): ReactElement {
   const [copied, setCopied] = useState<boolean | null>(null);
   const copy = async (): Promise<void> => {
-    setCopied(await copyText(code).catch(() => false));
+    setCopied(await copyText(value).catch(() => false));
     setTimeout(() => setCopied(null), 1500);
   };
+  return (
+    <button type="button" aria-label={label} onClick={() => void copy()} className="min-h-[24px] flex-none rounded-sm px-[6px]">
+      <span aria-live="polite">{copied === null ? "Copy" : copied ? "Copied" : "Copy failed"}</span>
+    </button>
+  );
+}
+
+function CodeBlock({ info, code }: { info: string; code: string }): ReactElement {
   return (
     <div className="rounded-sm bg-soft">
       <div className="flex items-center justify-between gap-[8px] px-[8px] pt-[4px] text-[11px] text-txt-secondary">
         <span className="truncate font-mono">{info.trim().split(/\s/)[0].slice(0, 20)}</span>
-        <button type="button" aria-label="Copy code" onClick={() => void copy()} className="min-h-[24px] flex-none rounded-sm px-[6px]">
-          <span aria-live="polite">{copied === null ? "Copy" : copied ? "Copied" : "Copy failed"}</span>
-        </button>
+        <CopyButton label="Copy code" value={code} />
       </div>
       <pre className="whitespace-pre-wrap px-[8px] pb-[8px] font-mono text-[11px]">{code}</pre>
     </div>

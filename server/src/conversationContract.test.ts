@@ -303,3 +303,33 @@ describe("incomplete history", () => {
     }
   });
 });
+
+describe("tool fields", () => {
+  const call = { ...envelope, kind: "tool_call", callId: "t", name: "Edit" };
+  const result = { ...envelope, kind: "tool_result", callId: "t", status: "success" };
+  const change = { path: "a.ts", change: "modify" };
+
+  it("keeps the tool category, the exit code and the file changes", () => {
+    const events = [
+      { ...call, tool: "edit" },
+      { ...result, exitCode: -9, changes: [{ ...change, diff: "@@\n+a", binary: false }] },
+    ];
+    for (const event of events) expect(parsedEvent(event)).toEqual(event);
+  });
+
+  it("reads an unknown category and kind of change as unknown", () => {
+    expect(parsedEvent({ ...call, tool: "browse" })).toMatchObject({ tool: "unknown" });
+    expect(parsedEvent({ ...result, changes: [{ path: "a.ts", change: "rename" }] })).toMatchObject({
+      changes: [{ change: "unknown" }],
+    });
+  });
+
+  it("rejects a long path, too many changes and a fractional exit code", () => {
+    const changes = (size: number) => Array(size).fill(change);
+    expect(code(eventWith({ ...result, changes: changes(50) }))).toBe("ok");
+    expect(code(eventWith({ ...result, changes: changes(51) }))).toBe("invalid-payload");
+    expect(code(eventWith({ ...result, changes: [{ ...change, path: "a".repeat(1024) }] }))).toBe("ok");
+    expect(code(eventWith({ ...result, changes: [{ ...change, path: "a".repeat(1025) }] }))).toBe("invalid-payload");
+    expect(code(eventWith({ ...result, exitCode: 1.5 }))).toBe("invalid-payload");
+  });
+});
