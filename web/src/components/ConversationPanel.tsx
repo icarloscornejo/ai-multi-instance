@@ -2,37 +2,11 @@ import type { ReactNode } from "react";
 import { conversationStore, useConversation, type ConversationState } from "../conversationStore";
 import { conversationView, type ConversationNotice } from "../conversationView";
 import { useThreadScroll } from "../hooks/useThreadScroll";
-import type { ConversationEvent } from "../types";
+import type { ConversationIdentity } from "../types";
+import { Thread } from "./ConversationThread";
 import { Button } from "./primitives";
 
-const muted = (text: string): ReactNode => <p className="truncate text-[13px] text-txt-secondary">{text}</p>;
-
-// Plain text on purpose: the thread's real rendering replaces this.
-function Entry({ event }: { event: ConversationEvent }): ReactNode {
-  switch (event.kind) {
-    case "message":
-      return (
-        <div>
-          <p className="text-[12px] font-[650] text-txt-secondary">{event.role === "user" ? "You" : "Agent"}</p>
-          <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.55] text-txt-primary">{event.text}</p>
-        </div>
-      );
-    case "tool_call":
-      return muted(event.name);
-    case "tool_result":
-      return muted(`Result: ${event.status}`);
-    case "approval":
-      return muted(event.summary);
-    case "question":
-      return muted(event.prompt);
-    case "error":
-      return muted(event.message);
-    case "unsupported":
-      return muted("Unsupported content");
-    case "status":
-      return null;
-  }
-}
+const AGENTS: Record<ConversationIdentity["provider"], string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", custom: "Agent" };
 
 // The pressed button goes away: the focus stays on what held it.
 const keepFocus = (button: HTMLElement, role: "log" | "tabpanel"): void =>
@@ -147,12 +121,10 @@ export function ConversationPanel({ instanceId, onOpenTerminal }: { instanceId: 
           className="relative h-full overflow-auto p-[20px] [overflow-anchor:none]"
         >
           <div ref={content} className="mx-auto flex max-w-[820px] flex-col gap-[16px]">
+            {/* Headings inside a message are h3: this keeps the page's outline in order. */}
+            <h2 className="sr-only">Messages</h2>
             <History state={state} instanceId={instanceId} />
-            {state.events.map((event) => (
-              <div key={event.kind === "message" ? (event.itemId ?? event.eventId) : event.eventId} data-item="" className="empty:hidden">
-                <Entry event={event} />
-              </div>
-            ))}
+            <Thread events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} />
           </div>
         </div>
         {!atEnd && (

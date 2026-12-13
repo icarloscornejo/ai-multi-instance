@@ -1,0 +1,117 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { Markdown } from "./Markdown";
+
+const markdown = (source: string): string => renderToStaticMarkup(<Markdown source={source} />);
+// The text of every code block, as the browser would show it.
+const codeBlocks = (html: string): string[] =>
+  [...html.matchAll(/<pre[^>]*>(.*?)<\/pre>/gs)].map(([, body]) => body.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"));
+const count = (html: string, tag: string): number => html.split(`<${tag}`).length - 1;
+
+describe("fenced code", () => {
+  it("keeps the whitespace of the block and offers to copy it", () => {
+    const html: string = markdown("```ts\n  const a = 1;\n\n\treturn a;\n```\nafter");
+    expect(codeBlocks(html)).toEqual(["  const a = 1;\n\n\treturn a;"]);
+    expect(html).toContain('aria-label="Copy code"');
+    expect(html).toContain(">ts<");
+    expect(html).toContain("<p>after</p>");
+  });
+
+  it("closes only on the same character, at least as long, alone on its line", () => {
+    expect(codeBlocks(markdown("````md\n```js\ncode\n```\n````"))).toEqual(["```js\ncode\n```"]);
+    expect(codeBlocks(markdown("~~~\n```\n~~~"))).toEqual(["```"]);
+    expect(codeBlocks(markdown("```\n```js\nstill code\n```   "))).toEqual(["```js\nstill code"]);
+  });
+
+  it("strips the indent of a fence inside a list", () => {
+    expect(codeBlocks(markdown("- item\n    ```sh\n    ls\n      -l\n    ```"))).toEqual(["ls\n  -l"]);
+  });
+
+  it("runs an unclosed fence to the end, as while streaming", () => {
+    expect(codeBlocks(markdown("```py\nprint(1)"))).toEqual(["print(1)"]);
+  });
+
+  it("does not take inline triple backticks for a fence", () => {
+    expect(markdown("```not a block``` here\nnext")).not.toContain("<pre");
+  });
+});
+
+describe("ordered lists", () => {
+  it("goes on counting after a block between the items", () => {
+    const html: string = markdown("1. a\n```\nx\n```\n2. b");
+    expect(html).toContain('<ol start="2"');
+    expect(html).not.toContain('start="1"');
+  });
+});
+
+describe("tables", () => {
+  it("renders cells with inline markdown and keeps an escaped pipe", () => {
+    const html: string = markdown("| Name | Note |\n|:-----|-----:|\n| `a` | x \\| y |\n\nafter");
+    expect(count(html, "th>") + count(html, "th ")).toBe(2);
+    expect(count(html, "td")).toBe(2);
+    expect(html).toContain("x | y");
+    expect(html).toContain("<code");
+    expect(html).toContain("<p>after</p>");
+    expect(html).toMatch(/<div[^>]*overflow-x-auto[^>]*tabindex="0"|<div[^>]*tabindex="0"[^>]*overflow-x-auto/);
+    expect(html).toContain("[overflow-wrap:normal]");
+  });
+
+  it("pads short rows and keeps the extra cells of long ones", () => {
+    const html: string = markdown("a|b\n-|-\nonly|");
+    expect(count(html, "p>")).toBe(0);
+    const long: string = markdown("a|b\n-|-\n1|2|3|4");
+    expect(long).toContain("2 | 3 | 4");
+  });
+
+  it("leaves pipes without a delimiter row as text", () => {
+    expect(markdown("a | b\nc | d")).not.toContain("<table");
+    expect(markdown("a | b\n---")).not.toContain("<table");
+  });
+
+  it("ends a table where a fence opens, and keeps an escaped pipe that ends a row", () => {
+    expect(codeBlocks(markdown("a|b\n-|-\n1|2\n```sh |\nls\n```\nafter"))).toEqual(["ls"]);
+    expect(markdown("| a | b \\|\n|-|-|\n| 1 | x \\|")).not.toContain("\\");
+    expect(count(markdown("a|b\n-|-\n```x``` | y"), "td")).toBe(2);
+  });
+
+  it("caps columns and rows without hiding text", () => {
+    const wide: string = markdown(`${"h|".repeat(33)}\n${"-|".repeat(33)}\n${"c|".repeat(33)}`);
+    expect(wide).not.toContain("<table");
+    const tall: string = markdown(["a|b", "-|-", ...Array.from({ length: 300 }, (_, row) => `r${row}|v`)].join("\n"));
+    expect(count(tall, "tr>")).toBe(201);
+    expect(tall).toContain("r299|v");
+  });
+});
+
+describe("hostile input", () => {
+  it("never builds elements, images or unsafe links out of it, in text or tables", () => {
+    const attack: string = '<script>alert(1)</script> <svg onload=alert(1)> <img src=https://evil.test/x.png> ![i](https://evil.test/y.png) [j](javascript:alert(1)) [d](data:text/html,x)';
+    for (const source of [attack, `a|b\n-|-\n${attack}|x`, `\`\`\`<img src=x>\n${attack}\n\`\`\``, `## ${attack}`]) {
+      expect(markdown(source)).not.toMatch(/<(script|svg|img|a)[ >]/);
+    }
+  });
+
+  it("stays fast and bounded at the contract's text limit", () => {
+    const limit: number = 64 * 1024;
+    const sources: string[] = [
+      "*".repeat(limit),
+      "_".repeat(limit),
+      "`".repeat(limit),
+      "~".repeat(limit),
+      "|".repeat(limit),
+      `\`\`\`${"a".repeat(limit - 4)}\``,
+      `a|b\n-|-\n${"|".repeat(limit - 8)}`,
+      `a|b\n${"-".repeat(limit - 8)} x`,
+      `${" ".repeat(limit / 2)}\`\`\`${" ".repeat(limit / 2)}`,
+      `${"h|".repeat(32)}\n${"-|".repeat(32)}\n${"c|\n".repeat(20_000)}`,
+      // Many tables, each under the caps of one.
+      `${"|".repeat(33)}\n${"-|".repeat(32)}\n${"|\n".repeat(200)}`.repeat(130),
+    ];
+    for (const source of sources) {
+      const started: number = Date.now();
+      const html: string = markdown(source);
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(count(html, "td")).toBeLessThanOrEqual(200 * 32);
+    }
+  });
+});
