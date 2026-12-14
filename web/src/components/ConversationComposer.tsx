@@ -1,10 +1,12 @@
 // The send box of the Conversation view. Every send is confirmed: nothing can tell whether the
-// terminal holds a draft or a menu. The message shows in the thread only once the transcript has it.
-// Stop is one press: it says requested until the agent itself says it was interrupted.
+// terminal holds a draft or a menu. A confirmed message shows in the thread at once, marked until the
+// transcript has it. Stop is one press: it says requested until the agent says it was interrupted.
 import { useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
+import { conversationOutbox, useOutbox } from "../conversationOutbox";
 import { sensitiveActionsAllowed, type ConversationState } from "../conversationStore";
-import { sendBlocked, sendResult, stopResult, type SendResult } from "../conversationView";
+import { sendBlocked, sendResult, sendsOnEnter, stopResult, type SendResult } from "../conversationView";
+import { useMediaQuery } from "../hooks/useIsMobile";
 import { inputClassName } from "../ui";
 import type { WaitEvidence } from "../types";
 import { Button } from "./primitives";
@@ -22,6 +24,8 @@ interface ComposerProps {
   // True while SendRefusal shows one, which has its own Open Terminal.
   refused: boolean;
   onResult: (refusal: Refusal | undefined) => void;
+  // A message was just put in the thread.
+  onSent: () => void;
 }
 
 export type Refusal = Extract<SendResult, { sent: false }>;
@@ -48,22 +52,44 @@ export function SendRefusal({ refusal, onOpenTerminal }: { refusal?: Refusal; on
 }
 
 // Keyed by conversation, so a draft never goes to another session.
-export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerminal, refused, onResult }: ComposerProps): ReactNode {
-  const [text, setText] = useState("");
-  const [step, setStep] = useState<"writing" | "confirming" | "sending">("writing");
+export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerminal, refused, onResult, onSent }: ComposerProps): ReactNode {
+  const conversationKey: string = state.identity!.conversationKey;
+  // Outside the component, so it is still there after another view, tab or session.
+  const { draft: text, sent } = useOutbox(conversationKey);
+  const [confirming, setConfirming] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const touch: boolean = useMediaQuery("(pointer: coarse)");
   const blocked: string | undefined = sendBlocked(state, wait);
+  // The request can outlive its message: the transcript may have it before the answer arrives.
+  const [posting, setPosting] = useState(false);
+  const inFlight: boolean = posting || sent.some((each) => each.phase === "sending");
+  const sendOff: boolean = blocked !== undefined || inFlight || text.trim() === "";
+
+  const askToSend = (): void => {
+    onResult(undefined);
+    setConfirming(true);
+  };
 
   const send = async (): Promise<void> => {
-    setStep("sending");
-    const answer: unknown = await api
-      .sendConversationMessage(instanceId, { actionId: newActionId(), conversationKey: state.identity!.conversationKey, text })
-      .catch(() => undefined);
-    const result: SendResult = sendResult(answer);
-    if (result.sent) setText("");
-    else onResult(result);
-    setStep("writing");
+    const actionId: string = newActionId();
+    const since: string | undefined = state.events.reduce<string | undefined>(
+      (newest, { timestamp }) => (newest === undefined || Date.parse(timestamp) > Date.parse(newest) ? timestamp : newest),
+      undefined,
+    );
+    conversationOutbox.add(conversationKey, { actionId, text, since });
+    setConfirming(false);
+    onSent();
     box.current?.focus();
+    setPosting(true);
+    const answer: unknown = await api.sendConversationMessage(instanceId, { actionId, conversationKey, text }).catch(() => undefined);
+    setPosting(false);
+    const result: SendResult = sendResult(answer);
+    if (result.sent) return conversationOutbox.answered(conversationKey, actionId, "sent");
+    if (result.refused) conversationOutbox.refused(conversationKey, actionId, text);
+    // Already in the transcript: there is nothing left to warn about.
+    else if (!conversationOutbox.get(conversationKey).sent.some((each) => each.actionId === actionId)) return;
+    else conversationOutbox.answered(conversationKey, actionId, "uncertain");
+    onResult(result);
   };
 
   // The stop asked for in this view. It stays with its turn, so the next one can be stopped.
@@ -107,19 +133,19 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
         {phase === "requested" && "Stop requested…"}
         {phase === "confirmed" && "Stop confirmed. Your last prompt may be back in the terminal input."}
       </div>
-      {step === "confirming" ? (
+      {confirming ? (
         <div role="group" aria-label="Confirm sending" className={note}>
           <span className="min-w-0 flex-[1_1_240px]">
             MI cannot see a draft or a menu in the terminal. Anything already typed there is sent along.
           </span>
-          <Button variant="primary" disabled={blocked !== undefined} onClick={() => void send()}>
+          <Button variant="primary" disabled={sendOff} onClick={() => void send()}>
             Send now
           </Button>
           {/* Focused, so a second Enter never confirms. */}
           <Button
             autoFocus
             onClick={() => {
-              setStep("writing");
+              setConfirming(false);
               box.current?.focus();
             }}
           >
@@ -135,21 +161,22 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
           placeholder="Message Claude…"
           rows={2}
           value={text}
-          readOnly={step !== "writing"}
+          readOnly={confirming}
           onChange={(event) => {
-            setText(event.target.value);
+            conversationOutbox.setDraft(conversationKey, event.target.value);
             onResult(undefined);
+          }}
+          onKeyDown={(event) => {
+            const { key, shiftKey, ctrlKey, metaKey, altKey, keyCode } = event;
+            const { isComposing } = event.nativeEvent;
+            if (!sendsOnEnter({ key, shiftKey, ctrlKey, metaKey, altKey, keyCode, isComposing }, touch)) return;
+            // Never a new line, also while Send is off.
+            event.preventDefault();
+            if (!sendOff && !confirming) askToSend();
           }}
           className={`${inputClassName} max-h-[160px] min-w-0 flex-1 resize-none [field-sizing:content] pointer-coarse:text-[16px]`}
         />
-        <Button
-          variant="primary"
-          disabled={blocked !== undefined || step !== "writing" || text.trim() === ""}
-          onClick={() => {
-            onResult(undefined);
-            setStep("confirming");
-          }}
-        >
+        <Button variant="primary" disabled={sendOff || confirming} onClick={askToSend}>
           Send
         </Button>
         {stoppable && (

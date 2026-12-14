@@ -5,6 +5,7 @@ import { parseConversationMessage } from "../../server/src/conversationContract"
 import { CONVERSATION_DISABLED } from "../../server/src/conversationFlags";
 import { addEvent } from "../../server/src/conversationReducer";
 import { api } from "./api";
+import { conversationOutbox } from "./conversationOutbox";
 import { retryDelayMs } from "./retry";
 import type {
   ConversationCapabilities,
@@ -247,8 +248,10 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
         return;
       }
       set({ ...state, error: message.error });
+    } else if (message.type === "receipt") {
+      conversationOutbox.receipt(message);
     }
-    // Receipts belong to sending, pages only come over HTTP.
+    // Pages only come over HTTP.
   };
 
   function connect(): void {

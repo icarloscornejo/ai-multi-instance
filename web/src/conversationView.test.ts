@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CONVERSATION_CAPABILITY_NAMES, type ConversationCapabilities } from "../../server/src/conversationContract";
 import type { ConversationState } from "./conversationStore";
-import { canCompose, conversationView, sendBlocked, sendResult, stopResult, type ConversationView } from "./conversationView";
+import { canCompose, conversationView, sendBlocked, sendResult, sendsOnEnter, stopResult, type ConversationView } from "./conversationView";
 
 const capabilities = (over: Partial<ConversationCapabilities> = {}): ConversationCapabilities => ({
   ...(Object.fromEntries(CONVERSATION_CAPABILITY_NAMES.map((name) => [name, { support: "supported" }])) as ConversationCapabilities),
@@ -152,10 +152,11 @@ describe("sending", () => {
     ...(error && { error }),
   });
 
-  it("clears the box only for a dispatched message", () => {
+  it("says refused only when the server says nothing was typed", () => {
     expect(sendResult(receipt("dispatched"))).toEqual({ sent: true });
     expect(sendResult(receipt("failed", { code: "busy", message: "The agent is busy.", retryable: true }))).toEqual({
       sent: false,
+      refused: true,
       title: "Not sent",
       detail: "The agent is busy.",
     });
@@ -174,11 +175,50 @@ describe("sending", () => {
     expect(stopResult(receipt("confirmed"))).toBeUndefined();
     expect(stopResult(receipt("failed", { code: "stop-not-running", message: "Nothing was running.", retryable: true }))).toEqual({
       sent: false,
+      refused: true,
       title: "Not stopped",
       detail: "Nothing was running.",
     });
     for (const answer of [receipt("uncertain"), receipt("dispatched"), undefined]) {
-      expect(stopResult(answer)).toEqual({ sent: false, title: "MI could not confirm the stop", detail: "Check the terminal." });
+      expect(stopResult(answer)).toEqual({ sent: false, refused: false, title: "MI could not confirm the stop", detail: "Check the terminal." });
     }
   });
+});
+
+describe("sendsOnEnter", () => {
+  const press = (over: object = {}) => ({
+    key: "Enter",
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    isComposing: false,
+    keyCode: 13,
+    ...over,
+  });
+
+  it("is a plain Enter on a keyboard", () => {
+    expect(sendsOnEnter(press(), false)).toBe(true);
+  });
+
+  it.each([
+    ["Shift", { shiftKey: true }],
+    ["Ctrl", { ctrlKey: true }],
+    ["Cmd", { metaKey: true }],
+    ["Alt", { altKey: true }],
+    ["an IME composition", { isComposing: true }],
+    ["the Enter that ends a composition in Safari", { keyCode: 229 }],
+    ["another key", { key: "a" }],
+  ])("is not with %s", (_name, over) => {
+    expect(sendsOnEnter(press(over), false)).toBe(false);
+  });
+
+  it("is never on a touch screen, where Send sends", () => {
+    expect(sendsOnEnter(press(), true)).toBe(false);
+  });
+});
+
+it("shows the thread, not the empty notice, while a message is on its way", () => {
+  expect(conversationView({ ...loaded, events: [] }, () => "10:00", undefined, true)).toEqual({ thread: true });
+  expect(conversationView({ ...loaded, events: [], error: failed }, () => "10:00", undefined, true).thread).toBe(true);
 });

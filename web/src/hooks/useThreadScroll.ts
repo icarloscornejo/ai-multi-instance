@@ -16,6 +16,7 @@ export interface ThreadScroll {
   atEnd: boolean;
   onScroll: () => void;
   toEnd: () => void;
+  follow: () => void;
 }
 
 export function useThreadScroll(instanceId: string, generation: number, onNearTop: () => void): ThreadScroll {
@@ -86,5 +87,12 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
     box.focus();
   };
 
-  return { scroller, content, atEnd, onScroll, toEnd };
+  // What is added next is scrolled to, and the focus stays where it is.
+  const follow = (): void => {
+    following.current = true;
+    setAtEnd(true);
+    positions.delete(instanceId);
+  };
+
+  return { scroller, content, atEnd, onScroll, toEnd, follow };
 }

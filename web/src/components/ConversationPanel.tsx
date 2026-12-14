@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { CONVERSATION_DISABLED } from "../../../server/src/conversationFlags";
+import { conversationOutbox, useOutbox, type Outgoing } from "../conversationOutbox";
 import { conversationStore, useConversation, type ConversationState } from "../conversationStore";
 import { canCompose, clockTime, conversationView, type ConversationNotice } from "../conversationView";
 import { ConversationComposer, SendRefusal, type Refusal } from "./ConversationComposer";
@@ -9,6 +10,12 @@ import { Thread } from "./ConversationThread";
 import { Button } from "./primitives";
 
 const AGENTS: Record<ConversationIdentity["provider"], string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", custom: "Agent" };
+
+const DELIVERY: Record<Outgoing["phase"], string> = {
+  sending: "Sending…",
+  sent: "Sent, not yet in the transcript",
+  uncertain: "Not confirmed. MI will not send it again: check the terminal.",
+};
 
 // The pressed button goes away: the focus stays on what held it.
 const keepFocus = (button: HTMLElement, role: "log" | "tabpanel"): void =>
@@ -130,11 +137,15 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
     onOpenTerminal();
     // The callbacks are new on every render and are not what this waits for.
   }, [errorCode, instanceId]);
-  const { thread, notice } = conversationView(state, clockTime, wait);
+  const conversationKey: string = state.identity?.conversationKey ?? "";
+  const { sent } = useOutbox(conversationKey);
+  // Before paint, so a message and the event that replaces it are never both on screen.
+  useLayoutEffect(() => conversationOutbox.reconcile(conversationKey, state.events), [conversationKey, state.events, sent]);
+  const { thread, notice } = conversationView(state, clockTime, wait, sent.length > 0);
   // With its instance: the panel is not remounted for another one.
   const [refused, setRefused] = useState<{ instanceId: string; result: Refusal }>();
   const refusal: Refusal | undefined = refused?.instanceId === instanceId ? refused.result : undefined;
-  const { scroller, content, atEnd, onScroll, toEnd } = useThreadScroll(instanceId, state.generation, () => {
+  const { scroller, content, atEnd, onScroll, toEnd, follow } = useThreadScroll(instanceId, state.generation, () => {
     if (!state.pageFailed) void store.loadOlder();
   });
   return (
@@ -154,6 +165,18 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
             <h2 className="sr-only">Messages</h2>
             <History state={state} instanceId={instanceId} />
             <Thread events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} />
+            {sent.map((message) => (
+              <article
+                key={message.actionId}
+                aria-label="You"
+                className="max-w-[85%] self-end rounded-lg border border-dashed border-line2 bg-panel3 px-[14px] py-[8px] text-[15px] leading-[1.55] text-txt-primary"
+              >
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
+                <p className={`text-[12px] ${message.phase === "uncertain" ? "text-status-warn" : "text-txt-secondary"}`}>
+                  {DELIVERY[message.phase]}
+                </p>
+              </article>
+            ))}
           </div>
         </div>
         {!atEnd && (
@@ -181,6 +204,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
           onOpenTerminal={onOpenTerminal}
           refused={refusal !== undefined}
           onResult={(result) => setRefused(result && { instanceId, result })}
+          onSent={follow}
         />
       )}
     </div>

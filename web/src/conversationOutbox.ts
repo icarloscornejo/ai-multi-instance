@@ -1,0 +1,104 @@
+// What the person wrote, per conversation: the draft, and the messages sent but not yet in the
+// transcript. In memory only, so a reload forgets both. Nothing here ever sends.
+// shortcut: never evicted, evict with the conversation stores when that weighs.
+import { useSyncExternalStore } from "react";
+import type { ConversationEvent, ConversationReceipt } from "../../server/src/conversationContract";
+
+export interface Outgoing {
+  actionId: string;
+  text: string;
+  // The newest event the view had at send time, by the server's clock: older ones are not this one.
+  since?: string;
+  phase: "sending" | "sent" | "uncertain";
+}
+
+export interface Box {
+  draft: string;
+  sent: Outgoing[];
+}
+
+const EMPTY: Box = { draft: "", sent: [] };
+// An answer only moves a message forward.
+const RANK: Record<Outgoing["phase"], number> = { sending: 0, sent: 1, uncertain: 2 };
+
+export function createOutbox() {
+  const boxes = new Map<string, Box>();
+  // Events that already stand for a message: one replaces at most one.
+  const used = new Set<string>();
+  const listeners = new Set<() => void>();
+
+  const get = (key: string): Box => boxes.get(key) ?? EMPTY;
+  const set = (key: string, box: Box): void => {
+    boxes.set(key, box);
+    for (const listener of listeners) listener();
+  };
+  const advance = (key: string, actionId: string, phase: Outgoing["phase"]): void => {
+    const box: Box = get(key);
+    if (!box.sent.some((each) => each.actionId === actionId && RANK[phase] > RANK[each.phase])) return;
+    set(key, { ...box, sent: box.sent.map((each) => (each.actionId === actionId ? { ...each, phase } : each)) });
+  };
+  const without = (box: Box, actionId: string): Outgoing[] => box.sent.filter((each) => each.actionId !== actionId);
+
+  return {
+    get,
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    setDraft(key: string, draft: string): void {
+      set(key, { ...get(key), draft });
+    },
+    add(key: string, message: Omit<Outgoing, "phase">): void {
+      set(key, { draft: "", sent: [...get(key).sent, { ...message, phase: "sending" }] });
+    },
+    answered: advance,
+    // Nothing was typed: the text goes back, in front of anything written since.
+    refused(key: string, actionId: string, text: string): void {
+      const box: Box = get(key);
+      set(key, { draft: box.draft === "" ? text : `${text}\n${box.draft}`, sent: without(box, actionId) });
+    },
+    // Every view of the instance hears every receipt: an id not held here is another one's.
+    receipt({ actionId, state, eventId }: Pick<ConversationReceipt, "actionId" | "state" | "eventId">): void {
+      for (const [key, box] of boxes) {
+        if (!box.sent.some((each) => each.actionId === actionId)) continue;
+        if (state === "confirmed") {
+          if (eventId !== undefined) used.add(eventId);
+          set(key, { ...box, sent: without(box, actionId) });
+        } else if (state === "dispatched") advance(key, actionId, "sent");
+        else if (state === "uncertain") advance(key, actionId, "uncertain");
+      }
+    },
+    // Drops each message the transcript now has, oldest first. An unconfirmed one may never have
+    // been typed, so an identical resend gets the event before it.
+    reconcile(key: string, events: readonly ConversationEvent[]): void {
+      const box: Box = get(key);
+      if (box.sent.length === 0) return;
+      const found = new Set<string>();
+      const inOrder: Outgoing[] = [...box.sent].sort((a, b) => Number(a.phase === "uncertain") - Number(b.phase === "uncertain"));
+      for (const { actionId, text, since } of inOrder) {
+        const match: ConversationEvent | undefined = events.find(
+          (event) =>
+            event.kind === "message" &&
+            event.role === "user" &&
+            event.agentId === undefined &&
+            !used.has(event.eventId) &&
+            event.text.trim() === text.trim() &&
+            (since === undefined || Date.parse(event.timestamp) > Date.parse(since)),
+        );
+        if (match === undefined) continue;
+        used.add(match.eventId);
+        found.add(actionId);
+      }
+      if (found.size > 0) set(key, { ...box, sent: box.sent.filter((each) => !found.has(each.actionId)) });
+    },
+  };
+}
+
+export type Outbox = ReturnType<typeof createOutbox>;
+
+export const conversationOutbox: Outbox = createOutbox();
+
+export function useOutbox(conversationKey: string): Box {
+  const read = (): Box => conversationOutbox.get(conversationKey);
+  return useSyncExternalStore(conversationOutbox.subscribe, read, read);
+}

@@ -18,7 +18,25 @@ export function sendBlocked(state: ConversationState, wait: WaitEvidence | undef
   return undefined;
 }
 
-export type SendResult = { sent: true } | { sent: false; title: string; detail: string };
+interface KeyPress {
+  key: string;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  isComposing: boolean;
+  keyCode: number;
+}
+
+// On a keyboard a plain Enter is Send; on a touch screen it is a new line. 229: Safari sends the
+// Enter that ends an IME composition after the composition is over.
+export function sendsOnEnter(press: KeyPress, touch: boolean): boolean {
+  if (touch || press.key !== "Enter" || press.isComposing || press.keyCode === 229) return false;
+  return !press.shiftKey && !press.ctrlKey && !press.metaKey && !press.altKey;
+}
+
+// `refused`: the server said nothing was done.
+export type SendResult = { sent: true } | { sent: false; refused: boolean; title: string; detail: string };
 
 // `answer` is the body of the reply, undefined when none came.
 export function sendResult(answer: unknown): SendResult {
@@ -27,7 +45,8 @@ export function sendResult(answer: unknown): SendResult {
   if (state === "dispatched" || state === "confirmed") return { sent: true };
   const detail: string = (parsed.ok && parsed.value.error?.message) || "Check the terminal before sending it again.";
   // Only the server can say nothing was typed.
-  return { sent: false, title: state === "failed" ? "Not sent" : "It may have been sent", detail };
+  const refused: boolean = state === "failed";
+  return { sent: false, refused, title: refused ? "Not sent" : "It may have been sent", detail };
 }
 
 // Undefined once the agent said it stopped; anything less is shown, with the way to the terminal.
@@ -36,7 +55,8 @@ export function stopResult(answer: unknown): Extract<SendResult, { sent: false }
   const state: string | undefined = parsed.ok ? parsed.value.state : undefined;
   if (state === "confirmed") return undefined;
   const detail: string = (parsed.ok && parsed.value.error?.message) || "Check the terminal.";
-  return { sent: false, title: state === "failed" ? "Not stopped" : "MI could not confirm the stop", detail };
+  const refused: boolean = state === "failed";
+  return { sent: false, refused, title: refused ? "Not stopped" : "MI could not confirm the stop", detail };
 }
 
 export interface ConversationNotice {
@@ -85,8 +105,10 @@ export function conversationView(
   state: ConversationState,
   formatTime: (iso: string) => string = clockTime,
   wait?: WaitEvidence,
+  // A sent message is waiting for the transcript: there is a thread to show.
+  pending: boolean = false,
 ): ConversationView {
-  const view: ConversationView = storeView(state, formatTime);
+  const view: ConversationView = storeView(state, formatTime, pending);
   if (wait === undefined) return view;
   return {
     thread: view.thread,
@@ -94,7 +116,7 @@ export function conversationView(
   };
 }
 
-function storeView(state: ConversationState, formatTime: (iso: string) => string): ConversationView {
+function storeView(state: ConversationState, formatTime: (iso: string) => string, pending: boolean): ConversationView {
   const { identity, capabilities, connection, stale, error, events, before } = state;
   const read = capabilities?.read;
   if (read !== undefined && read.support !== "supported") {
@@ -109,7 +131,8 @@ function storeView(state: ConversationState, formatTime: (iso: string) => string
   }
   if (stale) return { thread: true, notice: staleNotice(state, formatTime) };
   // Status events draw nothing. A cursor means there is history to ask for.
-  const empty: boolean = before === null && !state.incomplete && events.every((event) => event.kind === "status");
+  const empty: boolean =
+    !pending && before === null && !state.incomplete && events.every((event) => event.kind === "status");
   if (error !== undefined) {
     return { thread: !empty, notice: { title: NOT_LOADED, detail: error.message, warn: true, retry: true, terminal: true } };
   }

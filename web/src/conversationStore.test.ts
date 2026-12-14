@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { conversationOutbox } from "./conversationOutbox";
 import { conversationStore, createConversationStore, sensitiveActionsAllowed, watchWake,type ConversationIo, type ConversationSocket, type ConversationStore } from "./conversationStore";
 
 const AT = "2026-03-02T12:00:00.000Z";
@@ -165,10 +166,16 @@ describe("snapshot and deltas", () => {
     expect(store.getState().identity?.instanceId).toBe("a");
   });
 
-  it("holds an error message and ignores receipts and unreadable frames", () => {
+  it("hands a receipt to the outbox", () => {
+    const { socket } = opened();
+    conversationOutbox.add("k-a", { actionId: "action-store-1", text: "go" });
+    socket().send({ schemaVersion: 1, type: "receipt", actionId: "action-store-1", state: "confirmed", eventId: "e9" });
+    expect(conversationOutbox.get("k-a").sent).toEqual([]);
+  });
+
+  it("holds an error message and ignores unreadable frames", () => {
     const { store, sockets, socket } = opened();
     socket().send("not json");
-    socket().send({ schemaVersion: 1, type: "receipt", actionId: "act", state: "pending" });
     socket().send({ schemaVersion: 1, type: "error", error: { code: "source-missing", message: "No transcript", retryable: true } });
     expect(store.getState().error?.code).toBe("source-missing");
     expect(texts(store)).toEqual(["one"]);

@@ -206,6 +206,8 @@ export function App() {
   };
   const terminalHandlesRef = useRef<Map<string, TerminalViewHandle>>(new Map());
   const { keyboardOpen, height: visualViewportHeight } = useVisualViewport();
+  // A phone held sideways is wider than the mobile breakpoint and has a keyboard all the same.
+  const touchScreen: boolean = useMediaQuery("(pointer: coarse)");
   // The panel's child while its Terminal tab is up.
   const [panelTerminalId, setPanelTerminalId] = useState<string | null>(null);
   // A child shown in the side panel over the current screen. Everything keys on panelChild, so
@@ -1078,7 +1080,7 @@ export function App() {
       // in index.html), but iOS Safari never shrinks dvh for the keyboard; pinning to the
       // measured visualViewport height covers that case without needing a fixed/offset
       // MobileKeyBar or any manual padding math.
-      style={isMobile && keyboardOpen ? { height: `${visualViewportHeight}px` } : undefined}
+      style={(isMobile || touchScreen) && keyboardOpen ? { height: `${visualViewportHeight}px` } : undefined}
     >
       {updateRequired && (
         <RequiredUpdateBanner
@@ -1284,7 +1286,11 @@ export function App() {
                 "data-session-panel": "",
               })}
               // iOS does not shrink the layout viewport for the keyboard, see the root's height.
-              style={panelChild !== undefined && isMobile && keyboardOpen ? { bottom: "auto", height: `${visualViewportHeight}px` } : undefined}
+              style={
+                panelChild !== undefined && (isMobile || touchScreen) && keyboardOpen
+                  ? { bottom: "auto", height: `${visualViewportHeight}px` }
+                  : undefined
+              }
               className={
                 panelChild !== undefined
                   ? `fixed bottom-0 right-0 top-0 z-40 flex min-w-0 flex-col bg-terminal shadow-modal ${
