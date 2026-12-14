@@ -12,6 +12,7 @@ import { createConversationCounters } from "./conversationCounters";
 import { conversationFlags } from "./conversationFlags";
 import { createConversationHistory, defaultHistoryDeps, historyError } from "./conversationHistory";
 import type { IdentityResolution } from "./conversationIdentity";
+import { createReceiptStore, type ReceiptStore } from "./conversationReceipts";
 import {
   createConversationHub,
   createConversationUpgrade,
@@ -46,6 +47,7 @@ let closedStreams: number;
 let tickMs: number;
 // The stored conversation flags, undefined for the defaults.
 let flags: unknown;
+let receipts: ReceiptStore;
 
 const line = (uuid: string, text: string): string =>
   `${JSON.stringify({ type: "user", uuid, timestamp: "2026-12-14T10:00:00.000Z", message: { content: text } })}\n`;
@@ -64,6 +66,8 @@ beforeEach(() => {
   closedStreams = 0;
   tickMs = 0;
   flags = undefined;
+  // The transcript lines are stamped 10:00, so the attempts start before them.
+  receipts = createReceiptStore(() => Date.parse("2026-12-14T09:59:00.000Z"));
 });
 
 afterEach(async () => {
@@ -112,6 +116,7 @@ function makeHub(): ConversationHub {
     flags: readFlags,
     now: () => clock,
     tickMs,
+    receipts,
   });
   hubs.push(hub);
   return hub;
@@ -159,6 +164,44 @@ async function join(hub: ConversationHub, socket: FakeSocket = fakeSocket()): Pr
   await hub.tick();
   return socket;
 }
+
+describe("receipts on the live stream", () => {
+  const receiptsOf = (socket: FakeSocket): string[] =>
+    socket.messages.flatMap((message) => (message.type === "receipt" ? [`${message.actionId}:${message.state}`] : []));
+
+  const dispatch = (actionId: string): void => {
+    receipts.start({ actionId, instanceId: "inst", conversationKey: "k1", text: "two" });
+    receipts.finish(actionId, "dispatched");
+  };
+
+  it("tells the views when the transcript records the text, and tells a new view again", async () => {
+    const hub: ConversationHub = makeHub();
+    const socket: FakeSocket = await join(hub);
+    dispatch("action-1");
+    await hub.tick();
+    say("u2", "two");
+    await hub.tick();
+    expect(receiptsOf(socket)).toEqual(["action-1:dispatched", "action-1:confirmed"]);
+    expect(receiptsOf(await join(hub))).toEqual(["action-1:confirmed"]);
+  });
+
+  it("confirms from the snapshot what was recorded while nobody watched", async () => {
+    dispatch("action-1");
+    say("u2", "two");
+    expect(receiptsOf(await join(makeHub()))).toEqual(["action-1:confirmed"]);
+  });
+
+  it("says uncertain when the pane moves to another conversation", async () => {
+    const hub: ConversationHub = makeHub();
+    const socket: FakeSocket = await join(hub);
+    dispatch("action-1");
+    await hub.tick();
+    key = "k2";
+    clock += 10_000;
+    await hub.tick();
+    expect(receiptsOf(socket).at(-1)).toBe("action-1:uncertain");
+  });
+});
 
 describe("the flags on the live stream", () => {
   it("sends a new snapshot when the write flag changes", async () => {

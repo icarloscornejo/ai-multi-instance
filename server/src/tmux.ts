@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { isPromptEmpty } from "./restartCommand";
 
 const execFileAsync = promisify(execFile);
 
@@ -323,6 +324,26 @@ export function assertPasteable(text: string): void {
 const pastedAtBySession = new Map<string, number>();
 export const lastPasteAt = (sessionName: string): number | undefined => pastedAtBySession.get(sessionName);
 
+// Pasted with no Enter pressed: the text may still be in the input, and the next Enter sends both.
+// In memory, so a restart of MI forgets it.
+const unsubmittedSessions = new Set<string>();
+
+// Held until the agent's input reads empty. A screen that cannot be read or told apart keeps it.
+export async function hasUnsubmittedPaste(sessionName: string): Promise<boolean> {
+  if (!unsubmittedSessions.has(sessionName)) return false;
+  try {
+    // Looked up now: a session made again under the same name has new pane ids.
+    const pane: string = await getOriginalPaneId(sessionName);
+    if (!isPromptEmpty(await capturePane(pane, PROMPT_CAPTURE_LINES))) return true;
+  } catch {
+    return true;
+  }
+  unsubmittedSessions.delete(sessionName);
+  return false;
+}
+
+const PROMPT_CAPTURE_LINES = 200;
+
 // Where Enter would not reach the program alone: copy mode (or another mode) takes it for itself,
 // and synchronized panes hand it to every pane of the window.
 export async function isPaneInMode(target: string): Promise<boolean> {
@@ -343,6 +364,7 @@ export async function pasteToSession(
     await runTmux(["set-buffer", "-b", bufferName, "--", text]);
     // Before the paste: a failed one may still have landed.
     pastedAtBySession.set(sessionName, Date.now());
+    unsubmittedSessions.add(sessionName);
     await runTmux(["paste-buffer", "-p", "-d", "-b", bufferName, "-t", target]);
   } catch {
     await runTmux(["delete-buffer", "-b", bufferName]).catch(() => undefined);
@@ -352,6 +374,7 @@ export async function pasteToSession(
   try {
     if (beforeEnter !== undefined && !(await beforeEnter())) return { submitted: false };
     await runTmux(["send-keys", "-t", target, "Enter"]);
+    unsubmittedSessions.delete(sessionName);
     return { submitted: true };
   } catch {
     return { submitted: false };
@@ -360,14 +383,19 @@ export async function pasteToSession(
 
 // Seconds since the newest keystroke of any client attached to the session, null when none.
 export async function clientActivitySeconds(sessionName: string): Promise<number | null> {
+  const newest: number | null = await lastClientInput(sessionName);
+  return newest === null ? null : Math.max(0, Math.floor(Date.now() / 1000) - newest);
+}
+
+// The same keystroke as an epoch second. Paste and send-keys do not move it: only a client does.
+export async function lastClientInput(sessionName: string): Promise<number | null> {
   const output: string = await runTmux(["list-clients", "-t", sessionName, "-F", "#{client_activity}"]);
   const activityEpochs: number[] = output
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => /^\d+$/.test(line))
     .map(Number);
-  if (activityEpochs.length === 0) return null;
-  return Math.max(0, Math.floor(Date.now() / 1000) - Math.max(...activityEpochs));
+  return activityEpochs.length === 0 ? null : Math.max(...activityEpochs);
 }
 
 // Hands a value to the session through tmux's own environment instead of typing it into the

@@ -6,7 +6,7 @@ import { parseAgentStateFile, probePaneAgent, readAgentStateFile, resolveAgentSt
 import { isRestartInProgress } from "./sessionRestart";
 import { withSessionLock } from "./sessionLock";
 import { loadState } from "./store";
-import { getOriginalPaneId, lastPasteAt, pasteToSession } from "./tmux";
+import { getOriginalPaneId, hasUnsubmittedPaste, lastPasteAt, pasteToSession } from "./tmux";
 import type { InstanceRecord } from "./types";
 
 // Messages an orchestrator queues for a child, pasted one at a time when its agent is idle. They
@@ -180,6 +180,8 @@ async function pasteIfIdle(child: InstanceRecord, parent: InstanceRecord, text: 
       // Anyone's paste, not only the queue's: a send from the web leaves the same stale idle.
       const lastPastedMs: number = Math.max(lastDeliveredMs ?? 0, lastPasteAt(child.tmuxSession) ?? 0);
       if (entry?.state !== "idle" || !isSettled(entry.updatedAt, lastPastedMs || undefined)) return "wait";
+      // A text MI left without Enter would be sent along with this one.
+      if (await hasUnsubmittedPaste(child.tmuxSession)) return "wait";
       // The agent's own pane, so a split holding a shell or another agent never gets the text.
       const pane: string = await getOriginalPaneId(child.tmuxSession);
       const pastedAtMs: number = Date.now();

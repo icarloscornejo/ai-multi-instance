@@ -3,7 +3,8 @@ import type { AgentStateEntry } from "./agentState";
 import { parseConversationMessage } from "./conversationContract";
 import { conversationFlags } from "./conversationFlags";
 import type { IdentityResolution } from "./conversationIdentity";
-import { createConversationSender, type ConversationSenderDeps, type SendReceipt } from "./conversationSend";
+import { createReceiptStore, type SendReceipt } from "./conversationReceipts";
+import { createConversationSender, type ConversationSenderDeps } from "./conversationSend";
 import type { InstanceRecord } from "./types";
 
 const INSTANCE = { id: "inst", provider: "claude", tmuxSession: "ccdash-stop" } as InstanceRecord;
@@ -51,6 +52,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}, { before = BUSY, a
     claudeVersion: async () => "2.1.346",
     paneInMode: async () => false,
     lastPasteAt: () => undefined,
+    lastClientInput: async () => null,
+    receipts: createReceiptStore(),
     paste,
     now: () => Date.parse(TURN),
     capture: async () => (pressed ? after : before),

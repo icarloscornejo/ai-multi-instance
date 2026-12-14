@@ -69,18 +69,53 @@ during startup, before the first turn or right after a slash command.
 ## Receipts
 
 - `pending`: accepted, nothing typed yet. `dispatched`: typed; a transport effect and no more.
-- `confirmed`: a transcript record of that conversation, written after the position noted before the
+- `confirmed`: a transcript record of that conversation, stamped at or after the start of the
   attempt, holds exactly the sent text (Claude: the `user` record with `<pasted_content>` unwrapped,
   or `queued_command.prompt`). It means **the text is in the conversation**. It does not prove who
   typed it, since Terminal and tmux can type the same text, and the UI must not claim more.
 - One record confirms at most one attempt. No match, or another attempt with the same text on that
-  conversation still unresolved or ended `uncertain` in the window, is `uncertain`.
-- An attempt that expires while `pending` cancels whatever it can still cancel (no paste, no Enter):
-  `failed` only if the paste never started, else `uncertain`.
+  conversation, started before the record and still unresolved or ended `uncertain` in the window,
+  is `uncertain`.
+- `pending` lasts only as long as the send call that owns it.
+- A `dispatched` attempt not confirmed within the **10 minute window**, or whose pane moves to another
+  conversation or loses its agent first, ends `uncertain` and stays so.
 - An attempt that ends after the paste without Enter is `uncertain` with error code
   `pasted-not-submitted`. The text is still in the agent's input and the next send would submit both,
   so the UI asks the person to check the terminal first.
 - Never retry on its own.
+
+## Concurrent clients
+
+As built (MI-90, `server/src/conversationReceipts.ts` and `conversationSend.ts`):
+
+- Every send carries an action id. The same id with the same instance, conversation and text types
+  once and answers with that attempt's current receipt; with anything else it is refused. A send that
+  was refused before typing leaves its id free. Receipts live in memory, hold hashes and no text, and
+  are kept for 10 minutes after they end. 1000 at most: a full store refuses new sends rather than
+  forget an id inside its window.
+- **Exactly-once does not survive a restart of MI.** The server forgets every id and receipt: an old
+  id sent again is a new send, with every check. The web never resends one, and a client that got no
+  answer shows that the message may have been sent.
+- Prompts are never joined by MI itself: every path that pastes a prompt holds the session lock and
+  stands back while a restart owns the pane, a web send that follows a paste is refused until the agent reports idle after it (or 30 s), and the two
+  unattended paths (child messages, PR events) type nothing while a text MI pasted without Enter is
+  still in the input. That hold ends when the input reads empty or a later send is submitted; it is
+  in memory, so a restart of MI loses it.
+- A send is refused while a terminal client typed in the last 2 s, and no Enter is pressed if one
+  types after the paste. A request waiting, copy mode, synchronized panes and another conversation
+  refuse it the same way.
+
+**External tmux clients cannot be excluded.** MI's locks stop only MI. Anyone attached with tmux can
+type between the last check and the keystroke, a text already in the input cannot be told from an
+empty one before a web send (the person confirms each send, warned of it), and a local menu or dialog
+that reports no `waiting` state is not seen.
+
+So what that race would make unacceptable stays blocked: commands (`!`, `/`, `exit`, `quit`),
+approvals and questions answered by keystrokes, interrupting anything but a Claude turn that Stop
+has positively verified (one Escape, never twice for a turn), attachments, sending to Codex or
+Cursor, a web send with no person confirming it, and resending an attempt on its own. The two
+unattended paths (child messages, PR events) stay allowed, with the hold above. A capability leaves
+this list only with a signal that closes its race, not with a lock.
 
 ## Approvals and questions
 

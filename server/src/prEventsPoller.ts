@@ -20,7 +20,7 @@ import { reviewRequestFor, type ReviewRequest } from "./reviewRequests";
 import { isRestartInProgress } from "./sessionRestart";
 import { withSessionLock } from "./sessionLock";
 import { loadState, stateFilePath, writeStateFileAtomic } from "./store";
-import { clientActivitySeconds, getPaneCurrentPath, pasteToSession } from "./tmux";
+import { clientActivitySeconds, getPaneCurrentPath, hasUnsubmittedPaste, pasteToSession } from "./tmux";
 import type { DashboardState, InstanceRecord } from "./types";
 
 export type PrEventsStatus = "ok" | "off" | "paused" | "no-token" | "no-pr" | "unsupported" | "error";
@@ -72,6 +72,8 @@ export interface PrEventsPollerDeps {
   withLock: <T>(tmuxSession: string, run: () => Promise<T>) => Promise<T>;
   // Optional: while a restart owns the pane, delivery leaves the queue for the next sweep.
   isRestarting?: (tmuxSession: string) => boolean;
+  // Optional: a text left in the input without Enter keeps the queue, or it would be sent along.
+  hasUnsubmittedPaste?: (tmuxSession: string) => Promise<boolean>;
   settleMs?: number;
 }
 
@@ -702,6 +704,7 @@ async function deliverOne(deps: PrEventsPollerDeps, instanceId: string, tmuxSess
       recentClientActivity: clientIdleSeconds !== null && clientIdleSeconds * 1000 < settleMs,
     });
     if (!allowed) return;
+    if ((await deps.hasUnsubmittedPaste?.(tmuxSession)) === true) return;
     // A restart can begin during the awaits above, so the flag is read again right before typing.
     if (deps.isRestarting?.(tmuxSession) === true) return;
     const batch: PrEvent[] = [...entry.queue];
@@ -786,6 +789,7 @@ function realDeps(): PrEventsPollerDeps {
     paste: pasteToSession,
     withLock: withSessionLock,
     isRestarting: isRestartInProgress,
+    hasUnsubmittedPaste,
   };
 }
 

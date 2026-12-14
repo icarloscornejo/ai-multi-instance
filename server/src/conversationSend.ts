@@ -3,20 +3,29 @@
 // (and again before Enter). Anything not positively true types nothing; nothing is ever retried, and
 // the text is never logged.
 import { readAgentStateFile, parseAgentStateFile, type AgentStateEntry } from "./agentState";
-import { CONVERSATION_SCHEMA_VERSION } from "./conversationContract";
-import type { ConversationMessage } from "./conversationContract";
 import { canRead, canWrite, type ConversationFlags } from "./conversationFlags";
 import { claudeCanReceive, claudeVersionOf, defaultHistoryDeps } from "./conversationHistory";
 import type { IdentityResolution, LiveIdentity } from "./conversationIdentity";
+import { conversationReceipts, receipt, type ReceiptStore, type SendError, type SendReceipt } from "./conversationReceipts";
 import { claudeScreen, showsInterrupted, showsInterruptHint } from "./restartCommand";
 import { withSessionLock } from "./sessionLock";
 import { isRestartInProgress } from "./sessionRestart";
-import { assertPasteable, capturePane, isPaneInMode, lastPasteAt, pasteToSession, sendKeyToPane } from "./tmux";
+import {
+  assertPasteable,
+  capturePane,
+  isPaneInMode,
+  lastClientInput,
+  lastPasteAt,
+  pasteToSession,
+  sendKeyToPane,
+} from "./tmux";
 import type { InstanceRecord } from "./types";
 
 // Right after a paste the agent can still read as idle: only an idle written since then counts.
 const SETTLE_FALLBACK_MS = 30_000;
-const MAX_REMEMBERED_ACTIONS = 1000;
+// The same pause a restart asks of a terminal client before it types.
+const MIN_CLIENT_IDLE_SECONDS = 2;
+const MAX_REMEMBERED_STOPS = 1000;
 const MAX_PASTE_BYTES = 4000;
 const ACTION_ID = /^[A-Za-z0-9-]{8,64}$/;
 // How long a stop is watched for: ten looks, half a second apart.
@@ -29,44 +38,6 @@ const LINE_CONTINUATION = /\\\s*$/;
 // Everything but tab and newline: a terminal program can act on any of them.
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 
-export type SendReceipt = Extract<ConversationMessage, { type: "receipt" }>;
-
-// [message, retryable]. A client shows the message as is.
-const ERRORS = {
-  "invalid-payload": ["That message could not be read.", false],
-  "unsupported-text": ["Commands (starting with ! or /, or exit and quit) can only be typed in the Terminal view.", false],
-  "unsafe-text": ["The message has characters MI cannot type safely, or ends in a semicolon or a backslash.", false],
-  "text-too-long": ["The message is too long to send from here (4000 bytes).", false],
-  "instance-not-found": ["This session no longer exists.", false],
-  "send-disabled": ["Sending is turned off.", false],
-  "send-unsupported": ["MI cannot send to this agent or version. Use the Terminal view.", false],
-  "identity-changed": ["The conversation changed. Check it before sending again.", true],
-  "not-ready": ["MI cannot confirm the agent is ready. Try again, or use the Terminal view.", true],
-  busy: ["The agent is working. Send when it finishes.", true],
-  "needs-terminal": ["The terminal needs you first.", true],
-  "duplicate-action": ["This message was already handled. Check the terminal before sending it again.", false],
-  "paste-failed": ["MI could not tell whether the text reached the terminal. Check it before sending again.", false],
-  "pasted-not-submitted": ["The text is in the terminal but was not submitted. Check it before sending again.", false],
-  internal: ["MI could not check this session.", true],
-  "stop-unavailable": ["MI cannot stop this agent from here. Use the Terminal view.", false],
-  "stop-not-running": ["MI cannot confirm a turn is running. Check the terminal.", true],
-  "stop-turn-changed": ["Another turn or conversation is running now. Check it before stopping.", true],
-  "stop-already-requested": ["Stop was already pressed for this turn. Check the terminal.", false],
-  "stop-unconfirmed": ["The agent did not say it stopped. Check the terminal: it may still be running.", false],
-} as const satisfies Record<string, readonly [string, boolean]>;
-
-type SendError = keyof typeof ERRORS;
-
-function receipt(actionId: string, state: SendReceipt["state"], code?: SendError): SendReceipt {
-  return {
-    schemaVersion: CONVERSATION_SCHEMA_VERSION,
-    type: "receipt",
-    actionId,
-    state,
-    ...(code && { error: { code, message: ERRORS[code][0], retryable: ERRORS[code][1] } }),
-  };
-}
-
 export interface ConversationSenderDeps {
   flags: () => Promise<ConversationFlags>;
   resolve: (instance: InstanceRecord) => Promise<IdentityResolution>;
@@ -77,6 +48,8 @@ export interface ConversationSenderDeps {
   claudeVersion: (identity: LiveIdentity) => Promise<string | null>;
   paneInMode: (pane: string) => Promise<boolean>;
   lastPasteAt: (tmuxSession: string) => number | undefined;
+  lastClientInput: (tmuxSession: string) => Promise<number | null>;
+  receipts: ReceiptStore;
   paste: typeof pasteToSession;
   now: () => number;
   capture: (pane: string) => Promise<string>;
@@ -95,6 +68,8 @@ const defaultSenderDeps: ConversationSenderDeps = {
   claudeVersion: (identity) => claudeVersionOf(identity),
   paneInMode: (pane) => isPaneInMode(pane),
   lastPasteAt: (tmuxSession) => lastPasteAt(tmuxSession),
+  lastClientInput: (tmuxSession) => lastClientInput(tmuxSession),
+  receipts: conversationReceipts,
   paste: (...parameters) => pasteToSession(...parameters),
   now: () => Date.now(),
   capture: (pane) => capturePane(pane, 100),
@@ -141,12 +116,10 @@ function readStopRequest(body: unknown): StopRequest | SendError {
 // Keeps a set of ids from growing for ever.
 function remember(set: Set<string>, id: string): void {
   set.add(id);
-  if (set.size > MAX_REMEMBERED_ACTIONS) set.delete(set.values().next().value!);
+  if (set.size > MAX_REMEMBERED_STOPS) set.delete(set.values().next().value!);
 }
 
 export function createConversationSender(deps: ConversationSenderDeps = defaultSenderDeps) {
-  // ponytail: in memory and ids only; replaying the first receipt and a lifetime are MI-90.
-  const handled = new Set<string>();
   // Turns that already got their Escape: a second one can clear the input or open Claude's rewind.
   const stopped = new Set<string>();
 
@@ -250,9 +223,12 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
   }
 
   async function dispatch(instance: InstanceRecord, { actionId, conversationKey, text }: SendRequest): Promise<SendReceipt> {
-    // Not a failure: the first attempt may have typed it.
-    if (handled.has(actionId)) return receipt(actionId, "uncertain", "duplicate-action");
+    const attempt = { actionId, instanceId: instance.id, conversationKey, text };
+    const answered: SendReceipt | undefined = deps.receipts.find(attempt);
+    if (answered !== undefined) return answered;
     let pane: string;
+    // The newest keystroke of any terminal client: a newer one before Enter means the input changed.
+    let typed: number | null;
     try {
       const ready = await check(instance, conversationKey);
       if (typeof ready === "string") return receipt(actionId, "failed", ready);
@@ -261,21 +237,29 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
         return receipt(actionId, "failed", "not-ready");
       }
       pane = ready.pane;
+      typed = await deps.lastClientInput(instance.tmuxSession);
+      if (typed !== null && Math.floor(deps.now() / 1000) - typed < MIN_CLIENT_IDLE_SECONDS) {
+        return receipt(actionId, "failed", "terminal-active");
+      }
     } catch (error) {
       console.error(`[server] send to ${instance.id}: a check failed (${(error as Error).name})`);
       return receipt(actionId, "failed", "internal");
     }
 
-    remember(handled, actionId);
+    // Again, with no await before the reservation: the same id may have arrived for another session.
+    const taken: SendReceipt | undefined = deps.receipts.find(attempt);
+    if (taken !== undefined) return taken;
+    if (!deps.receipts.start(attempt)) return receipt(actionId, "failed", "too-many-actions");
     try {
-      const stillReady = async (): Promise<boolean> => typeof (await check(instance, conversationKey)) !== "string";
+      const stillReady = async (): Promise<boolean> =>
+        typeof (await check(instance, conversationKey)) !== "string" && (await deps.lastClientInput(instance.tmuxSession)) === typed;
       const { submitted } = await deps.paste(instance.tmuxSession, text, pane, stillReady);
-      if (submitted) return receipt(actionId, "dispatched");
+      if (submitted) return deps.receipts.finish(actionId, "dispatched");
       console.error(`[server] send to ${instance.id}: pasted but not submitted`);
-      return receipt(actionId, "uncertain", "pasted-not-submitted");
+      return deps.receipts.finish(actionId, "uncertain", "pasted-not-submitted");
     } catch (error) {
       console.error(`[server] send to ${instance.id}: the paste failed (${(error as Error).name})`);
-      return receipt(actionId, "uncertain", "paste-failed");
+      return deps.receipts.finish(actionId, "uncertain", "paste-failed");
     }
   }
 

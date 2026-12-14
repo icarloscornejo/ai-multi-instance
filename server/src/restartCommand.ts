@@ -207,7 +207,8 @@ export function isPromptEmpty(paneText: string): boolean {
   const window = screenWindow(paneText);
   if (!window) return false;
   const inputLines = window.lines.slice(window.topBorder + 1, window.bottomBorder);
-  return inputLines.length > 0 && /^\s*[❯>]\s*$/.test(inputLines[0]);
+  // Every line: a draft that starts with a newline leaves the first one bare.
+  return inputLines.length > 0 && /^\s*[❯>]\s*$/.test(inputLines[0]) && inputLines.slice(1).every((line) => line.trim() === "");
 }
 
 export function currentMode(paneText: string): ScreenMode {

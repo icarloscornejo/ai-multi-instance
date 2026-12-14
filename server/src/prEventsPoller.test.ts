@@ -700,6 +700,23 @@ describe("deliverSweep", () => {
     expect(h.paste).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the queue while the input holds a text MI never submitted, however old the idle", async () => {
+    let held = true;
+    const h = harness({
+      store: { aaa111: seededEntry({ queue: [prEvent("ci:1")] }) },
+      overrides: { hasUnsubmittedPaste: async () => held },
+    });
+
+    await deliverSweep(h.deps);
+    expect(h.paste).not.toHaveBeenCalled();
+    expect(h.entry("aaa111").queue).toHaveLength(1);
+
+    held = false;
+    await deliverSweep(h.deps);
+    expect(h.paste).toHaveBeenCalledTimes(1);
+    expect(h.entry("aaa111").queue).toHaveLength(0);
+  });
+
   it("delivers when the idle state is three hours old", async () => {
     const h = ready({ readAgentState: async () => ({ state: "idle", updatedAt: new Date(NOW - 3 * 3_600_000).toISOString(), paneJobPid: 4242 }) });
 

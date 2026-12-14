@@ -352,6 +352,10 @@ describe("screen helpers", () => {
     expect(isPromptEmpty(screen("default", { input: "> /exi" }))).toBe(false);
   });
 
+  it("sees a draft that starts on the line below the prompt", () => {
+    expect(isPromptEmpty(screen("default", { input: "❯ \n  second line" }))).toBe(false);
+  });
+
   it("reads the box of a named session, whose top rule carries the name (claude -n)", () => {
     const namedRule = `${"─".repeat(60)} :.::.: Auto-CC :.::.: ─`;
 

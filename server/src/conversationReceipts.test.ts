@@ -1,0 +1,105 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { ConversationEvent } from "./conversationContract";
+import { createReceiptStore, RECEIPT_WINDOW_MS, type ReceiptStore } from "./conversationReceipts";
+
+const START = Date.parse("2026-12-14T10:00:00.000Z");
+let clock: number;
+let store: ReceiptStore;
+
+beforeEach(() => {
+  clock = START;
+  store = createReceiptStore(() => clock);
+});
+
+const request = (actionId: string, text = "hello", conversationKey = "key-1") => ({ actionId, instanceId: "inst", conversationKey, text });
+
+function dispatched(actionId: string, text = "hello"): void {
+  store.start(request(actionId, text));
+  store.finish(actionId, "dispatched");
+}
+
+const said = (changes: Partial<Record<"eventId" | "text" | "timestamp" | "conversationKey" | "role", string>> = {}): ConversationEvent =>
+  ({
+    conversationKey: "key-1",
+    eventId: "u1:0",
+    timestamp: "2026-12-14T10:00:01.000Z",
+    source: "transcript",
+    kind: "message",
+    role: "user",
+    phase: "final",
+    text: "hello",
+    ...changes,
+  }) as ConversationEvent;
+
+const states = (): [string, string | undefined, string | undefined][] =>
+  store.list("inst").map((receipt) => [receipt.actionId, receipt.state, receipt.error?.code ?? receipt.eventId]);
+
+describe("confirming a dispatched attempt", () => {
+  it("confirms it once the conversation records exactly the text, after the attempt", () => {
+    dispatched("action-1", "  hello\n");
+    store.observe([
+      said({ role: "assistant" }),
+      said({ text: "hello there" }),
+      said({ conversationKey: "key-2" }),
+      said({ timestamp: "2026-12-14T09:59:59.000Z" }),
+    ]);
+    expect(states()).toEqual([["action-1", "dispatched", undefined]]);
+    store.observe([said()]);
+    expect(states()).toEqual([["action-1", "confirmed", "u1:0"]]);
+  });
+
+  it("lets one record confirm one attempt only, even when it is read again", () => {
+    dispatched("action-1");
+    store.observe([said()]);
+    clock += 500;
+    dispatched("action-2");
+    store.observe([said()]);
+    expect(states()).toEqual([["action-1", "confirmed", "u1:0"], ["action-2", "dispatched", undefined]]);
+  });
+
+  it("cannot tell two unconfirmed attempts with the same text apart", () => {
+    dispatched("action-1");
+    dispatched("action-2");
+    store.observe([said()]);
+    store.observe([said({ eventId: "u2:0" })]);
+    expect(states()).toEqual([["action-1", "uncertain", "unconfirmed"], ["action-2", "uncertain", "unconfirmed"]]);
+  });
+
+  it("keeps what the transcript said when the paste returns later", () => {
+    store.start(request("action-1"));
+    store.observe([said()]);
+    expect(store.finish("action-1", "dispatched").state).toBe("confirmed");
+  });
+});
+
+describe("losing the link", () => {
+  it("is uncertain for good once the pane runs another conversation", () => {
+    dispatched("action-1");
+    store.moved("inst", "key-1");
+    expect(states()).toEqual([["action-1", "dispatched", undefined]]);
+    store.moved("inst", "key-2");
+    store.observe([said()]);
+    expect(states()).toEqual([["action-1", "uncertain", "unconfirmed"]]);
+  });
+
+  it("is uncertain when the window ends, and forgotten a window after that", () => {
+    dispatched("action-1");
+    clock += RECEIPT_WINDOW_MS;
+    expect(states()).toEqual([["action-1", "uncertain", "unconfirmed"]]);
+    clock += RECEIPT_WINDOW_MS;
+    expect(states()).toEqual([]);
+    expect(store.find(request("action-1"))).toBeUndefined();
+  });
+
+  it("counts that from the end of the window, however late anyone looks", () => {
+    dispatched("action-1");
+    clock += 2 * RECEIPT_WINDOW_MS;
+    expect(states()).toEqual([]);
+  });
+});
+
+it("refuses a new attempt when full instead of forgetting an id inside its window", () => {
+  for (let index = 0; index < 1000; index += 1) expect(store.start(request(`action-${index}`, `text ${index}`))).toBe(true);
+  expect(store.start(request("one-more"))).toBe(false);
+  expect(store.find(request("action-0", "text 0"))?.state).toBe("pending");
+});

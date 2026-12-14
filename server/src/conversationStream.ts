@@ -14,6 +14,7 @@ import { CONVERSATION_SCHEMA_VERSION } from "./conversationContract";
 import type { ConversationEvent, ConversationStatus } from "./conversationContract";
 import { conversationCounters, type ConversationCounters } from "./conversationCounters";
 import { CONVERSATION_DISABLED, canRead, canWrite, type ConversationFlags } from "./conversationFlags";
+import { conversationReceipts, type ReceiptStore, type SendReceipt } from "./conversationReceipts";
 import {
   STATUS,
   conversationHistory,
@@ -102,6 +103,8 @@ export interface HubDeps {
   now: () => number;
   // 0: no timer, the caller drives `tick`.
   tickMs: number;
+  // What was sent from the web: the stream confirms it against the transcript and reports it.
+  receipts: Pick<ReceiptStore, "observe" | "moved" | "list">;
 }
 
 const defaultHubDeps = (): HubDeps => ({
@@ -114,6 +117,7 @@ const defaultHubDeps = (): HubDeps => ({
   flags: defaultHistoryDeps.flags,
   now: Date.now,
   tickMs: TICK_MS,
+  receipts: conversationReceipts,
 });
 
 interface Watcher {
@@ -138,6 +142,8 @@ interface Watcher {
   checkedAt: number;
   dirty: boolean;
   emptySince: number;
+  // The state of each receipt the clients last heard.
+  reported: Map<string, SendReceipt["state"]>;
   closed: boolean;
   queue: Promise<void>;
   running: number;
@@ -202,7 +208,19 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     watcher.clients.clear();
   }
 
+  // Only what changed: a view that joins gets them all with its snapshot.
+  function report(watcher: Watcher): void {
+    const receipts: SendReceipt[] = deps.receipts.list(watcher.instanceId);
+    for (const each of receipts) {
+      if (watcher.reported.get(each.actionId) === each.state) continue;
+      const data: string = JSON.stringify(each);
+      for (const socket of watcher.clients) send(watcher, socket, data);
+    }
+    watcher.reported = new Map(receipts.map((each) => [each.actionId, each.state]));
+  }
+
   function publish(watcher: Watcher, event: ConversationEvent): void {
+    deps.receipts.observe([event]);
     watcher.seq += 1;
     const data: string = JSON.stringify({
       schemaVersion: CONVERSATION_SCHEMA_VERSION,
@@ -258,6 +276,9 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     if (resolution.status === "unknown" && watcher.signature !== undefined) return;
     if (resolution.status === "resolved") watcher.provider = resolution.identity.provider;
     else watcher.provider = resolution.status === "unresolved" ? resolution.provider : instance.provider;
+    // "unresolved" can be passing: only another conversation, or no agent, ends what was waiting.
+    if (resolution.status === "resolved") deps.receipts.moved(instance.id, resolution.identity.conversationKey);
+    else if (resolution.status === "no-agent") deps.receipts.moved(instance.id, null);
     // Before the first read of the transcript.
     if (await stopIfTurnedOff(watcher)) return;
     const writable: boolean = canWrite(await deps.flags(), watcher.provider);
@@ -332,11 +353,16 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
       watcher.dirty = true;
       return;
     }
+    // What was written while nothing was published: before the watcher, or while priming.
+    deps.receipts.observe(body.events);
+    // To those already watching; the newcomers get every receipt below.
+    report(watcher);
     const data: string = JSON.stringify(body);
+    const receipts: string[] = deps.receipts.list(watcher.instanceId).map((each) => JSON.stringify(each));
     for (const socket of waiting) {
       if (!watcher.joiners.delete(socket)) continue;
       watcher.clients.add(socket);
-      send(watcher, socket, data);
+      for (const message of [data, ...receipts]) send(watcher, socket, message);
     }
   }
 
@@ -354,6 +380,8 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     }
     if (watcher.closed) return;
     await pump(watcher);
+    // Before the newcomers, who get every receipt with their snapshot.
+    if (!watcher.closed) report(watcher);
     if (watcher.joiners.size > 0) await welcome(watcher);
   }
 
@@ -389,6 +417,7 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
       checkedAt: 0,
       dirty: true,
       emptySince: deps.now(),
+      reported: new Map(),
       closed: false,
       queue: Promise.resolve(),
       running: 0,

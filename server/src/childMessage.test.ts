@@ -9,7 +9,12 @@ const world = vi.hoisted(() => ({
   agent: { state: "working", updatedAt: "2026-01-01T00:00:00Z" },
 }));
 vi.mock("./store", () => ({ loadState: vi.fn(async () => ({ instances: world.instances }) as unknown as DashboardState) }));
-vi.mock("./tmux", () => ({ getOriginalPaneId: vi.fn(async () => "%1"), pasteToSession: vi.fn(), lastPasteAt: vi.fn() }));
+vi.mock("./tmux", () => ({
+  getOriginalPaneId: vi.fn(async () => "%1"),
+  pasteToSession: vi.fn(),
+  lastPasteAt: vi.fn(),
+  hasUnsubmittedPaste: vi.fn(),
+}));
 vi.mock("./agentState", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agentState")>()),
   readAgentStateFile: vi.fn(async () => JSON.stringify({ ...world.agent, paneJobPid: 1 })),
@@ -17,7 +22,7 @@ vi.mock("./agentState", async (importOriginal) => ({
   resolveAgentStates: vi.fn(async (instances: InstanceRecord[]) => ({ [instances[0].id]: { ...world.agent } })),
 }));
 
-import { lastPasteAt, pasteToSession } from "./tmux";
+import { hasUnsubmittedPaste, lastPasteAt, pasteToSession } from "./tmux";
 import {
   _resetChildMessageDeliveryForTests,
   _useChildMessageFileForTests,
@@ -84,6 +89,17 @@ describe("queued child messages", () => {
     expect(await listChildMessages(child.id, parent)).toEqual([
       expect.objectContaining({ status: "delivered", createdAt: "2026-01-02T10:00:00.000Z", deliveredAt: "2026-01-02T13:00:00.000Z" }),
     ]);
+  });
+
+  it("stays queued while the input holds a text MI never submitted", async () => {
+    await enqueueChildMessage(child, parent, PRIVATE_TEXT);
+    vi.mocked(hasUnsubmittedPaste).mockResolvedValueOnce(true);
+    idleSince("2026-01-02T09:59:00Z");
+    await deliverQueuedMessages();
+    expect(pasted()).toEqual([]);
+    expect(await statuses()).toEqual(["queued"]);
+    await deliverQueuedMessages();
+    expect(await statuses()).toEqual(["delivered"]);
   });
 
   it("delivers one at a time, in order, and not again on the idle from before the paste", async () => {

@@ -51,7 +51,9 @@ on a breaking change; a field or event kind added within it is optional for read
 As built (MI-80, `server/src/conversationStream.ts`):
 
 - There is no `after` replay and no ring yet: every connect gets a snapshot, which is always correct,
-  and no client sends `after`. Receipts come with sending.
+  and no client sends `after`.
+- Receipts (MI-90) follow every snapshot, and each change of state goes to the views open then. The
+  watcher confirms them from the events and snapshots it reads.
 - A rewind and a change of why a conversation cannot be read are new epochs too, and so is a capability
   change: there are no capability snapshots inside an epoch. The snapshot comes from the history, which
   reads record by record, so after a rewind it still shows the discarded turns, as a page reload does.
@@ -121,12 +123,12 @@ session and is closed to conductor tokens.
 ## Ownership
 
 - One watcher per conversation identity, fanned out to its clients.
-- It opens on the first subscriber and is released 30 s after the last one leaves, unless an attempt
-  is unresolved: then when that resolves.
-- An attempt still `pending` 30 s after creation ends `failed` or `uncertain`; a `dispatched` one
-  ends `uncertain` 60 s after dispatch, or at once if the identity changes.
-- With no browser attached and nothing unresolved there is no watcher once those 30 s have passed.
-  Hooks and session state keep working as today.
+- It opens on the first subscriber and is released 30 s after the last one leaves. No watcher is held
+  for an attempt: a view that connects again inside the window confirms it from the snapshot.
+- An attempt is `pending` while its send call runs; a `dispatched` one ends `uncertain` 10 minutes
+  after it started (the window of ADR-001), or at once if the pane moves to another conversation.
+- With no browser attached there is no watcher once those 30 s have passed. Hooks and session state
+  keep working as today.
 
 ## Limits
 
@@ -139,16 +141,15 @@ session and is closed to conductor tokens.
 | One message | 1 MiB (field limits are in the contract) | the client rejects it, so the producer cuts long text and sets `truncated` |
 | Client queue | 4 MiB, `bufferedAmount` plus the next message | close 4009; the client reconnects with backoff |
 | Clients per identity | 8 | accept, send `error`, close 4008; no automatic reconnect |
-| Watched identities | 16 (an idle watcher with nothing unresolved is released first) | same as above |
+| Watched identities | 16 (an idle watcher is released first) | same as above |
 | Conversation sockets | 64, closing ones included, checked before `handleUpgrade` | HTTP 503 |
 | History reads | 8 MiB per request, 4 at once | HTTP 429 |
-| Unresolved attempts | 4 per identity, at most 64 KiB characters of text each | the send is refused |
-| Ended receipts kept | 20 per identity, for 10 minutes (the confirmation window of ADR-001), with a hash of the text instead of the text | a new send is refused while 20 `uncertain` ones are inside the window, else the oldest is forgotten |
+| Receipts | 1000 in all, each kept 10 minutes after it ends, with hashes and no text | the send is refused: forgetting an id inside its window would let it type twice |
 
 4004 to 4007 are the terminal's close codes; 4008 and 4009 are new.
 
 Worst case memory: rings 32 MiB, client queues 256 MiB, history reads 32 MiB, watcher read buffers
-32 MiB, attempt texts 12 MiB: about 365 MiB, reached only with every client stalled. Terminal is in
+32 MiB: about 353 MiB, reached only with every client stalled. Terminal is in
 the same process, which is why each part is bounded.
 
 ## Benchmarks (for the performance ticket, MI 3.0 story 22)
@@ -162,5 +163,5 @@ the same process, which is why each part is bounded.
 | Over the caps | a 65th socket; with sockets free, a 9th client of one identity | answer | 503; 4008 |
 | Slow consumer | 4 clients, one not reading | its queue; the others' append p95 | closed 4009 before 4 MiB; 1 s |
 | History page | 300 MB transcript, one page at a time | time to page, p95 | 500 ms |
-| Release | last client leaves, nothing unresolved | watchers and transcript descriptors left after 35 s | 0 |
+| Release | last client leaves | watchers and transcript descriptors left after 35 s | 0 |
 | Terminal unaffected | keystroke echo, without and with the load of "At the caps" | added latency, p95 | 10 ms |

@@ -22,6 +22,8 @@ import {
   clientActivitySeconds,
   createSession,
   getOriginalPaneId,
+  hasUnsubmittedPaste,
+  lastClientInput,
   lastPasteAt,
   pasteToSession,
   sendEnterToPane,
@@ -442,6 +444,68 @@ describe("pasteToSession", () => {
   });
 });
 
+describe("a paste MI never submitted", () => {
+  const RULE = "─".repeat(72);
+  const prompt = (...input: string[]): string => ["● Done.", RULE, ...input, RULE, "  ? for shortcuts"].join("\n");
+  let screen: string;
+  let panes: string;
+  let pasteFails: boolean;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    screen = prompt("❯ leftover");
+    panes = "%3 100";
+    pasteFails = false;
+    runTmuxMock.mockImplementation(async (_file: string, args: string[]) => {
+      if (args[0] === "paste-buffer" && pasteFails) throw execError({});
+      return { stdout: args[0] === "capture-pane" ? screen : args[0] === "list-panes" ? panes : "", stderr: "" };
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function paste(session: string, submit: boolean): Promise<void> {
+    const pending = pasteToSession(session, "text", "%3", async () => submit).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(200);
+    await pending;
+  }
+
+  it("is held while the input is not empty or cannot be told, and released once it reads empty", async () => {
+    await paste("ccdash-held", false);
+    expect(await hasUnsubmittedPaste("ccdash-held")).toBe(true);
+    // A first line that looks empty, with the text below it.
+    screen = prompt("❯ ", "  second line");
+    expect(await hasUnsubmittedPaste("ccdash-held")).toBe(true);
+    screen = "Do you want to proceed?";
+    expect(await hasUnsubmittedPaste("ccdash-held")).toBe(true);
+    screen = prompt("❯ ");
+    expect(await hasUnsubmittedPaste("ccdash-held")).toBe(false);
+    screen = prompt("❯ typed by hand");
+    expect(await hasUnsubmittedPaste("ccdash-held")).toBe(false);
+  });
+
+  it("is held when the paste itself failed, since it may have landed", async () => {
+    pasteFails = true;
+    await paste("ccdash-failed", true);
+    expect(await hasUnsubmittedPaste("ccdash-failed")).toBe(true);
+  });
+
+  it("is not held after Enter was pressed", async () => {
+    await paste("ccdash-sent", true);
+    expect(await hasUnsubmittedPaste("ccdash-sent")).toBe(false);
+  });
+
+  it("reads the pane the session has now, not the one pasted into", async () => {
+    await paste("ccdash-reborn", false);
+    panes = "%7 200";
+    screen = prompt("❯ ");
+    expect(await hasUnsubmittedPaste("ccdash-reborn")).toBe(false);
+    expect(runTmuxMock.mock.calls.filter((call) => (call[1] as string[])[0] === "capture-pane").at(-1)![1]).toContain("%7");
+  });
+});
+
 describe("clientActivitySeconds", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -468,6 +532,12 @@ describe("clientActivitySeconds", () => {
     runTmuxMock.mockResolvedValue({ stdout: "1762084790\n1762084800\n1762084000\n", stderr: "" });
 
     expect(await clientActivitySeconds("ccdash-abc")).toBe(10);
+  });
+
+  it("gives the newest keystroke itself, so a later one can be told apart", async () => {
+    runTmuxMock.mockResolvedValue({ stdout: "1762084790\n1762084800\n", stderr: "" });
+
+    expect(await lastClientInput("ccdash-abc")).toBe(1762084800);
   });
 
   it("ignores lines that are not numbers", async () => {

@@ -3,7 +3,8 @@ import type { AgentStateEntry } from "./agentState";
 import { parseConversationMessage } from "./conversationContract";
 import { conversationFlags } from "./conversationFlags";
 import type { IdentityResolution } from "./conversationIdentity";
-import { createConversationSender, type ConversationSenderDeps, type SendReceipt } from "./conversationSend";
+import { createReceiptStore, type SendReceipt } from "./conversationReceipts";
+import { createConversationSender, type ConversationSenderDeps } from "./conversationSend";
 import { withSessionLock } from "./sessionLock";
 import type { InstanceRecord } from "./types";
 
@@ -52,6 +53,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}) {
     claudeVersion: async () => "2.1.346",
     paneInMode: async () => false,
     lastPasteAt: () => undefined,
+    lastClientInput: async () => null,
+    receipts: createReceiptStore(() => NOW),
     paste,
     now: () => NOW,
     capture: async () => "",
@@ -152,6 +155,7 @@ describe("sending a prompt", () => {
     ["a request appears", (after) => ({ agentState: async () => ({ state: after() ? "waiting" : "idle" }) as AgentStateEntry })],
     ["the conversation changes", (after) => ({ resolve: async () => resolved(after() ? { conversationKey: "key-2" } : {}) })],
     ["the pane enters copy mode", (after) => ({ paneInMode: async () => after() })],
+    ["someone types in a terminal client", (after) => ({ lastClientInput: async () => (after() ? NOW / 1000 : NOW / 1000 - 60) })],
   ])("presses no Enter when %s after the paste, and says it does not know", async (_name, changes) => {
     let landed = false;
     const paste = vi.fn<ConversationSenderDeps["paste"]>(async (_session, _text, _target, beforeEnter) => {
@@ -168,12 +172,78 @@ describe("sending a prompt", () => {
     expect(outcome(await sender.send(INSTANCE, request()))).toEqual(["uncertain", "paste-failed"]);
   });
 
-  it("types an action id once, and does not call the repeat a failure", async () => {
+  it("types an action id once, and answers the repeat with the same receipt", async () => {
     const { sender, paste } = setup();
     const body = request();
-    const receipts = await Promise.all([sender.send(INSTANCE, body), sender.send(INSTANCE, body)]);
-    expect(receipts.map(outcome)).toEqual([["dispatched", undefined], ["uncertain", "duplicate-action"]]);
+    const [first, twin] = await Promise.all([sender.send(INSTANCE, body), sender.send(INSTANCE, body)]);
+    expect(first.state).toBe("dispatched");
+    expect(twin).toEqual(first);
+    expect(await sender.send(INSTANCE, body)).toEqual(first);
     expect(paste).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["another text", { text: "bye" }, INSTANCE],
+    ["another conversation", { conversationKey: "key-2" }, INSTANCE],
+    ["another instance", {}, { ...INSTANCE, id: "other", tmuxSession: "ccdash-other" }],
+  ])("refuses a used action id with %s", async (_name, changes, instance) => {
+    const { sender, paste } = setup();
+    const body = request();
+    await sender.send(INSTANCE, body);
+    expect(outcome(await sender.send(instance, { ...body, ...changes }))).toEqual(["failed", "action-conflict"]);
+    expect(paste).toHaveBeenCalledTimes(1);
+  });
+
+  it("knows no old receipt after a restart: the same body is a new send, with every check", async () => {
+    const body = request();
+    await setup().sender.send(INSTANCE, body);
+    const busy = setup({ isReady: () => false });
+    expect(outcome(await busy.sender.send(INSTANCE, body))).toEqual(["failed", "not-ready"]);
+    const restarted = setup();
+    expect((await restarted.sender.send(INSTANCE, body)).state).toBe("dispatched");
+    expect(restarted.paste).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the id of a refused send usable", async () => {
+    let ready = false;
+    const { sender } = setup({ isReady: () => ready });
+    const body = request();
+    expect((await sender.send(INSTANCE, body)).state).toBe("failed");
+    ready = true;
+    expect((await sender.send(INSTANCE, body)).state).toBe("dispatched");
+  });
+
+  it("types one of two concurrent messages, so they are never joined", async () => {
+    let pasted: number | undefined;
+    const paste = vi.fn<ConversationSenderDeps["paste"]>(async () => {
+      pasted = NOW;
+      return { submitted: true };
+    });
+    const { sender } = setup({ paste, lastPasteAt: () => pasted });
+    const receipts = await Promise.all([sender.send(INSTANCE, request({ text: "a" })), sender.send(INSTANCE, request({ text: "b" }))]);
+    expect(receipts.map(outcome)).toEqual([["dispatched", undefined], ["failed", "not-ready"]]);
+    expect(paste).toHaveBeenCalledTimes(1);
+  });
+
+  it("types nothing while someone is typing in a terminal client", async () => {
+    const { sender, paste } = setup({ lastClientInput: async () => NOW / 1000 - 1 });
+    expect(outcome(await sender.send(INSTANCE, request()))).toEqual(["failed", "terminal-active"]);
+    expect(paste).not.toHaveBeenCalled();
+  });
+
+  it("sends once the last keystroke is old enough", async () => {
+    const { sender } = setup({ lastClientInput: async () => NOW / 1000 - 2 });
+    expect((await sender.send(INSTANCE, request())).state).toBe("dispatched");
+  });
+
+  it("refuses a new send when the receipt memory is full", async () => {
+    const receipts = createReceiptStore(() => NOW);
+    for (let index = 0; index < 1000; index += 1) {
+      receipts.start({ actionId: `held-${index}`, instanceId: "inst", conversationKey: "key-1", text: "x" });
+    }
+    const { sender, paste } = setup({ receipts });
+    expect(outcome(await sender.send(INSTANCE, request()))).toEqual(["failed", "too-many-actions"]);
+    expect(paste).not.toHaveBeenCalled();
   });
 
   it("waits for the session lock and checks the restart after it", async () => {
