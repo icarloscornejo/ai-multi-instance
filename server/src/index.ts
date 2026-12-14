@@ -3,10 +3,9 @@ import http from "node:http";
 import path from "node:path";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { WebSocketServer, type WebSocket, type RawData } from "ws";
-import { revokeLiveSockets, setSecretRotatedListener } from "./auth";
 import { conversationCounters } from "./conversationCounters";
 import { createConversationHub, createConversationUpgrade } from "./conversationStream";
-import { upgradeRefusal } from "./wsGate";
+import { revokeOnSecretRotation, upgradeRefusal } from "./wsGate";
 import {
   AttachCancelledError,
   PtySpawnError,
@@ -149,11 +148,7 @@ const webSocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_WS
 // or a password change) must also cut the ones already open. Clients reconnect, hit a 401 on the
 // upgrade and land on the login screen.
 const conversationUpgrade = createConversationUpgrade(createConversationHub());
-// One listener is held: it must cut both servers' sockets.
-setSecretRotatedListener(() => {
-  revokeLiveSockets(webSocketServer.clients);
-  revokeLiveSockets(conversationUpgrade.server.clients);
-});
+revokeOnSecretRotation(webSocketServer, conversationUpgrade.server);
 
 // EventEmitter contract: an "error" event with no listener throws as an uncaught exception
 // instead of just emitting (see Node's EventEmitter docs). Neither of these two servers had

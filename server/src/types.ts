@@ -1,10 +1,14 @@
 export type AgentProvider = "claude" | "codex" | "cursor" | "custom";
 
+import type { ConversationFlags } from "./conversationFlags";
+
 export interface DashboardConfig {
   locations: string[];
   enabledProviders: AgentProvider[];
   // GitLab host to the NAME of the environment variable holding its token. Never a token value.
   gitlabTokenEnv?: Record<string, string>;
+  // Absent means the defaults of conversationFlags.
+  conversation?: ConversationFlags;
 }
 
 export interface InstanceRecord {

@@ -26,6 +26,8 @@ import type {
   ConversationStatus,
 } from "./conversationContract";
 import { conversationCounters, type ConversationCounters } from "./conversationCounters";
+import { CONVERSATION_DISABLED, canRead, conversationFlags, type ConversationFlags } from "./conversationFlags";
+import { loadState } from "./store";
 import { resolveConversationIdentity, type IdentityResolution, type LiveIdentity } from "./conversationIdentity";
 import type { DetectableProvider } from "./paneAgent";
 import {
@@ -128,6 +130,7 @@ export interface ConversationHistoryDeps {
   codexSessionsRoot: () => string;
   counters: ConversationCounters;
   limits?: Partial<HistoryLimits>;
+  flags: () => Promise<ConversationFlags>;
 }
 
 export const defaultHistoryDeps: ConversationHistoryDeps = {
@@ -144,6 +147,8 @@ export const defaultHistoryDeps: ConversationHistoryDeps = {
   parsers: HISTORY_PARSERS,
   codexSessionsRoot: () => path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"), "sessions"),
   counters: conversationCounters,
+  // Read on every call: turning it off needs no restart.
+  flags: async () => conversationFlags((await loadState()).config?.conversation),
 };
 
 export interface HistoryReply {
@@ -166,6 +171,8 @@ const ERRORS = {
   "session-stale": [503, true, "MI could not check this session right now. Try again."],
   "transcript-unreadable": [500, true, "The transcript could not be read. Try again, or use the Terminal view."],
   internal: [500, true, "The conversation could not be loaded. Try again."],
+  // Not 403: the auth counters would take it for a refused caller.
+  [CONVERSATION_DISABLED]: [409, false, "The conversation view is turned off. Use the Terminal view."],
 } as const satisfies Record<string, readonly [number, boolean, string]>;
 
 export function historyError(code: keyof typeof ERRORS): HistoryReply {
@@ -272,6 +279,17 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
     return checked.value;
   }
 
+  // The provider the pane runs, not the one the instance was made with.
+  async function turnedOff(instance: InstanceRecord, resolution: IdentityResolution): Promise<boolean> {
+    const live: string =
+      resolution.status === "resolved"
+        ? resolution.identity.provider
+        : resolution.status === "unresolved"
+          ? resolution.provider
+          : instance.provider;
+    return !canRead(await deps.flags(), live);
+  }
+
   async function statusOf(instance: InstanceRecord): Promise<ConversationStatus> {
     try {
       const entry: AgentStateEntry | undefined = await deps.agentState(instance);
@@ -290,6 +308,7 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
       deps.counters.count("resolver", "probe-failed");
       return historyError("session-stale");
     }
+    if (await turnedOff(instance, resolution)) return historyError(CONVERSATION_DISABLED);
     if (resolution.status !== "resolved" || resolution.identity.conversationKey !== cursor.conversationKey) {
       return historyError("cursor-stale");
     }
@@ -321,6 +340,7 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
       deps.counters.count("resolver", "probe-failed");
       return historyError("session-stale");
     }
+    if (await turnedOff(instance, resolution)) return historyError(CONVERSATION_DISABLED);
     const identity: ConversationIdentity = identityOf(instance, resolution, epoch);
     const status: ConversationStatus = await statusOf(instance);
     const reply = (read: ConversationCapability, events: ConversationEvent[] = [], before: string | null = null, incomplete = false): HistoryReply => ({
@@ -381,6 +401,8 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
       if (reading >= MAX_READS) return historyError("history-busy");
       reading += 1;
       try {
+        // Before anything asks the pane or opens a file.
+        if (!(await deps.flags()).enabled) return historyError(CONVERSATION_DISABLED);
         return request.before === undefined ? await snapshot(instance, request) : await older(instance, request.before);
       } catch (error) {
         // The name only: a message can carry a path or a line of the transcript.

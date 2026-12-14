@@ -63,6 +63,7 @@ export interface DashboardConfig {
   enabledProviders: AgentProvider[];
   // GitLab host to the NAME of the variable holding its token, never a token value.
   gitlabTokenEnv?: Record<string, string>;
+  conversation?: import("../../server/src/conversationFlags").ConversationFlags;
   configured: boolean;
 }
 

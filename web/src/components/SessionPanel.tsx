@@ -26,6 +26,9 @@ interface SessionPanelProps {
   entry: AgentStatesResponse[string] | undefined;
   restartPending: boolean;
   isMobile: boolean;
+  // False while reading is turned off for this session.
+  conversation: boolean;
+  onConversationDisabled: () => void;
   onStep: (step: 1 | -1) => void;
   onClose: () => void;
   // The tab the panel opens on.
@@ -115,7 +118,7 @@ export function SessionPanel(props: SessionPanelProps) {
   const tabs: { key: string; name: string }[] = [
     { key: TERMINAL, name: "Terminal" },
     // The panel has no Conversation tab on a phone.
-    ...(isMobile ? [] : [{ key: CONVERSATION, name: "Conversation" }]),
+    ...(isMobile || !props.conversation ? [] : [{ key: CONVERSATION, name: "Conversation" }]),
     { key: DETAILS, name: "Details" },
     ...externalTabs.map((tab) => ({
       key: externalKey(tab),
@@ -323,7 +326,13 @@ export function SessionPanel(props: SessionPanelProps) {
       </div>
       {selected === CONVERSATION && (
         <ConversationBoundary instanceId={child.id} id="session-tabpanel" onOpenTerminal={openTerminal}>
-          <ConversationPanel instanceId={child.id} id="session-tabpanel" wait={entry?.wait} onOpenTerminal={openTerminal} />
+          <ConversationPanel
+            instanceId={child.id}
+            id="session-tabpanel"
+            wait={entry?.wait}
+            onOpenTerminal={openTerminal}
+            onDisabled={props.onConversationDisabled}
+          />
         </ConversationBoundary>
       )}
       {!onTerminal && selected !== CONVERSATION && (

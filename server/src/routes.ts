@@ -48,6 +48,7 @@ import { loadState, updateState } from "./store";
 import { capturePane, getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, signalChannel } from "./tmux";
 import { conversationTail } from "./restartCommand";
 import { conversationCounters } from "./conversationCounters";
+import { applyFlagsPatch, conversationFlags, type ConversationFlags } from "./conversationFlags";
 import { conversationHistory, historyError,type HistoryReply } from "./conversationHistory";
 import {
   branchUpstream,
@@ -638,6 +639,26 @@ async function writeSessionSnapshot(
 
 export const apiRouter: Router = express.Router();
 
+// Ahead of every gate: what they refuse is counted and, like the answers, never cached.
+apiRouter.use("/instances/:id/conversation", (_request: Request, response: Response, next: NextFunction): void => {
+  response.set("Cache-Control", "no-store");
+  response.on("finish", () => {
+    if (response.statusCode === 401) conversationCounters.count("auth", "unauthorized");
+    if (response.statusCode === 403) conversationCounters.count("auth", "forbidden");
+  });
+  next();
+});
+
+// The page sends no Authorization header. A token (an orchestrator's gets through requireAuth when
+// there is no password) reads no transcript and changes no flag.
+function refuseToken(request: Request, response: Response, next: NextFunction): void {
+  if (/^bearer\b/i.test(request.headers.authorization ?? "")) {
+    response.status(403).json({ error: "A token does not open the conversation view." });
+    return;
+  }
+  next();
+}
+
 // Fail closed at the public edge. In named-tunnel mode the cloudflared connector outlives this
 // process, so if the password ever disappears (data/auth-password.json deleted, DASHBOARD_PASSWORD
 // dropped from the launchd environment) while the connector is still up, isAuthEnabled() goes
@@ -653,15 +674,6 @@ apiRouter.use((request: Request, response: Response, next: NextFunction): void =
     });
     return;
   }
-  next();
-});
-
-// Ahead of the gates, to count the conversation requests they refuse.
-apiRouter.use("/instances/:id/conversation", (_request: Request, response: Response, next: NextFunction): void => {
-  response.on("finish", () => {
-    if (response.statusCode === 401) conversationCounters.count("auth", "unauthorized");
-    if (response.statusCode === 403) conversationCounters.count("auth", "forbidden");
-  });
   next();
 });
 
@@ -860,7 +872,27 @@ apiRouter.get(
   "/config",
   wrapAsync(async (_request, response) => {
     const state: DashboardState = await loadState();
-    response.json({ ...state.config, configured: state.config.locations.length > 0 });
+    const conversation: ConversationFlags = conversationFlags(state.config.conversation);
+    response.json({ ...state.config, conversation, configured: state.config.locations.length > 0 });
+  })
+);
+
+// Its own route: PUT /config needs the whole list of locations.
+apiRouter.put(
+  "/config/conversation",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    const flags: ConversationFlags | null = await updateState<ConversationFlags | null>(async (draft) => {
+      const next: ConversationFlags | null = applyFlagsPatch(conversationFlags(draft.config.conversation), request.body);
+      if (next === null) return { result: null };
+      draft.config.conversation = next;
+      return { result: next, nextState: draft };
+    });
+    if (flags === null) {
+      response.status(400).json({ error: "Provide enabled, or read and write per provider, as true or false." });
+      return;
+    }
+    response.json(flags);
   })
 );
 
@@ -933,7 +965,7 @@ apiRouter.put(
       };
       return { result: draft.config, nextState: draft };
     });
-    response.json({ ...savedConfig, configured: true });
+    response.json({ ...savedConfig, conversation: conversationFlags(savedConfig.conversation), configured: true });
   })
 );
 
@@ -1971,6 +2003,7 @@ apiRouter.patch(
 // The transcript of the session, read only (docs/mi-3.0/adr-002-transport-and-resources.md).
 apiRouter.get(
   "/instances/:id/conversation",
+  refuseToken,
   wrapAsync(async (request, response) => {
     const before: unknown = request.query.before;
     let reply: HistoryReply;
@@ -1987,7 +2020,7 @@ apiRouter.get(
       console.error(`[server] conversation history failed: ${(error as Error).name}`);
       reply = historyError("internal");
     }
-    response.status(reply.status).set("Cache-Control", "no-store").json(reply.body);
+    response.status(reply.status).json(reply.body);
   })
 );
 

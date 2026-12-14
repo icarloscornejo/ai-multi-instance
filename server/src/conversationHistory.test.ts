@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStateEntry } from "./agentState";
 import { parseConversationMessage, type ConversationEvent, type ConversationMessage } from "./conversationContract";
 import { createConversationCounters, type ConversationCounters } from "./conversationCounters";
+import { conversationFlags } from "./conversationFlags";
 import {
   createConversationHistory,
   decodeCursor,
@@ -75,6 +76,7 @@ function service(overrides: Partial<ConversationHistoryDeps> = {}) {
     parsers: { claude: parser, codex: parser },
     codexSessionsRoot: () => path.join(root, "codex", "sessions"),
     counters,
+    flags: async () => conversationFlags(undefined),
     ...overrides,
   });
 }
@@ -88,6 +90,16 @@ function message(reply: HistoryReply): ConversationMessage {
   if (!parsed.ok) throw new Error(parsed.error.message);
   return parsed.message;
 }
+
+describe("the read flag", () => {
+  it("is the one of the provider the pane runs, not of the instance", async () => {
+    // A claude instance whose pane now runs codex.
+    resolution = { status: "unresolved", provider: "codex", reason: "no-report" };
+    const history = service({ flags: async () => conversationFlags({ providers: { codex: { read: false } } }) });
+    const reply: HistoryReply = await history.read(instance, {});
+    expect(reply.status).toBe(409);
+  });
+});
 
 async function snapshot(history = service()): Promise<Snapshot> {
   const reply: HistoryReply = await history.read(instance, {});

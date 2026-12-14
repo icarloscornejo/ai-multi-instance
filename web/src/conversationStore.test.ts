@@ -177,6 +177,16 @@ describe("snapshot and deltas", () => {
 });
 
 describe("connection", () => {
+  it("drops the content and stays closed when the view is turned off", async () => {
+    const { store, sockets, socket } = opened({ before: "h1" });
+    socket().send({ schemaVersion: 1, type: "error", error: { code: "conversation-disabled", message: "Off", retryable: false } });
+    socket().drop(4003);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(store.getState()).toMatchObject({ connection: "closed", before: null, events: [], error: { code: "conversation-disabled" } });
+    expect(store.getState().identity).toBeUndefined();
+    expect(sockets).toHaveLength(1);
+  });
+
   it("keeps the content stale while reconnecting, until a snapshot arrives", async () => {
     const { store, sockets, socket } = opened();
     socket().drop();

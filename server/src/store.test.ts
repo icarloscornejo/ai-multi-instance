@@ -314,6 +314,17 @@ describe("saveState", () => {
   });
 });
 
+describe("migrateLegacyState with the conversation flags", () => {
+  const legacy = (config: Record<string, unknown>) =>
+    migrateLegacyState({ config: { locations: ["/repo"], enabledProviders: ["claude"], ...config }, instances: [], sessionsByKey: {} } as never);
+
+  it("keeps them across a load, fails closed on a bad one and adds none where there are none", () => {
+    expect(legacy({ conversation: { enabled: false } }).config.conversation?.enabled).toBe(false);
+    expect(legacy({ conversation: { enabled: "false" } }).config.conversation?.enabled).toBe(false);
+    expect("conversation" in legacy({}).config).toBe(false);
+  });
+});
+
 describe("migrateLegacyState with gitlabTokenEnv", () => {
   function legacyWith(config: Record<string, unknown>): Parameters<typeof migrateLegacyState>[0] {
     return { config: { locations: ["/repo"], enabledProviders: ["claude"], ...config }, instances: [], sessionsByKey: {} } as never;

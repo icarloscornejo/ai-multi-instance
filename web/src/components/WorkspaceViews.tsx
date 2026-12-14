@@ -18,11 +18,14 @@ interface SessionTabsProps {
   onChange: (next: SessionTabKey, clicked: boolean) => void;
   // True while a tab chosen with the keyboard keeps the focus: the terminal must not take it.
   onKeyboardFocus: (held: boolean) => void;
+  // False while reading is turned off for this session.
+  conversation: boolean;
 }
 
 // V4's .tabs bar above the terminal.
-export function SessionTabs({ value, onChange, onKeyboardFocus }: SessionTabsProps) {
-  const index: number = SESSION_TABS.findIndex((tab) => tab.key === value);
+export function SessionTabs({ value, onChange, onKeyboardFocus, conversation }: SessionTabsProps) {
+  const tabs = SESSION_TABS.filter((tab) => conversation || tab.key !== "conversation");
+  const index: number = tabs.findIndex((tab) => tab.key === value);
   return (
     // A landmark: the bar sits between the header and main.
     <nav aria-label="Session tabs" className="shrink-0">
@@ -30,9 +33,9 @@ export function SessionTabs({ value, onChange, onKeyboardFocus }: SessionTabsPro
       role="tablist"
       aria-label="Session views"
       onKeyDown={(event) =>
-        onTabListKeyDown(event, index, SESSION_TABS.length, (next) => {
+        onTabListKeyDown(event, index, tabs.length, (next) => {
           onKeyboardFocus(true);
-          onChange(SESSION_TABS[next].key, false);
+          onChange(tabs[next].key, false);
         })
       }
       onBlur={(event) => {
@@ -40,7 +43,7 @@ export function SessionTabs({ value, onChange, onKeyboardFocus }: SessionTabsPro
       }}
       className="flex h-[43px] gap-[4px] border-b border-line bg-panel px-[15px]"
     >
-      {SESSION_TABS.map((tab) => (
+      {tabs.map((tab) => (
         <button
           key={tab.key}
           type="button"

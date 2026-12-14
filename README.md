@@ -87,6 +87,36 @@ remote access. It is stored hashed, it guards both the page and the live
 terminal connection, and the named tunnel refuses public requests if the
 password ever goes away.
 
+## Conversation view (beta)
+
+The Conversation tab shows the chat of a Claude Code or Codex instance next to
+its terminal, on the same running agent. It is read only: you still answer in
+the Terminal. It reads the transcript the agent already writes and keeps no
+copy of it. Whoever can open the terminal can open it, under the same password
+and network rules; requests carrying an orchestrator or conductor token are
+refused.
+
+It is on by default. To turn it off, on the Mac (no restart, no agent is
+touched):
+
+```sh
+curl -X PUT http://localhost:3001/api/config/conversation \
+  -H 'content-type: application/json' -d '{"enabled":false}'
+```
+
+Send `{"enabled":true}` to turn it back on (reload an open page to get the tab
+back), or
+`{"providers":{"codex":{"read":false}}}` for one provider only. With a password
+set, log in first and reuse the cookie:
+
+```sh
+read -rs PASSWORD
+printf '{"password":"%s"}' "$PASSWORD" |
+  curl -c mi.cookies -H 'content-type: application/json' -d @- http://localhost:3001/api/auth/login
+```
+
+then add `-b mi.cookies` to the command above, and delete `mi.cookies` after.
+
 ## Screen tests
 
 Playwright renders the real web app against a mocked API and a stub terminal

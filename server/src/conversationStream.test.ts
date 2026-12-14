@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import type { ConversationMessage } from "./conversationContract";
 import { createConversationCounters } from "./conversationCounters";
+import { conversationFlags } from "./conversationFlags";
 import { createConversationHistory, defaultHistoryDeps, historyError } from "./conversationHistory";
 import type { IdentityResolution } from "./conversationIdentity";
 import {
@@ -43,6 +44,8 @@ let failHistory: boolean;
 let closedStreams: number;
 // 0: no timer, the test drives every tick.
 let tickMs: number;
+// The stored conversation flags, undefined for the defaults.
+let flags: unknown;
 
 const line = (uuid: string, text: string): string =>
   `${JSON.stringify({ type: "user", uuid, timestamp: "2026-12-14T10:00:00.000Z", message: { content: text } })}\n`;
@@ -60,6 +63,7 @@ beforeEach(() => {
   failHistory = false;
   closedStreams = 0;
   tickMs = 0;
+  flags = undefined;
 });
 
 afterEach(async () => {
@@ -87,7 +91,8 @@ function makeHub(): ConversationHub {
   const counters = createConversationCounters(() => clock, () => undefined);
   const agentState = async (): Promise<undefined> => undefined;
   const registry = createLiveRegistry(resolve, async () => null);
-  const history = createConversationHistory({ ...defaultHistoryDeps, resolve, agentState, isReady: () => true, counters });
+  const readFlags = async () => conversationFlags(flags);
+  const history = createConversationHistory({ ...defaultHistoryDeps, resolve, agentState, isReady: () => true, counters, flags: readFlags });
   const hub: ConversationHub = createConversationHub({
     loadInstance: async (id) => instances.find((instance) => instance.id === id),
     registry: {
@@ -104,6 +109,7 @@ function makeHub(): ConversationHub {
     agentState,
     isReady: () => true,
     counters,
+    flags: readFlags,
     now: () => clock,
     tickMs,
   });
@@ -153,6 +159,48 @@ async function join(hub: ConversationHub, socket: FakeSocket = fakeSocket()): Pr
   await hub.tick();
   return socket;
 }
+
+describe("the flags on the live stream", () => {
+  it.each([
+    ["the master flag", { enabled: false }],
+    ["the provider's read flag", { providers: { claude: { read: false } } }],
+  ])("ends every socket and releases the watcher when %s goes off, with no more events", async (_name, off) => {
+    const hub: ConversationHub = makeHub();
+    const socket: FakeSocket = await join(hub);
+    flags = off;
+    say("u2", "two");
+    await hub.tick();
+    expect(texts(socket.messages)).toEqual(["snapshot:one", "error:conversation-disabled"]);
+    expect(socket.closed).toHaveLength(1);
+    expect(hub.watcherCount()).toBe(0);
+    expect(closedStreams).toBe(1);
+  });
+
+  it("gives a client that connects while off nothing of the transcript", async () => {
+    flags = { enabled: false };
+    const socket: FakeSocket = await join(makeHub());
+    expect(texts(socket.messages)).toEqual(["error:conversation-disabled"]);
+  });
+
+  it("refuses the upgrade to a request with a token", async () => {
+    const upgrade = createConversationUpgrade(makeHub());
+    const server: http.Server = http.createServer();
+    server.on("upgrade", (request, socket, head) => upgrade.handle(request, socket, head, "inst"));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const client = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/`, {
+      headers: { authorization: "Bearer anything" },
+    });
+    const status = await new Promise<number>((done) => {
+      client.on("unexpected-response", (_request, response) => done(response.statusCode ?? 0));
+      client.on("open", () => done(101));
+      // The refused handshake also surfaces as an error.
+      client.on("error", () => undefined);
+    });
+    expect(status).toBe(403);
+    upgrade.server.close();
+    server.close();
+  });
+});
 
 describe("AC1: one watcher, the same events in order", () => {
   it("serves two real sockets a snapshot and then the same numbered events", async () => {

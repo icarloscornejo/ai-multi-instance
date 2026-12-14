@@ -13,6 +13,7 @@ import { createConversationRegistry, type ConversationAdapter } from "./conversa
 import { CONVERSATION_SCHEMA_VERSION } from "./conversationContract";
 import type { ConversationEvent, ConversationStatus } from "./conversationContract";
 import { conversationCounters, type ConversationCounters } from "./conversationCounters";
+import { CONVERSATION_DISABLED, canRead, type ConversationFlags } from "./conversationFlags";
 import {
   STATUS,
   conversationHistory,
@@ -39,6 +40,7 @@ const MAX_QUEUE_BYTES: number = 4 * 1024 * 1024;
 const MAX_INBOUND_BYTES: number = 64 * 1024;
 const MAX_PRIME_READS = 8;
 
+const CLOSE_DISABLED = 4003;
 const CLOSE_UNKNOWN_INSTANCE = 4004;
 const CLOSE_TOO_MANY = 4008;
 const CLOSE_TOO_SLOW = 4009;
@@ -96,6 +98,7 @@ export interface HubDeps {
   agentState: (instance: InstanceRecord) => Promise<AgentStateEntry | undefined>;
   isReady: (instanceId: string) => boolean;
   counters: ConversationCounters;
+  flags: () => Promise<ConversationFlags>;
   now: () => number;
   // 0: no timer, the caller drives `tick`.
   tickMs: number;
@@ -108,6 +111,7 @@ const defaultHubDeps = (): HubDeps => ({
   agentState: defaultHistoryDeps.agentState,
   isReady: isAgentReady,
   counters: conversationCounters,
+  flags: defaultHistoryDeps.flags,
   now: Date.now,
   tickMs: TICK_MS,
 });
@@ -118,6 +122,8 @@ interface Watcher {
   joiners: Set<HubSocket>;
   clients: Set<HubSocket>;
   instance?: InstanceRecord;
+  // What the pane runs, once asked.
+  provider?: string;
   stream?: LiveStream;
   // What was in the file before the stream opened has been read past.
   primed: boolean;
@@ -174,6 +180,16 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
       timer = undefined;
     }
     return deps.registry.close(watcher.instanceId);
+  }
+
+  // Ends everyone and releases the watcher when reading is off. Only the stream stops: the agent runs on.
+  async function stopIfTurnedOff(watcher: Watcher): Promise<boolean> {
+    const flags: ConversationFlags = await deps.flags();
+    if (flags.enabled && (watcher.provider === undefined || canRead(flags, watcher.provider))) return false;
+    const off: string = errorText(CONVERSATION_DISABLED, "The conversation view is turned off. Use the Terminal view.", false);
+    for (const socket of [...watcher.clients, ...watcher.joiners]) end(watcher, socket, off, CLOSE_DISABLED);
+    await release(watcher);
+    return true;
   }
 
   // A new epoch: everyone needs a snapshot before any event of it.
@@ -238,6 +254,10 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     watcher.checkedAt = deps.now();
     // A failed probe proves no change.
     if (resolution.status === "unknown" && watcher.signature !== undefined) return;
+    if (resolution.status === "resolved") watcher.provider = resolution.identity.provider;
+    else watcher.provider = resolution.status === "unresolved" ? resolution.provider : instance.provider;
+    // Before the first read of the transcript.
+    if (await stopIfTurnedOff(watcher)) return;
     const signature: string =
       resolution.status === "resolved"
         ? resolution.identity.conversationKey
@@ -321,6 +341,8 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
       if (deps.now() - watcher.emptySince >= RELEASE_MS) await release(watcher);
       return;
     }
+    // Every turn, not only every check: nothing is read or sent once it is off.
+    if (await stopIfTurnedOff(watcher)) return;
     if (watcher.dirty || deps.now() - watcher.checkedAt >= CHECK_MS) {
       watcher.dirty = false;
       await check(watcher);
@@ -416,6 +438,13 @@ export function createConversationUpgrade(hub: ConversationHub, counters: Conver
   return {
     server,
     handle(request: IncomingMessage, socket: Duplex, head: Buffer, instanceId: string): void {
+      // A browser sends none: a token opens no transcript, with or without a password.
+      if (/^bearer\b/i.test(request.headers.authorization ?? "")) {
+        counters.count("auth", "forbidden");
+        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+        socket.destroy();
+        return;
+      }
       // Closing sockets count too: their queue is still held.
       if (server.clients.size >= MAX_SOCKETS) {
         socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");

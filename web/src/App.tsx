@@ -12,6 +12,7 @@ import { MobileTerminalChrome, SwitcherDialog } from "./components/MobileTermina
 import { SessionActions } from "./components/SessionActions";
 import { ConversationBoundary } from "./components/ConversationBoundary";
 import { ConversationPanel } from "./components/ConversationPanel";
+import { canRead, conversationFlags } from "../../server/src/conversationFlags";
 import { DetailsTab, SessionTabs, ViewTopbar, WorkspaceInspector, type SessionTabKey } from "./components/WorkspaceViews";
 import { NeedsYou } from "./components/NeedsYou";
 import { isOpenOldestKey, listNeeds, type Need } from "./needsYou";
@@ -276,12 +277,18 @@ export function App() {
   const sessionInstance: Instance | undefined = instances.find((candidate) => candidate.id === activeInstanceId);
   const sessionShown: boolean =
     view === null && !boardShown && (!isMobile || mobileScreen === "terminal") && sessionInstance !== undefined;
-  const shownTab: SessionTabKey =
+  const wantedTab: SessionTabKey =
     !sessionShown || sessionInstance === undefined
       ? "terminal"
       : sessionTab?.instanceId === sessionInstance.id
         ? sessionTab.key
         : preferredView(sessionInstance.id, sessionInstance.provider);
+  // The server enforces the flags; this only keeps the tab of a turned off view out of sight.
+  const conversationFlagsNow = conversationFlags(config?.conversation);
+  const readsSession: boolean = sessionInstance === undefined || canRead(conversationFlagsNow, sessionInstance.provider);
+  const shownTab: SessionTabKey = wantedTab === "conversation" && !readsSession ? "terminal" : wantedTab;
+  // A failed read leaves the tab: the server still refuses it.
+  const refreshConfig = (): void => void api.getConfig().then(setConfig, () => undefined);
   const detailsShown: boolean = shownTab === "details";
   const conversationShown: boolean = shownTab === "conversation";
   // The tabs can go away while focused, and React reports no blur then.
@@ -1246,6 +1253,7 @@ export function App() {
                 setSessionTab({ instanceId: activeInstanceId, key: next });
               }}
               onKeyboardFocus={setTabKeyboardFocus}
+              conversation={readsSession}
             />
           )}
           {/* bg-terminal only while there are terminals: the empty state sits on the app
@@ -1297,6 +1305,8 @@ export function App() {
                   entry={agentEntries[panelChild.id]}
                   restartPending={restartingInstanceIds.has(panelChild.id)}
                   isMobile={isMobile}
+                  conversation={canRead(conversationFlagsNow, panelChild.provider)}
+                  onConversationDisabled={refreshConfig}
                   onStep={stepPanel}
                   onClose={closePanel}
                   // A child that needs the person opens on its terminal, where the answer goes.
@@ -1354,6 +1364,7 @@ export function App() {
                     instanceId={activeInstance.id}
                     wait={agentEntries[activeInstance.id]?.wait}
                     onOpenTerminal={openTerminalTab}
+                    onDisabled={refreshConfig}
                   />
                 </ConversationBoundary>
               )}

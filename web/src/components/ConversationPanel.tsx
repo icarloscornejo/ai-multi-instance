@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { CONVERSATION_DISABLED } from "../../../server/src/conversationFlags";
 import { conversationStore, useConversation, type ConversationState } from "../conversationStore";
 import { clockTime, conversationView, type ConversationNotice } from "../conversationView";
 import { useThreadScroll } from "../hooks/useThreadScroll";
@@ -111,11 +112,21 @@ interface ConversationPanelProps {
   id?: string;
   wait?: WaitEvidence;
   onOpenTerminal: (focusTerminal?: boolean) => void;
+  // The server turned the view off.
+  onDisabled: () => void;
 }
 
-export function ConversationPanel({ instanceId, id, wait, onOpenTerminal }: ConversationPanelProps) {
+export function ConversationPanel({ instanceId, id, wait, onOpenTerminal, onDisabled }: ConversationPanelProps) {
   const state: ConversationState = useConversation(instanceId);
   const store = conversationStore(instanceId);
+  const errorCode: string | undefined = state.error?.code;
+  useEffect(() => {
+    // Asked of the store: subscribing has just cleared the error an earlier visit left.
+    if (conversationStore(instanceId).getState().error?.code !== CONVERSATION_DISABLED) return;
+    onDisabled();
+    onOpenTerminal();
+    // The callbacks are new on every render and are not what this waits for.
+  }, [errorCode, instanceId]);
   const { thread, notice } = conversationView(state, clockTime, wait);
   const { scroller, content, atEnd, onScroll, toEnd } = useThreadScroll(instanceId, state.generation, () => {
     if (!state.pageFailed) void store.loadOlder();

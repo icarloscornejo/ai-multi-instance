@@ -381,4 +381,22 @@ describe("history", () => {
     expect(await refusedFor(file, path.join(dir, "other"))).toEqual({ status: "unavailable", reason: "outside-roots" });
     expect(await refusedFor(path.join(dir, "none"), dir)).toEqual({ status: "unavailable", reason: "missing" });
   });
+
+  it("refuses a pipe, a folder, a linked folder and a path that climbs out", async () => {
+    const root: string = path.join(dir, "root");
+    const outside: string = path.join(dir, "outside");
+    mkdirSync(path.join(root, "folder.jsonl"), { recursive: true });
+    mkdirSync(outside);
+    writeFileSync(path.join(outside, "b.jsonl"), line(2));
+    symlinkSync(outside, path.join(root, "linked-dir"));
+    execFileSync("mkfifo", [path.join(root, "pipe.jsonl")]);
+    const reasonFor = async (target: string): Promise<string> => {
+      const result = await readHistory(target, [root], null, () => true);
+      return result.status === "unavailable" ? result.reason : result.status;
+    };
+    expect(await reasonFor(path.join(root, "pipe.jsonl"))).toBe("not-regular-file");
+    expect(await reasonFor(path.join(root, "folder.jsonl"))).toBe("not-regular-file");
+    expect(await reasonFor(path.join(root, "linked-dir", "b.jsonl"))).toBe("outside-roots");
+    expect(await reasonFor(`${root}/../outside/b.jsonl`)).toBe("outside-roots");
+  });
 });

@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isAgentProvider } from "./providers";
+import { conversationFlags } from "./conversationFlags";
 import { isValidTokenEnvName, normalizeGitlabHostKey } from "./prEventsGitlab";
 import type { AgentProvider, DashboardState, InstanceRecord, OrchestratorConfig } from "./types";
 
@@ -77,6 +78,7 @@ interface LegacyDashboardState {
     locations?: string[];
     enabledProviders?: string[];
     gitlabTokenEnv?: unknown;
+    conversation?: unknown;
   };
   instances: Array<
     Record<string, unknown> & {
@@ -110,6 +112,7 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
       locations: migratedLocations,
       enabledProviders: normalizeEnabledProviders(rawState.config.enabledProviders),
       ...(gitlabTokenEnv !== undefined ? { gitlabTokenEnv } : {}),
+      ...(rawState.config.conversation !== undefined ? { conversation: conversationFlags(rawState.config.conversation) } : {}),
     },
     instances: rawState.instances.map((instance) => {
       const { worktreePath, slotPath, branch, command, ...rest } = instance;

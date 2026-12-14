@@ -2,6 +2,7 @@
 // (docs/mi-3.0/adr-002-transport-and-resources.md).
 import { useSyncExternalStore } from "react";
 import { parseConversationMessage } from "../../server/src/conversationContract";
+import { CONVERSATION_DISABLED } from "../../server/src/conversationFlags";
 import { addEvent } from "../../server/src/conversationReducer";
 import { api } from "./api";
 import { retryDelayMs } from "./retry";
@@ -239,6 +240,12 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
       connect();
     } else if (message.type === "error") {
       fatal = !message.error.retryable;
+      if (message.error.code === CONVERSATION_DISABLED) {
+        // Turned off: none of what was read is kept.
+        cancelPage();
+        set({ ...EMPTY, generation: state.generation + 1, error: message.error });
+        return;
+      }
       set({ ...state, error: message.error });
     }
     // Receipts belong to sending, pages only come over HTTP.
