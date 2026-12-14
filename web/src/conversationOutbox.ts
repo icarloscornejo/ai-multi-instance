@@ -3,21 +3,26 @@
 // shortcut: never evicted, evict with the conversation stores when that weighs.
 import { useSyncExternalStore } from "react";
 import type { ConversationEvent, ConversationReceipt } from "../../server/src/conversationContract";
+import { sentText } from "../../server/src/sentText";
 
 export interface Outgoing {
   actionId: string;
   text: string;
   // The newest event the view had at send time, by the server's clock: older ones are not this one.
   since?: string;
+  // How many went with it.
+  images?: number;
   phase: "sending" | "sent" | "uncertain";
 }
 
 export interface Box {
   draft: string;
+  // Attached to the draft, not uploaded yet.
+  files: File[];
   sent: Outgoing[];
 }
 
-const EMPTY: Box = { draft: "", sent: [] };
+const EMPTY: Box = { draft: "", files: [], sent: [] };
 // An answer only moves a message forward.
 const RANK: Record<Outgoing["phase"], number> = { sending: 0, sent: 1, uncertain: 2 };
 
@@ -48,14 +53,22 @@ export function createOutbox() {
     setDraft(key: string, draft: string): void {
       set(key, { ...get(key), draft });
     },
+    setFiles(key: string, files: File[]): void {
+      set(key, { ...get(key), files });
+    },
     add(key: string, message: Omit<Outgoing, "phase">): void {
-      set(key, { draft: "", sent: [...get(key).sent, { ...message, phase: "sending" }] });
+      set(key, { draft: "", files: [], sent: [...get(key).sent, { ...message, phase: "sending" }] });
     },
     answered: advance,
-    // Nothing was typed: the text goes back, in front of anything written since.
-    refused(key: string, actionId: string, text: string): void {
+    // Nothing was typed: the text and images go back, in front of anything added since.
+    refused(key: string, actionId: string, text: string, files: File[] = []): void {
       const box: Box = get(key);
-      set(key, { draft: box.draft === "" ? text : `${text}\n${box.draft}`, sent: without(box, actionId) });
+      set(key, {
+        draft: box.draft === "" ? text : `${text}\n${box.draft}`,
+        // May pass the limit: none is dropped, the composer keeps Send off until some are removed.
+        files: [...files, ...box.files],
+        sent: without(box, actionId),
+      });
     },
     // Every view of the instance hears every receipt: an id not held here is another one's.
     receipt({ actionId, state, eventId }: Pick<ConversationReceipt, "actionId" | "state" | "eventId">): void {
@@ -75,14 +88,14 @@ export function createOutbox() {
       if (box.sent.length === 0) return;
       const found = new Set<string>();
       const inOrder: Outgoing[] = [...box.sent].sort((a, b) => Number(a.phase === "uncertain") - Number(b.phase === "uncertain"));
-      for (const { actionId, text, since } of inOrder) {
+      for (const { actionId, text, since, images = 0 } of inOrder) {
         const match: ConversationEvent | undefined = events.find(
           (event) =>
             event.kind === "message" &&
             event.role === "user" &&
             event.agentId === undefined &&
             !used.has(event.eventId) &&
-            event.text.trim() === text.trim() &&
+            sentText(event.text, images) === text.trim() &&
             (since === undefined || Date.parse(event.timestamp) > Date.parse(since)),
         );
         if (match === undefined) continue;

@@ -182,6 +182,15 @@ function isInputBox(window: ScreenWindow): boolean {
   return /^\s*[❯>](?!\s*\d+\.)(\s|$)/.test(window.lines[window.topBorder + 1] ?? "");
 }
 
+// The images waiting in the input box, undefined when there is no box. Never the history's. Joined
+// before counting: a narrow pane can wrap inside a marker.
+export function inputImageCount(paneText: string): number | undefined {
+  const window = screenWindow(stripAnsi(paneText));
+  if (window === null || !isInputBox(window)) return undefined;
+  const input: string = window.lines.slice(window.topBorder + 1, window.bottomBorder).join(" ").replace(/\s+/g, " ");
+  return input.match(/\[Image #\d+\]/g)?.length ?? 0;
+}
+
 // The last lines of the conversation: the input box and everything under it is chrome.
 export function conversationTail(paneText: string, count: number): string[] {
   const text: string = stripAnsi(paneText);

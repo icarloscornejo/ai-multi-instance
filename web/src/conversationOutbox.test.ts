@@ -93,7 +93,7 @@ describe("outbox", () => {
   it("returns a refused text to the draft without overwriting what was typed since", () => {
     const empty = sending("a1");
     empty.refused("k", "a1", "run the tests");
-    expect(empty.get("k")).toEqual({ draft: "run the tests", sent: [] });
+    expect(empty.get("k")).toEqual({ draft: "run the tests", files: [], sent: [] });
 
     const typed = sending("a1");
     typed.setDraft("k", "and lint");
@@ -146,5 +146,36 @@ describe("outbox", () => {
     outbox.reconcile("k", []);
     expect(calls).toBe(1);
     expect(outbox.get("k")).toBe(held);
+  });
+});
+
+describe("outbox images", () => {
+  const png = (name: string): File => new File(["x"], name, { type: "image/png" });
+
+  it("keeps the attached files with the draft, and takes them back when the send is refused", () => {
+    const outbox = createOutbox();
+    const first = png("a.png");
+    outbox.setFiles("k", [first]);
+    outbox.setDraft("k", "look");
+    outbox.add("k", { actionId: "a1", text: "look", since: SINCE, images: 1 });
+    expect(outbox.get("k").files).toEqual([]);
+    const later = png("b.png");
+    outbox.setFiles("k", [later]);
+    outbox.refused("k", "a1", "look", [first]);
+    expect(outbox.get("k")).toMatchObject({ draft: "look", files: [first, later], sent: [] });
+    // None is dropped, even past the limit of one message.
+    outbox.add("k", { actionId: "a2", text: "look", since: SINCE, images: 2 });
+    outbox.setFiles("k", Array.from({ length: 5 }, () => later));
+    outbox.refused("k", "a2", "look", [first, later]);
+    expect(outbox.get("k").files).toHaveLength(7);
+  });
+
+  it("drops a message with images once the transcript has it, markers and all", () => {
+    const outbox = createOutbox();
+    outbox.add("k", { actionId: "a1", text: "look", since: SINCE, images: 1 });
+    outbox.reconcile("k", [say("e1", "look")]);
+    expect(outbox.get("k").sent).toHaveLength(1);
+    outbox.reconcile("k", [say("e2", "[Image #4] look\n[Image]")]);
+    expect(outbox.get("k").sent).toEqual([]);
   });
 });

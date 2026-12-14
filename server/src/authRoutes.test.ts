@@ -577,7 +577,12 @@ describe("password normalization", () => {
 });
 
 describe("POST /pasted-images", () => {
-  const PNG_BYTES: Buffer = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  const PNG_BYTES: Buffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  it("answers 415 for bytes that are not the declared image type", async () => {
+    expect((await uploadAsSignedIn("image/png", Buffer.from("#!/bin/sh\n"))).status).toBe(415);
+    expect((await uploadAsSignedIn("image/jpeg", PNG_BYTES)).status).toBe(415);
+  });
 
   async function uploadAsSignedIn(contentType: string, rawBody: Buffer): Promise<AppResponse> {
     const { value: token } = await auth.issueToken();

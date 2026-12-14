@@ -12,6 +12,33 @@ export const PASTED_IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/webp": "webp",
 };
 
+export const PASTED_IMAGE_DIRECTORY: string = path.resolve(import.meta.dirname, "../../data/pasted-images");
+
+// The only names savePastedImage gives out: a UUID and a known extension.
+export const PASTED_IMAGE_NAME: RegExp = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|gif|webp)$/;
+
+// The type the bytes themselves say they are; the declared one is only what the client claims.
+export function sniffImageType(bytes: Buffer): string | undefined {
+  const ascii = (start: number, end: number): string => bytes.toString("latin1", start, end);
+  if (ascii(0, 8) === "\x89PNG\r\n\x1a\n") return "image/png";
+  if (ascii(0, 3) === "\xff\xd8\xff") return "image/jpeg";
+  if (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a") return "image/gif";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  return undefined;
+}
+
+// The saved image of that name, or nothing: a name is never a path, and a link is not followed.
+export async function resolvePastedImage(name: string, directory: string = PASTED_IMAGE_DIRECTORY): Promise<string | undefined> {
+  if (!PASTED_IMAGE_NAME.test(name)) return undefined;
+  const filePath: string = path.join(directory, name);
+  try {
+    return (await fs.lstat(filePath)).isFile() ? filePath : undefined;
+  } catch (error) {
+    if (isMissingFileError(error)) return undefined;
+    throw error;
+  }
+}
+
 // Claude Code has already read the image by the time a later paste could clear it, so old
 // files are dead weight.
 const PASTED_IMAGE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -52,9 +79,11 @@ export async function savePastedImage(imageBytes: Buffer, contentType: string, d
   if (extension === undefined) {
     throw new Error(`Unsupported pasted image type: ${contentType}`);
   }
-  await fs.mkdir(directory, { recursive: true });
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  // A folder from before is tightened too.
+  await fs.chmod(directory, 0o700);
   await removeExpiredImages(directory);
   const filePath: string = path.join(directory, `${randomUUID()}.${extension}`);
-  await fs.writeFile(filePath, imageBytes);
+  await fs.writeFile(filePath, imageBytes, { mode: 0o600 });
   return filePath;
 }

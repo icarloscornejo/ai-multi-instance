@@ -5,6 +5,7 @@ import {
   claudeScreen,
   conversationTail,
   currentMode,
+  inputImageCount,
   isAutoModeOn,
   isPromptEmpty,
   looksBusy,
@@ -284,6 +285,23 @@ function screen(
 }
 
 const STATUSLINE = ["  statusline line one", "  statusline line two", "  statusline line three"];
+
+describe("inputImageCount", () => {
+  it("counts only the markers inside the input box, never those of the history", () => {
+    const above = ["❯ [Image #7] an earlier message", "  ⎿  [Image #7]"];
+    expect(inputImageCount(screen("default", { above }))).toBe(0);
+    expect(inputImageCount(screen("default", { above, input: "❯ [Image #1] [Image #2]\n  more" }))).toBe(2);
+  });
+
+  it("counts a marker the CLI wrapped onto the next line", () => {
+    expect(inputImageCount(screen("default", { input: "❯ [Image #1] [Image\n  #2]" }))).toBe(2);
+  });
+
+  it("knows nothing without an input box", () => {
+    expect(inputImageCount("Do you trust this folder?\n❯ No, exit")).toBeUndefined();
+    expect(inputImageCount(screen("unknown", { input: "❯ 1. Yes" }))).toBeUndefined();
+  });
+});
 
 describe("conversationTail", () => {
   const above = ["one", "", "two", "\u001b[32mthree\u001b[0m"];

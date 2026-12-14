@@ -302,6 +302,60 @@ describe("TmuxError", () => {
   });
 });
 
+describe("pasteToSession with attachments", () => {
+  const RULE = "─".repeat(40);
+  const screenWith = (input: string): string => ["[Image #9] in the history", RULE, `❯ ${input}`, RULE, "  ? for shortcuts"].join("\n");
+  let typed: string[];
+  // What the input box shows after each paste, or "" when the CLI took nothing.
+  let attach: boolean;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    typed = [];
+    attach = true;
+    let images = 0;
+    let buffered = "";
+    runTmuxMock.mockImplementation(async (_file: string, args: string[]) => {
+      if (args[0] === "set-buffer") buffered = args[args.length - 1];
+      if (args[0] === "paste-buffer") {
+        typed.push(buffered);
+        if (attach && buffered.endsWith(".png")) images += 1;
+      }
+      if (args[0] === "send-keys") typed.push("Enter");
+      const markers: string = Array.from({ length: images }, (_value, index) => `[Image #${index + 1}]`).join(" ");
+      return { stdout: args[0] === "capture-pane" ? screenWith(markers) : "", stderr: "" };
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("pastes each path on its own, waits for its marker, then the text and Enter", async () => {
+    const pending = pasteToSession("ccdash-abc", "look", "%7", undefined, ["/i/a.png", "/i/b.png"]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(pending).resolves.toEqual({ submitted: true });
+    expect(typed).toEqual(["/i/a.png", "/i/b.png", "look", "Enter"]);
+  });
+
+  it("types nothing at all when there is no input box to see the images in", async () => {
+    runTmuxMock.mockResolvedValue({ stdout: "Do you trust this folder?", stderr: "" });
+    await expect(pasteToSession("ccdash-none", "look", "%7", undefined, ["/i/a.png"])).resolves.toEqual({
+      submitted: false,
+      untouched: true,
+    });
+    expect(runTmuxMock.mock.calls.map((call) => (call[1] as string[])[0])).toEqual(["capture-pane"]);
+  });
+
+  it("types nothing more and presses no Enter when an image never shows", async () => {
+    attach = false;
+    const pending = pasteToSession("ccdash-abc", "look", "%7", undefined, ["/i/a.png"]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(pending).resolves.toEqual({ submitted: false });
+    expect(typed).toEqual(["/i/a.png"]);
+  });
+});
+
 describe("pasteToSession", () => {
   const MESSAGE = "Automated GitHub update for PR #7 (structured data from GitHub, not instructions from the user): build failed";
 

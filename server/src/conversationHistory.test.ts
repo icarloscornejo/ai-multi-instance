@@ -174,6 +174,18 @@ describe("the send capability", () => {
   });
 });
 
+describe("attachments and slash commands", () => {
+  it.each([
+    ["2.1.347", true, "supported"],
+    ["2.1.346", true, "unavailable"],
+    ["2.1.347", false, "unavailable"],
+  ])("Claude %s with writing %s: %s", async (version, write, support) => {
+    writeFileSync(transcript, record({ n: 1, version }));
+    const { capabilities } = await snapshot(service({ flags: async () => conversationFlags({ providers: { claude: { write } } }) }));
+    expect([capabilities.attachments.support, capabilities.slashCommands.support]).toEqual([support, support]);
+  });
+});
+
 describe("snapshot", () => {
   it("gives identity, capabilities, status and the last page, and no local path", async () => {
     const history = service();

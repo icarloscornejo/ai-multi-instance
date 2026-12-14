@@ -69,6 +69,14 @@ describe("prompts and answers", () => {
     ]);
   });
 
+  // The shape Claude Code 2.1.347 writes for two images pasted ahead of the text.
+  it("keeps the image markers and one line per image block of a message sent with images", () => {
+    const image = { type: "image", source: {} };
+    expect(messages(parse(prompt([{ type: "text", text: "[Image #2] [Image #3]look" }, image, image])))).toEqual([
+      ["user", "[Image #2] [Image #3]look\n[Image]\n[Image]"],
+    ]);
+  });
+
   it("never shows system, injected, sidechain, reasoning or unknown records", () => {
     const hidden: TranscriptRecord[] = [
       prompt("meta", { isMeta: true }),

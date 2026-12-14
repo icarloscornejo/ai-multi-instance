@@ -4,10 +4,12 @@
 // the text is never logged.
 import { readAgentStateFile, parseAgentStateFile, type AgentStateEntry } from "./agentState";
 import { canRead, canWrite, type ConversationFlags } from "./conversationFlags";
-import { claudeCanReceive, claudeVersionOf, defaultHistoryDeps } from "./conversationHistory";
+import { claudeCanReceive, claudeHasExtras, claudeVersionOf, defaultHistoryDeps } from "./conversationHistory";
 import type { IdentityResolution, LiveIdentity } from "./conversationIdentity";
 import { conversationReceipts, receipt, type ReceiptStore, type SendError, type SendReceipt } from "./conversationReceipts";
+import { PASTED_IMAGE_NAME, resolvePastedImage } from "./pastedImages";
 import { claudeScreen, showsInterrupted, showsInterruptHint } from "./restartCommand";
+import { isComposerCommand } from "./slashCommands";
 import { withSessionLock } from "./sessionLock";
 import { isRestartInProgress } from "./sessionRestart";
 import {
@@ -28,6 +30,7 @@ const MIN_CLIENT_IDLE_SECONDS = 2;
 const MAX_REMEMBERED_STOPS = 1000;
 const MAX_PASTE_BYTES = 4000;
 const ACTION_ID = /^[A-Za-z0-9-]{8,64}$/;
+const MAX_IMAGES = 5;
 // How long a stop is watched for: ten looks, half a second apart.
 const STOP_LOOKS = 10;
 const STOP_LOOK_MS = 500;
@@ -51,6 +54,7 @@ export interface ConversationSenderDeps {
   lastClientInput: (tmuxSession: string) => Promise<number | null>;
   receipts: ReceiptStore;
   paste: typeof pasteToSession;
+  resolveImage: (name: string) => Promise<string | undefined>;
   now: () => number;
   capture: (pane: string) => Promise<string>;
   pressKey: (pane: string, key: "Escape") => Promise<void>;
@@ -71,6 +75,7 @@ const defaultSenderDeps: ConversationSenderDeps = {
   lastClientInput: (tmuxSession) => lastClientInput(tmuxSession),
   receipts: conversationReceipts,
   paste: (...parameters) => pasteToSession(...parameters),
+  resolveImage: (name) => resolvePastedImage(name),
   now: () => Date.now(),
   capture: (pane) => capturePane(pane, 100),
   pressKey: (pane, key) => sendKeyToPane(pane, key),
@@ -81,14 +86,23 @@ interface SendRequest {
   actionId: string;
   conversationKey: string;
   text: string;
+  // Names the server gave when they were uploaded, never paths.
+  images: string[];
 }
+
+// Needs a CLI new enough for them (claudeHasExtras).
+const usesExtras = ({ text, images }: SendRequest): boolean => images.length > 0 || isComposerCommand("claude", text);
 
 // The request, or the code that refuses it.
 function readRequest(body: unknown): SendRequest | SendError {
-  const { actionId, conversationKey, text } = (body ?? {}) as Record<string, unknown>;
+  const { actionId, conversationKey, text, images = [] } = (body ?? {}) as Record<string, unknown>;
   if (typeof actionId !== "string" || !ACTION_ID.test(actionId)) return "invalid-payload";
   if (typeof conversationKey !== "string" || conversationKey === "") return "invalid-payload";
   if (typeof text !== "string" || text.trim() === "") return "invalid-payload";
+  if (!Array.isArray(images) || images.length > MAX_IMAGES) return "invalid-payload";
+  if (!images.every((name): name is string => typeof name === "string" && PASTED_IMAGE_NAME.test(name))) return "invalid-payload";
+  // Send is Claude only, so these are its commands. One takes no images.
+  if (isComposerCommand("claude", text)) return images.length > 0 ? "invalid-payload" : { actionId, conversationKey, text, images };
   if (COMMAND.test(text)) return "unsupported-text";
   if (CONTROL.test(text) || LINE_CONTINUATION.test(text)) return "unsafe-text";
   try {
@@ -96,7 +110,7 @@ function readRequest(body: unknown): SendRequest | SendError {
   } catch {
     return Buffer.byteLength(text, "utf8") > MAX_PASTE_BYTES ? "text-too-long" : "unsafe-text";
   }
-  return { actionId, conversationKey, text };
+  return { actionId, conversationKey, text, images };
 }
 
 interface StopRequest {
@@ -194,7 +208,11 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
   }
 
   // What stands between the request and the keyboard, or the pane to type into.
-  async function check(instance: InstanceRecord, conversationKey: string): Promise<SendError | { pane: string; idleSince: number }> {
+  async function check(
+    instance: InstanceRecord,
+    conversationKey: string,
+    extras: boolean
+  ): Promise<SendError | { pane: string; idleSince: number }> {
     if (deps.isRestarting(instance.tmuxSession) || !deps.isReady(instance.id)) return "not-ready";
     const resolution: IdentityResolution = await deps.resolve(instance);
     if (resolution.status !== "resolved") return "not-ready";
@@ -203,7 +221,8 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     if (identity.provider !== "claude") return "send-unsupported";
     const flags: ConversationFlags = await deps.flags();
     if (!canRead(flags, identity.provider) || !canWrite(flags, identity.provider)) return "send-disabled";
-    if (!claudeCanReceive(await deps.claudeVersion(identity))) return "send-unsupported";
+    const version: string | null = await deps.claudeVersion(identity);
+    if (!(extras ? claudeHasExtras(version) : claudeCanReceive(version))) return "send-unsupported";
     const entry: AgentStateEntry | undefined = await deps.agentState(instance);
     if (entry?.state === "working") return "busy";
     if (entry?.state === "waiting") return "needs-terminal";
@@ -222,16 +241,24 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     return { pane: identity.paneId, idleSince: Date.parse(reported.updatedAt) };
   }
 
-  async function dispatch(instance: InstanceRecord, { actionId, conversationKey, text }: SendRequest): Promise<SendReceipt> {
-    const attempt = { actionId, instanceId: instance.id, conversationKey, text };
+  async function dispatch(instance: InstanceRecord, request: SendRequest): Promise<SendReceipt> {
+    const { actionId, conversationKey, text, images } = request;
+    const extras: boolean = usesExtras(request);
+    const attempt = { actionId, instanceId: instance.id, conversationKey, text, images };
     const answered: SendReceipt | undefined = deps.receipts.find(attempt);
     if (answered !== undefined) return answered;
     let pane: string;
+    const paths: string[] = [];
     // The newest keystroke of any terminal client: a newer one before Enter means the input changed.
     let typed: number | null;
     try {
-      const ready = await check(instance, conversationKey);
+      const ready = await check(instance, conversationKey, extras);
       if (typeof ready === "string") return receipt(actionId, "failed", ready);
+      for (const name of images) {
+        const path: string | undefined = await deps.resolveImage(name);
+        if (path === undefined) return receipt(actionId, "failed", "image-missing");
+        paths.push(path);
+      }
       const pasted: number | undefined = deps.lastPasteAt(instance.tmuxSession);
       if (pasted !== undefined && !(ready.idleSince > pasted) && deps.now() - pasted < SETTLE_FALLBACK_MS) {
         return receipt(actionId, "failed", "not-ready");
@@ -252,9 +279,11 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     if (!deps.receipts.start(attempt)) return receipt(actionId, "failed", "too-many-actions");
     try {
       const stillReady = async (): Promise<boolean> =>
-        typeof (await check(instance, conversationKey)) !== "string" && (await deps.lastClientInput(instance.tmuxSession)) === typed;
-      const { submitted } = await deps.paste(instance.tmuxSession, text, pane, stillReady);
+        typeof (await check(instance, conversationKey, extras)) !== "string" &&
+        (await deps.lastClientInput(instance.tmuxSession)) === typed;
+      const { submitted, untouched } = await deps.paste(instance.tmuxSession, text, pane, stillReady, paths);
       if (submitted) return deps.receipts.finish(actionId, "dispatched");
+      if (untouched) return deps.receipts.finish(actionId, "failed", "needs-terminal");
       console.error(`[server] send to ${instance.id}: pasted but not submitted`);
       return deps.receipts.finish(actionId, "uncertain", "pasted-not-submitted");
     } catch (error) {

@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { CONVERSATION_SCHEMA_VERSION } from "./conversationContract";
 import type { ConversationEvent, ConversationMessage } from "./conversationContract";
+import { sentText } from "./sentText";
 
 export type SendReceipt = Extract<ConversationMessage, { type: "receipt" }>;
 
@@ -14,7 +15,7 @@ const MAX_RECEIPTS = 1000;
 // [message, retryable]. A client shows the message as is.
 const ERRORS = {
   "invalid-payload": ["That message could not be read.", false],
-  "unsupported-text": ["Commands (starting with ! or /, or exit and quit) can only be typed in the Terminal view.", false],
+  "unsupported-text": ["This command (or !, exit, quit) can only be typed in the Terminal view.", false],
   "unsafe-text": ["The message has characters MI cannot type safely, or ends in a semicolon or a backslash.", false],
   "text-too-long": ["The message is too long to send from here (4000 bytes).", false],
   "instance-not-found": ["This session no longer exists.", false],
@@ -27,8 +28,9 @@ const ERRORS = {
   "terminal-active": ["Someone is typing in the terminal. Check it, then try again.", true],
   "action-conflict": ["That action id was already used for another message.", false],
   "too-many-actions": ["Too many messages were sent in the last minutes. Try again later.", true],
+  "image-missing": ["An attached image is no longer on the server. Send again.", true],
   "paste-failed": ["MI could not tell whether the text reached the terminal. Check it before sending again.", false],
-  "pasted-not-submitted": ["The text is in the terminal but was not submitted. Check it before sending again.", false],
+  "pasted-not-submitted": ["All or part of the message is in the terminal but was not submitted. Check it before sending again.", false],
   unconfirmed: ["MI could not confirm the message reached the conversation. Check it before sending again.", false],
   internal: ["MI could not check this session.", true],
   "stop-unavailable": ["MI cannot stop this agent from here. Use the Terminal view.", false],
@@ -55,6 +57,7 @@ export interface SendAttempt {
   instanceId: string;
   conversationKey: string;
   text: string;
+  images?: readonly string[];
 }
 
 interface Entry {
@@ -63,6 +66,7 @@ interface Entry {
   // The whole payload, to tell a repeat from a reuse of the id.
   fingerprint: string;
   textHash: string;
+  images: number;
   startedAt: number;
   // When it stopped being pending or dispatched.
   endedAt?: number;
@@ -70,8 +74,8 @@ interface Entry {
 }
 
 const hash = (value: string): string => createHash("sha256").update(value).digest("hex");
-const fingerprintOf = ({ instanceId, conversationKey, text }: SendAttempt): string =>
-  hash(JSON.stringify([instanceId, conversationKey, text]));
+const fingerprintOf = ({ instanceId, conversationKey, text, images = [] }: SendAttempt): string =>
+  hash(JSON.stringify([instanceId, conversationKey, text, images]));
 const open = ({ receipt: { state } }: Entry): boolean => state === "pending" || state === "dispatched";
 
 export function createReceiptStore(now: () => number = Date.now) {
@@ -113,6 +117,7 @@ export function createReceiptStore(now: () => number = Date.now) {
         conversationKey: attempt.conversationKey,
         fingerprint: fingerprintOf(attempt),
         textHash: hash(attempt.text.trim()),
+        images: attempt.images?.length ?? 0,
         startedAt: now(),
         receipt: receipt(attempt.actionId, "pending"),
       });
@@ -134,12 +139,15 @@ export function createReceiptStore(now: () => number = Date.now) {
         if (event.kind !== "message" || event.role !== "user") continue;
         const all: Entry[] = [...current().values()];
         if (all.some((entry) => entry.receipt.eventId === event.eventId)) continue;
-        const textHash: string = hash(event.text.trim());
+        const matches = (entry: Entry): boolean => {
+          const text: string | undefined = sentText(event.text, entry.images);
+          return text !== undefined && hash(text) === entry.textHash;
+        };
         const written: number = Date.parse(event.timestamp);
         const candidates: Entry[] = all.filter(
           (entry) =>
             entry.conversationKey === event.conversationKey &&
-            entry.textHash === textHash &&
+            matches(entry) &&
             entry.startedAt <= written &&
             (open(entry) || entry.receipt.state === "uncertain")
         );

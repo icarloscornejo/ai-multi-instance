@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { pickPastedImage } from "./pastedImage";
+import { imageProblem, MAX_IMAGE_BYTES, MAX_IMAGES, pickPastedImage } from "./pastedImage";
+
+describe("imageProblem", () => {
+  it("accepts a supported image within the limits, and names what is wrong otherwise", () => {
+    expect(imageProblem(fileOfType("image/webp"), 0)).toBeUndefined();
+    expect(imageProblem(fileOfType("image/tiff"), 0)).toMatch(/png, jpeg, gif/);
+    const huge: File = fileOfType("image/png");
+    Object.defineProperty(huge, "size", { value: MAX_IMAGE_BYTES + 1 });
+    expect(imageProblem(huge, 0)).toMatch(/20 MB/);
+    expect(imageProblem(new File([], "empty.png", { type: "image/png" }), 0)).toMatch(/empty/);
+    expect(imageProblem(fileOfType("image/png"), MAX_IMAGES)).toMatch(/5 images/);
+  });
+});
 
 function fileOfType(type: string): File {
   return new File(["bytes"], "clipboard", { type });

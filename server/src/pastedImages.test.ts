@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { savePastedImage } from "./pastedImages";
+import { resolvePastedImage, savePastedImage, sniffImageType } from "./pastedImages";
 
 const UUID_FILE_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/;
 const EIGHT_DAYS_MS = 8 * 24 * 60 * 60 * 1000;
@@ -80,5 +80,42 @@ describe("savePastedImage", () => {
 
     expect((await fs.stat(savedPath)).isFile()).toBe(true);
     expect(warn).toHaveBeenCalled();
+  });
+
+  it("keeps the folder and the file private, also in a folder that already existed", async () => {
+    await fs.chmod(directory, 0o755);
+
+    const savedPath: string = await savePastedImage(Buffer.from("x"), "image/png", directory);
+
+    expect((await fs.stat(directory)).mode & 0o777).toBe(0o700);
+    expect((await fs.stat(savedPath)).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("sniffImageType", () => {
+  it.each([
+    ["image/png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+    ["image/jpeg", [0xff, 0xd8, 0xff, 0xe0]],
+    ["image/gif", [...Buffer.from("GIF89a")]],
+    ["image/webp", [...Buffer.from("RIFF0000WEBPVP8 ")]],
+    [undefined, [...Buffer.from("RIFF0000WAVEfmt ")]],
+    [undefined, [...Buffer.from("<svg>")]],
+    [undefined, []],
+  ])("reads %s from the bytes", (type, bytes) => {
+    expect(sniffImageType(Buffer.from(bytes))).toBe(type);
+  });
+});
+
+describe("resolvePastedImage", () => {
+  it("finds only a saved image by its own name, never a path or a link", async () => {
+    const savedPath: string = await savePastedImage(Buffer.from("x"), "image/png", directory);
+    const name: string = path.basename(savedPath);
+    const link = "0198aaaa-bbbb-4ccc-8ddd-eeeeffff0001.png";
+    await fs.symlink(savedPath, path.join(directory, link));
+
+    expect(await resolvePastedImage(name, directory)).toBe(savedPath);
+    for (const refused of [`../${path.basename(directory)}/${name}`, savedPath, link, name.replace(/^./, "f"), "a.png"]) {
+      expect(await resolvePastedImage(refused, directory)).toBeUndefined();
+    }
   });
 });

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { isPromptEmpty } from "./restartCommand";
+import { inputImageCount, isPromptEmpty } from "./restartCommand";
 
 const execFileAsync = promisify(execFile);
 
@@ -350,15 +350,11 @@ export async function isPaneInMode(target: string): Promise<boolean> {
   return (await runTmux(["display-message", "-p", "-t", target, "#{pane_in_mode}#{pane_synchronized}"])) !== "00";
 }
 
-// `target` is a pane id when the text must reach one pane of a split session, not its active one.
-// `beforeEnter` is the last check: anything but true leaves the text unsent.
-export async function pasteToSession(
-  sessionName: string,
-  text: string,
-  target: string = sessionName,
-  beforeEnter?: () => Promise<boolean>
-): Promise<{ submitted: boolean }> {
-  assertPasteable(text);
+const ATTACH_LOOKS = 30;
+const ATTACH_LOOK_MS = 100;
+const sleep = (ms: number): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function bracketedPaste(sessionName: string, text: string, target: string): Promise<void> {
   const bufferName = `ccdash-pr-${randomBytes(8).toString("hex")}`;
   try {
     await runTmux(["set-buffer", "-b", bufferName, "--", text]);
@@ -370,7 +366,45 @@ export async function pasteToSession(
     await runTmux(["delete-buffer", "-b", bufferName]).catch(() => undefined);
     throw new TmuxError("Could not paste into the tmux session");
   }
-  await new Promise<void>((resolve) => setTimeout(resolve, ENTER_DELAY_MS));
+}
+
+// Claude turns a path into an image only when it is pasted alone, and takes a moment to read it:
+// each one is waited for, so neither the text nor Enter gets there first.
+async function imagesInInput(target: string): Promise<number | undefined> {
+  return inputImageCount(await capturePane(target, PROMPT_CAPTURE_LINES));
+}
+
+async function attach(sessionName: string, paths: readonly string[], target: string, before: number): Promise<boolean> {
+  for (const [index, path] of paths.entries()) {
+    await bracketedPaste(sessionName, path, target);
+    let shown = false;
+    for (let look = 0; look < ATTACH_LOOKS && !shown; look += 1) {
+      await sleep(ATTACH_LOOK_MS);
+      shown = (await imagesInInput(target)) === before + index + 1;
+    }
+    if (!shown) return false;
+  }
+  return true;
+}
+
+// `target` is a pane id when the text must reach one pane of a split session, not its active one.
+// `beforeEnter` is the last check: anything but true leaves the text unsent. `attachments` are image
+// files that go in ahead of the text; `untouched` says nothing at all was typed.
+export async function pasteToSession(
+  sessionName: string,
+  text: string,
+  target: string = sessionName,
+  beforeEnter?: () => Promise<boolean>,
+  attachments: readonly string[] = []
+): Promise<{ submitted: boolean; untouched?: true }> {
+  assertPasteable(text);
+  if (attachments.length > 0) {
+    const before: number | undefined = await imagesInInput(target);
+    if (before === undefined) return { submitted: false, untouched: true };
+    if (!(await attach(sessionName, attachments, target, before))) return { submitted: false };
+  }
+  await bracketedPaste(sessionName, text, target);
+  await sleep(ENTER_DELAY_MS);
   try {
     if (beforeEnter !== undefined && !(await beforeEnter())) return { submitted: false };
     await runTmux(["send-keys", "-t", target, "Enter"]);

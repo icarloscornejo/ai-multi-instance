@@ -60,6 +60,7 @@ function setup(changes: Partial<ConversationSenderDeps> = {}) {
     capture: async () => "",
     pressKey: async () => {},
     sleep: async () => {},
+    resolveImage: async () => undefined,
     ...changes,
   };
   return { sender: createConversationSender(deps), paste: (changes.paste as typeof paste | undefined) ?? paste };
@@ -257,6 +258,52 @@ describe("sending a prompt", () => {
     release();
     await held;
     expect(outcome(await sent)).toEqual(["failed", "not-ready"]);
+    expect(paste).not.toHaveBeenCalled();
+  });
+});
+
+describe("sending images and commands", () => {
+  const NAME = "0198aaaa-bbbb-4ccc-8ddd-eeeeffff0001.png";
+  const extras: Partial<ConversationSenderDeps> = {
+    claudeVersion: async () => "2.1.347",
+    resolveImage: async (name) => (name === NAME ? `/private/images/${name}` : undefined),
+  };
+  const pasted = (paste: ReturnType<typeof setup>["paste"]) => paste.mock.calls.map((call) => [call[1], call[4]]);
+
+  it("hands the server's own paths to the paste, with the text", async () => {
+    const { sender, paste } = setup(extras);
+    expect((await sender.send(INSTANCE, request({ text: "look", images: [NAME] }))).state).toBe("dispatched");
+    expect(pasted(paste)).toEqual([["look", [`/private/images/${NAME}`]]]);
+  });
+
+  it.each<[string, unknown, string]>([
+    ["a path", ["../secret.png"], "invalid-payload"],
+    ["an absolute path", [`/etc/${NAME}`], "invalid-payload"],
+    ["a list that is not one", NAME, "invalid-payload"],
+    ["too many", Array(6).fill(NAME), "invalid-payload"],
+    ["a file that is gone", [NAME.replace("0001", "0002")], "image-missing"],
+  ])("types nothing for %s", async (_name, images, code) => {
+    const { sender, paste } = setup(extras);
+    expect(outcome(await sender.send(INSTANCE, request({ images })))).toEqual(["failed", code]);
+    expect(paste).not.toHaveBeenCalled();
+  });
+
+  it("types a verified command, alone", async () => {
+    const { sender, paste } = setup(extras);
+    expect((await sender.send(INSTANCE, request({ text: "/security-review" }))).state).toBe("dispatched");
+    expect(outcome(await sender.send(INSTANCE, request({ text: "/security-review", images: [NAME] })))).toEqual(["failed", "invalid-payload"]);
+    expect(pasted(paste)).toEqual([["/security-review", []]]);
+  });
+
+  it("says nothing was typed when the paste never started", async () => {
+    const paste = vi.fn<ConversationSenderDeps["paste"]>(async () => ({ submitted: false, untouched: true }));
+    const { sender } = setup({ ...extras, paste });
+    expect(outcome(await sender.send(INSTANCE, request({ images: [NAME] })))).toEqual(["failed", "needs-terminal"]);
+  });
+
+  it.each([{ text: "look", images: [NAME] }, { text: "/code-review" }])("needs the verified Claude version for %j", async (body) => {
+    const { sender, paste } = setup({ ...extras, claudeVersion: async () => "2.1.346" });
+    expect(outcome(await sender.send(INSTANCE, request(body)))).toEqual(["failed", "send-unsupported"]);
     expect(paste).not.toHaveBeenCalled();
   });
 });

@@ -192,12 +192,24 @@ const OLD_CLI: ConversationCapability = {
   reason: "Sending needs a newer Claude Code. Reply from the Terminal view.",
 };
 
-function capabilitiesFor(read: ConversationCapability, send: ConversationCapability = READ_ONLY): ConversationCapabilities {
+function capabilitiesFor(
+  read: ConversationCapability,
+  send: ConversationCapability = READ_ONLY,
+  extras: boolean = false
+): ConversationCapabilities {
   const readOnly: Record<string, ConversationCapability> = Object.fromEntries(
     CONVERSATION_CAPABILITY_NAMES.map((name: ConversationCapabilityName) => [name, READ_ONLY])
   );
   // Stop types into the same terminal as send, so it is on exactly when send is.
-  return { ...(readOnly as Record<ConversationCapabilityName, ConversationCapability>), read, send, interrupt: send };
+  const attached: ConversationCapability = extras ? { support: "supported" } : READ_ONLY;
+  return {
+    ...(readOnly as Record<ConversationCapabilityName, ConversationCapability>),
+    read,
+    send,
+    interrupt: send,
+    attachments: attached,
+    slashCommands: attached,
+  };
 }
 
 // The oldest Claude Code that sending was tried on (ADR-001).
@@ -205,11 +217,18 @@ const MIN_CLAUDE_SEND: readonly number[] = [2, 1, 346];
 // ponytail: only the end of the transcript is looked at; a longer last record reads as no version.
 const VERSION_TAIL_BYTES: number = 256 * 1024;
 
-export function claudeCanReceive(version: string | null): boolean {
+function atLeast(version: string | null, minimum: readonly number[]): boolean {
   const parts: number[] = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "")?.slice(1).map(Number) ?? [];
-  const newer: number = parts.findIndex((part, index) => part !== MIN_CLAUDE_SEND[index]);
-  return parts.length === 3 && (newer === -1 || parts[newer] > MIN_CLAUDE_SEND[newer]);
+  const newer: number = parts.findIndex((part, index) => part !== minimum[index]);
+  return parts.length === 3 && (newer === -1 || parts[newer] > minimum[newer]);
 }
+
+export const claudeCanReceive = (version: string | null): boolean => atLeast(version, MIN_CLAUDE_SEND);
+
+// The oldest one the image markers and the composer's commands were tried on (MI-100).
+const MIN_CLAUDE_EXTRAS: readonly number[] = [2, 1, 347];
+
+export const claudeHasExtras = (version: string | null): boolean => atLeast(version, MIN_CLAUDE_EXTRAS);
 
 // The version that wrote the newest record carrying one, null when none can be read.
 export async function claudeVersionOf({ transcript }: Pick<LiveIdentity, "transcript">): Promise<string | null> {
@@ -393,14 +412,14 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
       events: ConversationEvent[] = [],
       before: string | null = null,
       incomplete = false,
-      send?: ConversationCapability
+      { send, extras }: { send?: ConversationCapability; extras?: boolean } = {}
     ): HistoryReply => ({
       status: 200,
       body: {
         schemaVersion: CONVERSATION_SCHEMA_VERSION,
         type: "snapshot",
         identity,
-        capabilities: capabilitiesFor(read, send),
+        capabilities: capabilitiesFor(read, send, extras),
         status,
         events,
         before,
@@ -448,9 +467,10 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
   }
 
   // Claude only (ADR-001). The state of the agent is checked when something is sent, not here.
-  async function sendOf(identity: LiveIdentity): Promise<ConversationCapability | undefined> {
-    if (identity.provider !== "claude" || !canWrite(await deps.flags(), identity.provider)) return undefined;
-    return claudeCanReceive(await claudeVersionOf(identity)) ? GUARDED_SEND : OLD_CLI;
+  async function sendOf(identity: LiveIdentity): Promise<{ send?: ConversationCapability; extras?: boolean }> {
+    if (identity.provider !== "claude" || !canWrite(await deps.flags(), identity.provider)) return {};
+    const version: string | null = await claudeVersionOf(identity);
+    return { send: claudeCanReceive(version) ? GUARDED_SEND : OLD_CLI, extras: claudeHasExtras(version) };
   }
 
   return {

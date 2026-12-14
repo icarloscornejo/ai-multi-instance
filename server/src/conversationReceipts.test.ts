@@ -103,3 +103,23 @@ it("refuses a new attempt when full instead of forgetting an id inside its windo
   expect(store.start(request("one-more"))).toBe(false);
   expect(store.find(request("action-0", "text 0"))?.state).toBe("pending");
 });
+
+describe("a message with images", () => {
+  const withImage = (actionId: string): void => {
+    store.start({ ...request(actionId, "look"), images: ["a.png"] });
+    store.finish(actionId, "dispatched");
+  };
+
+  it("is confirmed by the record that carries that many images", () => {
+    withImage("action-1");
+    store.observe([said({ text: "look" }), said({ eventId: "u2:0", text: "[Image #1] [Image #2] look\n[Image]\n[Image]" })]);
+    expect(states()).toEqual([["action-1", "dispatched", undefined]]);
+    store.observe([said({ eventId: "u3:0", text: "[Image #3] look\n[Image]" })]);
+    expect(states()).toEqual([["action-1", "confirmed", "u3:0"]]);
+  });
+
+  it("is not the same action as one with other images", () => {
+    withImage("action-1");
+    expect(store.find({ ...request("action-1", "look"), images: ["b.png"] })?.error?.code).toBe("action-conflict");
+  });
+});

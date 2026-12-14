@@ -43,7 +43,7 @@ import { ChildQueueFullError, enqueueChildMessage, listChildMessages, type Child
 import { DEFAULT_RETENTION_DAYS, historyStore, localCutoff, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter, type NewActivity } from "./history";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
-import { PASTED_IMAGE_EXTENSIONS, savePastedImage } from "./pastedImages";
+import { PASTED_IMAGE_DIRECTORY, PASTED_IMAGE_EXTENSIONS, savePastedImage, sniffImageType } from "./pastedImages";
 import { loadState, updateState } from "./store";
 import { capturePane, getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, signalChannel } from "./tmux";
 import { conversationTail } from "./restartCommand";
@@ -104,7 +104,6 @@ import type {
 const DEFAULT_FONT_SIZE = 13;
 
 const PASTED_IMAGE_TYPES: string[] = Object.keys(PASTED_IMAGE_EXTENSIONS);
-const PASTED_IMAGE_DIRECTORY: string = path.resolve(import.meta.dirname, "../../data/pasted-images");
 const parsePastedImageBytes = express.raw({ type: PASTED_IMAGE_TYPES, limit: "20mb" });
 
 type AsyncHandler = (request: Request, response: Response) => Promise<void>;
@@ -862,6 +861,10 @@ apiRouter.post(
     }
     if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
       response.status(400).json({ error: "The image is empty." });
+      return;
+    }
+    if (sniffImageType(request.body) !== contentType) {
+      response.status(415).json({ error: "The file is not the image type it says it is." });
       return;
     }
     const savedPath: string = await savePastedImage(request.body, contentType, PASTED_IMAGE_DIRECTORY);

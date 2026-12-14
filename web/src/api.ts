@@ -68,7 +68,10 @@ export const api = {
     requestJson(`/api/instances/${instanceId}/conversation?before=${encodeURIComponent(before)}`, { signal }),
 
   // The receipt, unchecked like the page: sendResult reads it.
-  sendConversationMessage: (instanceId: string, message: { actionId: string; conversationKey: string; text: string }): Promise<unknown> =>
+  sendConversationMessage: (
+    instanceId: string,
+    message: { actionId: string; conversationKey: string; text: string; images?: string[] },
+  ): Promise<unknown> =>
     requestJson(`/api/instances/${instanceId}/conversation/send`, { method: "POST", body: JSON.stringify(message) }),
   stopConversationTurn: (instanceId: string, turn: { actionId: string; conversationKey: string; turnStartedAt: string }): Promise<unknown> =>
     requestJson(`/api/instances/${instanceId}/conversation/stop`, { method: "POST", body: JSON.stringify(turn) }),
