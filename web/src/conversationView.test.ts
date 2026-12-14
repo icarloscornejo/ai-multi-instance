@@ -104,4 +104,18 @@ describe("conversationView", () => {
       notice: { title: "Conversation is read-only for this session", detail: "No confirmation", terminal: true },
     });
   });
+
+  it.each([
+    ["pending", "Waiting for your answer", "Answer it in the terminal.", true],
+    ["possible", "The agent may be waiting for you", "MI cannot confirm it. Check the terminal.", false],
+  ] as const)("replaces the notice of a %s wait with one that leads to the terminal", (wait, title, detail, warn) => {
+    expect(conversationView(loaded, () => "10:00", wait)).toEqual({
+      thread: true,
+      notice: { title, detail, terminal: true, focusTerminal: true, ...(warn && { warn }) },
+    });
+  });
+
+  it("keeps Retry of the notice the wait replaces", () => {
+    expect(conversationView({ ...loaded, error: failed }, () => "10:00", "pending").notice).toMatchObject({ retry: true });
+  });
 });

@@ -177,14 +177,30 @@ function screenWindow(paneText: string): ScreenWindow | null {
   return { lines, topBorder: borders[borders.length - 2], bottomBorder: borders[borders.length - 1] };
 }
 
+// A question dialog also draws rules: only a real prompt is an input box, never a numbered option.
+function isInputBox(window: ScreenWindow): boolean {
+  return /^\s*[❯>](?!\s*\d+\.)(\s|$)/.test(window.lines[window.topBorder + 1] ?? "");
+}
+
 // The last lines of the conversation: the input box and everything under it is chrome.
 export function conversationTail(paneText: string, count: number): string[] {
   const text: string = stripAnsi(paneText);
   const window = screenWindow(text);
-  // A question dialog also draws rules: cut only at a real prompt, never at a numbered option.
-  const isInputBox: boolean = window !== null && /^\s*[❯>](?!\s*\d+\.)(\s|$)/.test(window.lines[window.topBorder + 1] ?? "");
-  const lines: string[] = window && isInputBox ? window.lines.slice(0, window.topBorder) : text.split("\n");
+  const lines: string[] = window && isInputBox(window) ? window.lines.slice(0, window.topBorder) : text.split("\n");
   return lines.map((line) => line.trimEnd()).filter((line) => line !== "").slice(-count);
+}
+
+// What the visible screen proves: a permission or question dialog, the input box (so no dialog),
+// or neither. Read off Claude Code 2.1.346; a screen that changed wording proves nothing.
+export function claudeScreen(paneText: string): "dialog" | "input" | "unknown" {
+  const text: string = stripAnsi(paneText);
+  const filled: string[] = text.split("\n").filter((line) => line.trim() !== "");
+  // Claude wraps its own footer on a narrow pane.
+  const footer: string = filled.slice(-3).join(" ").replace(/\s+/g, " ");
+  // A long question puts its first option far above the footer.
+  if (/esc to cancel/i.test(footer) && filled.slice(-40).some((line) => /^\s*❯\s*\d+\.\s/.test(line))) return "dialog";
+  const window = screenWindow(text);
+  return window !== null && isInputBox(window) ? "input" : "unknown";
 }
 
 export function isPromptEmpty(paneText: string): boolean {

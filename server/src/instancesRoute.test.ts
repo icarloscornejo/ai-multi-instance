@@ -1165,7 +1165,7 @@ describe("GET /instances/agent-states", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      aaa111: { state: "waiting", updatedAt: "2026-11-02T10:00:00Z", needSince: "2026-11-02T10:00:00Z" },
+      aaa111: { state: "waiting", updatedAt: "2026-11-02T10:00:00Z", needSince: "2026-11-02T10:00:00Z", wait: "possible" },
     });
   });
 

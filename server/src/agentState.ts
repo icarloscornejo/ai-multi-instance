@@ -4,6 +4,8 @@ import { parseDelivery, type Delivery } from "./childDelivery";
 import { readCodexState, type CodexSnapshot } from "./codexState";
 import { snapshotDirectory } from "./liveStatus";
 import { findPaneAgent, type PaneAgent } from "./paneAgent";
+import { hasBackgroundFooter } from "./paneBackground";
+import { claudeScreen, looksBusy } from "./restartCommand";
 import type { InstanceRecord } from "./types";
 
 export type AgentState = "waiting" | "working" | "idle";
@@ -19,7 +21,12 @@ export interface ParsedAgentStateFile {
   turnStartedAt?: string;
   // The marker the agent ended its last turn with.
   delivery?: Delivery;
+  // Only on a wait that came from a Notification.
+  notification?: string;
 }
+
+// pending: something proves a request is open. possible: the agent said so, nothing confirms it still is.
+export type WaitEvidence = "pending" | "possible";
 
 export type ChildState = "waiting" | "working" | "delivered" | "background" | "stalled" | "idle";
 
@@ -29,6 +36,8 @@ export interface AgentStateEntry {
   // Present when the session needs the person: since when it waits, or when a stalled child
   // crossed its parent's threshold. The raw state of a stalled child stays idle.
   needSince?: string;
+  // Only on a waiting entry whose evidence was looked at.
+  wait?: WaitEvidence;
   // Only ever true; left out otherwise.
   stalled?: true;
   // Only for a child resolved together with its orchestrator.
@@ -44,9 +53,15 @@ export interface AgentStateDeps {
   // Both only asked about idle children.
   readPaneBackground?: (instance: InstanceRecord) => Promise<boolean>;
   readDelivery?: (instance: InstanceRecord, sinceMs: number) => Promise<Delivery | null>;
+  // The visible screen of the agent's pane, only asked about a waiting Claude. Without it the
+  // hook's wait stands as it is.
+  readScreen?: (instance: InstanceRecord) => Promise<string>;
 }
 
 const AGENT_STATES: readonly string[] = ["waiting", "working", "idle"];
+const WAIT_NOTIFICATIONS: readonly string[] = ["permission_prompt", "elicitation_dialog", "agent_needs_input"];
+// The hook can report a request before Claude has drawn its dialog.
+const DIALOG_DRAW_MS = 2_000;
 
 // The file is written by a hook script outside our control, so every read re-validates it
 // against the closed values instead of trusting what the writer was supposed to produce.
@@ -58,7 +73,7 @@ export function parseAgentStateFile(raw: string): ParsedAgentStateFile | null {
     return null;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const { state, paneJobPid, updatedAt, sessionId, since, turnStartedAt, delivery } = parsed as Record<string, unknown>;
+  const { state, paneJobPid, updatedAt, sessionId, since, turnStartedAt, delivery, notification } = parsed as Record<string, unknown>;
   const { key, sha, deliveredAt } = (delivery ?? {}) as Record<string, unknown>;
   const delivered: Delivery | null = parseDelivery(key, sha, deliveredAt);
   if (typeof state !== "string" || !AGENT_STATES.includes(state)) return null;
@@ -72,6 +87,7 @@ export function parseAgentStateFile(raw: string): ParsedAgentStateFile | null {
     since: typeof since === "string" && !Number.isNaN(Date.parse(since)) ? since : updatedAt,
     ...(typeof turnStartedAt === "string" && !Number.isNaN(Date.parse(turnStartedAt)) && { turnStartedAt }),
     ...(delivered !== null && { delivery: delivered }),
+    ...(typeof notification === "string" && WAIT_NOTIFICATIONS.includes(notification) && { notification }),
   };
 }
 
@@ -83,6 +99,24 @@ async function look<T>(instance: InstanceRecord, read: (() => Promise<T>) | unde
     console.error(`[server] could not check on ${instance.id}: ${(error as Error).name}`);
     return otherwise;
   }
+}
+
+// A Claude wait can outlive its request: the approved tool is still running, or Escape fired no
+// hook. The screen tells an open dialog from one that was answered, and working or idle is returned
+// only when it proves the latter.
+async function judgeClaudeWait(
+  instance: InstanceRecord,
+  parsed: ParsedAgentStateFile,
+  readScreen: (instance: InstanceRecord) => Promise<string>,
+  nowMs: number
+): Promise<WaitEvidence | "working" | "idle"> {
+  const pane: string = await look(instance, () => readScreen(instance), "");
+  const screen = claudeScreen(pane);
+  if (screen === "dialog") return "pending";
+  // A background agent can wait while the main input box is on screen.
+  if (parsed.notification === "agent_needs_input" || nowMs - Date.parse(parsed.updatedAt) <= DIALOG_DRAW_MS) return "possible";
+  if (looksBusy(pane)) return "working";
+  return screen === "input" && !hasBackgroundFooter(pane) ? "idle" : "possible";
 }
 
 // The one rule behind a child's state: waiting, working, delivered, background, stalled, else
@@ -162,7 +196,23 @@ export async function resolveAgentStates(
       if (agent.provider === "claude") parsed = claude;
       else if (agent.provider === "codex" && codex !== null) parsed = await readCodexState(codex, agent.startedAtMs, nowMs);
       if (parsed === null || agent.paneJobPid !== parsed.paneJobPid) return;
-      resolved[instance.id] = await describe(instance, instances, parsed, deps, nowMs);
+      let wait: WaitEvidence | undefined;
+      // Codex only reads waiting from an unanswered question record, which is evidence enough.
+      if (parsed.state === "waiting" && agent.provider === "codex") wait = "pending";
+      else if (parsed.state === "waiting" && deps.readScreen !== undefined) {
+        const judged = await judgeClaudeWait(instance, parsed, deps.readScreen, nowMs);
+        if (judged === "pending" || judged === "possible") wait = judged;
+        else {
+          // Answered: not an idle stretch that began with the question, so never stalled by it.
+          const isChild: boolean = instances.some((other) => other.id === instance.parentId && other.orchestrator !== undefined);
+          resolved[instance.id] = { state: judged, updatedAt: parsed.updatedAt, ...(isChild && { childState: judged }) };
+          return;
+        }
+      }
+      resolved[instance.id] = {
+        ...(await describe(instance, instances, parsed, deps, nowMs)),
+        ...(wait !== undefined && { wait }),
+      };
     })
   );
   return resolved;

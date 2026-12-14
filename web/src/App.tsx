@@ -288,13 +288,27 @@ export function App() {
   useEffect(() => {
     if (!sessionShown) setTabKeyboardFocus(false);
   }, [sessionShown]);
-  // From a conversation to its terminal: the focus lands on the tab, and stays there.
-  const openTerminalTab = (): void => {
+  // From a conversation to its terminal: the focus lands on the tab, and stays there. A pending
+  // request sends it into the terminal instead, where the answer is typed.
+  const openTerminalTab = (focusTerminal?: boolean): void => {
     // Only for now: a conversation that cannot be shown keeps the stored choice.
     setSessionTab(activeInstanceId === null ? null : { instanceId: activeInstanceId, key: "terminal" });
-    setTabKeyboardFocus(true);
-    document.querySelector<HTMLElement>('[aria-label="Session views"] [role="tab"]')?.focus();
+    setTabKeyboardFocus(!focusTerminal);
+    if (focusTerminal) setPendingFocusId(activeInstanceId);
+    else document.querySelector<HTMLElement>('[aria-label="Session views"] [role="tab"]')?.focus();
   };
+  // The terminal to focus once it is on screen.
+  const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
+  useEffect(() => {
+    if (pendingFocusId === null) return;
+    const onScreen: boolean =
+      panelChild !== undefined
+        ? panelTerminalId === pendingFocusId
+        : shownTab === "terminal" && activeInstanceId === pendingFocusId;
+    if (!onScreen) return;
+    terminalHandlesRef.current.get(pendingFocusId)?.focus();
+    setPendingFocusId(null);
+  }, [pendingFocusId, panelChild, panelTerminalId, shownTab, activeInstanceId]);
 
   // Single live-status poll for the active instance, shared by the inspector (Sidebar) and the
   // board. Off on mobile unless the board shows: InstanceSettingsSheet runs its own scoped poll.
@@ -1297,6 +1311,7 @@ export function App() {
                   }}
                   onTerminalShown={(shown) => setPanelTerminalId(shown ? panelChild.id : null)}
                   onOpenFull={(key) => openFull(panelChild.id, key)}
+                  onFocusTerminal={() => setPendingFocusId(panelChild.id)}
                   onSendKey={sendKeyToPanel}
                   onRestart={() => setRestartRequest(panelChild)}
                   onCancelSession={() => {
@@ -1335,7 +1350,11 @@ export function App() {
               )}
               {conversationShown && panelChild === undefined && activeInstance !== undefined && (
                 <ConversationBoundary key={activeInstance.id} instanceId={activeInstance.id} onOpenTerminal={openTerminalTab}>
-                  <ConversationPanel instanceId={activeInstance.id} onOpenTerminal={openTerminalTab} />
+                  <ConversationPanel
+                    instanceId={activeInstance.id}
+                    wait={agentEntries[activeInstance.id]?.wait}
+                    onOpenTerminal={openTerminalTab}
+                  />
                 </ConversationBoundary>
               )}
               {detailsShown && panelChild === undefined && activeInstance !== undefined && (

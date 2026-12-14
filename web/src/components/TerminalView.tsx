@@ -40,6 +40,8 @@ export interface TerminalViewHandle {
   // Sends, or holds while the terminal is reconnecting. False when neither happened; with
   // "confirmed" nothing is ever held, so true means it was sent.
   sendInput: (data: string, options?: { confirmed: boolean }) => boolean;
+  // Only once the terminal is on screen: a hidden one cannot take the keyboard.
+  focus: () => void;
 }
 
 // Instances the server closed for good (4004), for the life of the page: opening Settings and
@@ -550,7 +552,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     [instance.id, isUnblocked, showNotSent]
   );
 
-  useImperativeHandle(forwardedRef, () => ({ sendInput }), [sendInput]);
+  useImperativeHandle(forwardedRef, () => ({ sendInput, focus: () => terminalRef.current?.focus() }), [sendInput]);
 
   // On screen right now. The visible prop alone is not enough: the mobile home screen hides the
   // pool with display: none while the selected instance is still "visible".

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { quoteForShell } from "./providers";
 import {
   buildRestartCommand,
+  claudeScreen,
   conversationTail,
   currentMode,
   isAutoModeOn,
@@ -421,6 +422,68 @@ describe("sanitizeError", () => {
   it("gives the same fixed text for different errors and for non-errors", () => {
     expect(sanitizeError(new Error("one"))).toBe(sanitizeError(new Error("two")));
     expect(sanitizeError("a string")).toBe(sanitizeError(undefined));
+  });
+});
+
+// Screens captured from Claude Code 2.1.346.
+describe("claudeScreen", () => {
+  const RULE: string = "─".repeat(60);
+  const PERMISSION_DIALOG: string = [
+    "❯ Run this exact bash command: touch two.txt && sleep 20",
+    "  ⎿  $ touch two.txt && sleep 20",
+    RULE,
+    " Bash command",
+    " Create two.txt and wait 20 seconds",
+    "╌".repeat(60),
+    " touch two.txt && sleep 20",
+    "╌".repeat(60),
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. No",
+    "",
+    " tab to amend · esc to cancel",
+  ].join("\n");
+  const QUESTION_DIALOG: string = [
+    RULE,
+    "  Ask  Color   Talla   Submit",
+    "",
+    "  Which color?",
+    "  ❯ 1. Red",
+    "    2. Blue",
+    "    3. Type something else",
+    "",
+    "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to",
+    "  cancel",
+    "",
+  ].join("\n");
+  const INPUT_BOX: string = ["⏺ Done.", RULE, "❯ ", RULE, "  ⏸ manual mode on"].join("\n");
+
+  it.each([
+    ["a permission dialog", PERMISSION_DIALOG],
+    ["a question dialog whose footer wrapped", QUESTION_DIALOG],
+  ])("sees %s", (_name, pane) => {
+    expect(claudeScreen(pane)).toBe("dialog");
+  });
+
+  it.each([
+    ["an empty input box", INPUT_BOX],
+    ["a past prompt that starts with a number above the box", ["❯ 1. fix it", "⏺ Press esc to cancel", INPUT_BOX].join("\n")],
+  ])("sees the input box for %s", (_name, pane) => {
+    expect(claudeScreen(pane)).toBe("input");
+  });
+
+  it("sees a long question whose selected option is far above the footer", () => {
+    const options: string[] = Array.from({ length: 20 }, (_value, index) => `    description line ${index}`);
+    expect(claudeScreen([RULE, "  ❯ 1. Red", ...options, "  enter to select · esc to cancel"].join("\n"))).toBe("dialog");
+  });
+
+  it("ignores a numbered line far above the footer", () => {
+    const pane: string = ["❯ 1. fix it", ...Array.from({ length: 41 }, (_value, index) => `● line ${index}`), " esc to cancel"].join("\n");
+    expect(claudeScreen(pane)).toBe("unknown");
+  });
+
+  it("claims nothing for any other screen", () => {
+    expect(claudeScreen("$ ls\nfile.txt\n$ ")).toBe("unknown");
   });
 });
 

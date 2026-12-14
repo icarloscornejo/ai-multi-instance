@@ -174,14 +174,22 @@ describe("resolveAgentStates with Codex and Cursor", () => {
     const file: string = await writeRollout(RECORDED.slice(0, QUESTION_PENDING));
     return resolveAgentStates(
       [instance],
-      { readState: async () => null, readCodexSnapshot: async () => snapshotOf(file), findAgent: async () => agent },
+      {
+        readState: async () => null,
+        readCodexSnapshot: async () => snapshotOf(file),
+        findAgent: async () => agent,
+        // A rollout record is the evidence: the screen is never asked about Codex.
+        readScreen: async () => {
+          throw new Error("not read");
+        },
+      },
       NOW
     );
   }
 
   it("puts a waiting Codex session in Needs you", async () => {
     expect(await resolve(paneOf("codex"))).toEqual({
-      aaaa1111: { state: "waiting", updatedAt: "2026-12-02T12:25:32.264Z", needSince: "2026-12-02T12:25:32.264Z" },
+      aaaa1111: { state: "waiting", updatedAt: "2026-12-02T12:25:32.264Z", needSince: "2026-12-02T12:25:32.264Z", wait: "pending" },
     });
   });
 

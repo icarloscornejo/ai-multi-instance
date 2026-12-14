@@ -41,4 +41,12 @@ describe("NeedsYou", () => {
     expect(markup).toContain("Standalone");
     expect(markup).toContain("kestra");
   });
+
+  it("shows a possible wait differently from a verified one", () => {
+    const row = (kind: Need["kind"]): string => renderToStaticMarkup(<NeedList needs={[need(kind)]} onOpen={noop} />);
+    expect(row("possible")).toContain("Possible wait");
+    expect(row("possible")).toContain("Inspect");
+    expect(row("waiting")).not.toContain("Possible wait");
+    expect(row("waiting")).toContain("Respond");
+  });
 });

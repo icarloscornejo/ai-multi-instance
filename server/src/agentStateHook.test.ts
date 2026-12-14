@@ -258,7 +258,8 @@ describe("agent state hook script: never blocks or breaks the agent", () => {
     expect(stdout).toBe("");
     const written = await readState();
     expect(written).toMatchObject({ state: "waiting" });
-    expect(Object.keys(written ?? {}).sort()).toEqual(["event", "paneJobPid", "sessionId", "since", "state", "updatedAt"]);
+    expect(written).toMatchObject({ notification: "permission_prompt" });
+    expect(Object.keys(written ?? {}).sort()).toEqual(["event", "notification", "paneJobPid", "sessionId", "since", "state", "updatedAt"]);
   });
 
   it("never stores prompt text in any file of the cache directory, log included", async () => {

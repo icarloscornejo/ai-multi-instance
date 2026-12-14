@@ -43,10 +43,11 @@ decision=$(printf '%s' "$input" | jq -r '
        elif $event == "SessionStart" then (if (.source == "startup" or .source == "resume" or .source == "clear") then "idle" else "skip" end)
        elif $event == "SessionEnd" then "remove"
        else "skip" end) as $action
-    | if $action == "skip" then "skip" else "\($action) \($event)" end
+    # Kept for a wait only, and only from the three values matched above.
+    | (if $event == "Notification" and $action == "waiting" then $notification else "" end) as $asked
+    | if $action == "skip" then "skip" else "\($action) \($event) \($asked)" end
   end' 2>/dev/null)
-action="${decision%% *}"
-event_name="${decision#* }"
+read -r action event_name notification <<< "$decision"
 if [ -z "$decision" ] || [ "$action" = "skip" ]; then
   exit 0
 fi
@@ -114,6 +115,7 @@ if jq -n \
   --arg sessionId "$session_id" \
   --arg paneJobPid "$AI_PANE_JOB_PID" \
   --arg event "$event_name" \
+  --arg notification "$notification" \
   --arg updatedAt "$updated_at" \
   --arg key "$delivered_key" \
   --arg sha "$delivered_sha" \
@@ -125,6 +127,7 @@ if jq -n \
       else $previous.delivery end) as $delivery
    | {state: $state, sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event, updatedAt: $updatedAt,
       since: (if $previous.state == $state then $previous.since // $updatedAt else $updatedAt end)}
+     + (if $notification != "" then {notification: $notification} else {} end)
      + (if $turnStartedAt then {turnStartedAt: $turnStartedAt} else {} end)
      + (if $delivery then {delivery: $delivery} else {} end)' > "$tmp_file" \
   && mv "$tmp_file" "$state_file"; then

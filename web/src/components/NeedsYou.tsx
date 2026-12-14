@@ -25,7 +25,7 @@ function useRowData(instanceId: string, kind: Need["kind"]): { data: SessionData
         .getSessionData(instanceId, AbortSignal.timeout(ROW_POLL_MS))
         .catch(() => undefined);
       const tail: { lines: string[] } | undefined =
-        kind === "waiting" && data?.snapshot?.question === undefined
+        kind !== "stalled" && data?.snapshot?.question === undefined
           ? await api.getTerminalTail(instanceId, AbortSignal.timeout(ROW_POLL_MS)).catch(() => undefined)
           : undefined;
       if (!cancelled) setRow((previous) => ({ data: data ?? previous.data, lines: tail?.lines ?? previous.lines }));
@@ -59,6 +59,13 @@ function ChevronIcon() {
   );
 }
 
+// A possible wait keeps the color of waiting, broken: it is not confirmed.
+const BARS: Record<Need["kind"], string> = {
+  waiting: "bg-status-warn",
+  possible: "border-l-[3px] border-dashed border-status-warn",
+  stalled: "bg-diff-removed",
+};
+
 function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) => void }) {
   const { instance, parent, kind, since } = need;
   const { data, lines } = useRowData(instance.id, kind);
@@ -69,7 +76,7 @@ function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) =>
     <li className="grid grid-cols-[4px_minmax(0,1fr)_auto] items-center gap-[12px] border-line p-[12px_13px_12px_0] max-md:grid-cols-[3px_minmax(0,1fr)] max-md:gap-[9px] max-md:p-[11px_11px_11px_0] [&+li]:border-t">
       <div
         aria-hidden="true"
-        className={`h-full min-h-[44px] w-[3px] rounded-r-[3px] ${kind === "waiting" ? "bg-status-warn" : "bg-diff-removed"}`}
+        className={`h-full min-h-[44px] w-[3px] rounded-r-[3px] ${BARS[kind]}`}
       />
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-[9px]">
@@ -86,7 +93,7 @@ function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) =>
       </div>
       <div className="flex items-center gap-[8px] max-md:col-start-2 max-md:justify-between">
         <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-txt-secondary">
-          {formatWaited(since, Date.now())} {kind}
+          {formatWaited(since, Date.now())} {kind === "possible" ? "possibly waiting" : kind}
         </span>
         <Button variant={kind === "waiting" ? "primary" : "secondary"} className="max-md:min-h-[42px]" onClick={() => onOpen(instance.id)}>
           {kind === "waiting" ? "Respond" : "Inspect"} <ChevronIcon />

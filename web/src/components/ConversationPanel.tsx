@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { conversationStore, useConversation, type ConversationState } from "../conversationStore";
-import { conversationView, type ConversationNotice } from "../conversationView";
+import { clockTime, conversationView, type ConversationNotice } from "../conversationView";
 import { useThreadScroll } from "../hooks/useThreadScroll";
-import type { ConversationIdentity } from "../types";
+import type { ConversationIdentity, WaitEvidence } from "../types";
 import { Thread } from "./ConversationThread";
 import { Button } from "./primitives";
 
@@ -66,7 +66,7 @@ interface NoticeProps {
   notice: ConversationNotice;
   docked: boolean;
   onRetry: () => void;
-  onOpenTerminal: () => void;
+  onOpenTerminal: (focusTerminal?: boolean) => void;
 }
 
 export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps): ReactNode {
@@ -93,7 +93,7 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
         </Button>
       )}
       {notice.terminal && (
-        <Button variant="primary" onClick={onOpenTerminal}>
+        <Button variant="primary" onClick={() => onOpenTerminal(notice.focusTerminal)}>
           Open Terminal
         </Button>
       )}
@@ -106,10 +106,17 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
 export const panelClassName: string =
   "pb-safe flex min-h-0 min-w-0 flex-1 bg-terminal pointer-coarse:[&_button]:min-h-[44px] pointer-coarse:[&_button]:min-w-[44px] pointer-coarse:[&_summary]:min-h-[44px]";
 
-export function ConversationPanel({ instanceId, id, onOpenTerminal }: { instanceId: string; id?: string; onOpenTerminal: () => void }) {
+interface ConversationPanelProps {
+  instanceId: string;
+  id?: string;
+  wait?: WaitEvidence;
+  onOpenTerminal: (focusTerminal?: boolean) => void;
+}
+
+export function ConversationPanel({ instanceId, id, wait, onOpenTerminal }: ConversationPanelProps) {
   const state: ConversationState = useConversation(instanceId);
   const store = conversationStore(instanceId);
-  const { thread, notice } = conversationView(state);
+  const { thread, notice } = conversationView(state, clockTime, wait);
   const { scroller, content, atEnd, onScroll, toEnd } = useThreadScroll(instanceId, state.generation, () => {
     if (!state.pageFailed) void store.loadOlder();
   });

@@ -331,3 +331,75 @@ describe("child states", () => {
     expect(result.aaaa1111.childState).toBeUndefined();
   });
 });
+
+describe("waiting requests", () => {
+  const RULE: string = "─".repeat(60);
+  const DIALOG: string = [RULE, " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " esc to cancel"].join("\n");
+  const inputBox = (above: string = "⏺ Done.", footer: string = "  ⏸ manual mode on"): string =>
+    [above, RULE, "❯ ", RULE, footer].join("\n");
+  const ASKED = "2026-11-02T10:00:00Z";
+  const boss: InstanceRecord = instance("0rch0000", { orchestrator: { config: { idleThresholdMinutes: 5, historyRetentionDays: 30 } } });
+  const resolve = async (
+    pane: string | Error,
+    file: Record<string, unknown> = {},
+    target: InstanceRecord = instance("aaaa1111"),
+    minutesLater: number = 1
+  ) => {
+    const result = await resolveAgentStates(
+      [boss, target],
+      {
+        readState: async (id: string) => (id === target.id ? stateFile(file) : null),
+        findAgent: async () => agentOf(4242),
+        readScreen: async () => {
+          if (pane instanceof Error) throw pane;
+          return pane;
+        },
+      },
+      Date.parse(ASKED) + minutesLater * 60_000
+    );
+    return result[target.id];
+  };
+
+  it("is verified pending while its dialog is on screen", async () => {
+    expect(await resolve(DIALOG)).toMatchObject({ state: "waiting", wait: "pending", needSince: ASKED });
+  });
+
+  it.each([
+    ["working while the tool runs", inputBox("✻ Beaming… (5s · esc to interrupt)"), "working"],
+    ["idle once dismissed", inputBox(), "idle"],
+  ])("is gone when answered in the terminal: %s", async (_name, pane, state) => {
+    const entry = await resolve(pane);
+    expect(entry).toMatchObject({ state });
+    expect(entry.needSince).toBeUndefined();
+    expect(entry.wait).toBeUndefined();
+  });
+
+  it("does not turn a resolved child into a stalled one", async () => {
+    const entry = await resolve(inputBox(), {}, instance("c1", { parentId: "0rch0000" }), 60);
+    expect(entry).toMatchObject({ state: "idle", childState: "idle" });
+    expect(entry.needSince).toBeUndefined();
+  });
+
+  it.each([
+    ["the screen cannot be read", new Error("no pane"), {}, 1],
+    ["the screen says nothing", "$ ", {}, 1],
+    ["the dialog may not be drawn yet", inputBox(), { since: "2026-11-02T09:00:00Z" }, 0],
+    ["a background agent asked", inputBox(), { event: "Notification", notification: "agent_needs_input" }, 1],
+    ["work runs in the background", inputBox("⏺ Done.", "  ⏵⏵ accept edits on · 1 shell"), {}, 1],
+  ])("is only a possible wait when %s", async (_name, pane, file, minutesLater) => {
+    expect(await resolve(pane, file, instance("aaaa1111"), minutesLater)).toMatchObject({ state: "waiting", wait: "possible" });
+  });
+
+  it("drops a notification type it does not know", () => {
+    expect(parseAgentStateFile(stateFile({ notification: "something_else" }))).not.toHaveProperty("notification");
+  });
+
+  it("claims no wait level for a caller that does not read the screen", async () => {
+    const result = await resolveAgentStates([instance("aaaa1111")], {
+      readState: async () => stateFile(),
+      findAgent: async () => agentOf(4242),
+    });
+    expect(result.aaaa1111.state).toBe("waiting");
+    expect(result.aaaa1111.wait).toBeUndefined();
+  });
+});

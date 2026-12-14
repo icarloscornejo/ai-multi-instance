@@ -77,11 +77,11 @@ export function SegmentedControl<Value extends string>({
 export function StatusLabel({ kind, showDot = false }: { kind: StatusKind; showDot?: boolean }): ReactElement {
   // V4: heavier for what asks for attention or finished; idle is a hollow dot.
   const weight: string = ["waiting", "stalled", "failed", "completed", "delivered"].includes(kind) ? "font-[750]" : "font-[650]";
-  const dot: string = kind === "idle" ? "border border-current" : "bg-current";
+  const dot: string = kind === "idle" || kind === "possible" ? "border border-current" : "bg-current";
   return (
     <span className={`inline-flex items-center gap-[6px] text-[11px] leading-[normal] ${weight} ${statusTone(kind)}`}>
       {showDot && <span data-dot="" aria-hidden="true" className={`h-[6px] w-[6px] rounded-full ${dot}`} />}
-      {kind.charAt(0).toUpperCase() + kind.slice(1)}
+      {kind === "possible" ? "Possible wait" : kind.charAt(0).toUpperCase() + kind.slice(1)}
     </span>
   );
 }

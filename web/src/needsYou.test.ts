@@ -37,6 +37,13 @@ describe("listNeeds", () => {
     };
     expect(listNeeds(tied, INSTANCES).map((need) => need.instance.id)).toEqual(["busy", "solo"]);
   });
+
+  it("tells a possible wait apart from a verified one", () => {
+    const since = "2026-11-02T10:00:00Z";
+    const entry = { state: "waiting", updatedAt: since, needSince: since } as const;
+    const needs = listNeeds({ busy: { ...entry, wait: "possible" }, solo: { ...entry, wait: "pending" } }, INSTANCES);
+    expect(needs.map((need) => need.kind)).toEqual(["possible", "waiting"]);
+  });
 });
 
 describe("isOpenOldestKey", () => {

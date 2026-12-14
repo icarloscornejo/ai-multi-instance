@@ -56,6 +56,7 @@ export function segmentedButtonClassName(selected: boolean): string {
 
 export type StatusKind =
   | "waiting"
+  | "possible"
   | "stalled"
   | "failed"
   | "stopped"

@@ -129,6 +129,12 @@ describe("transitions", () => {
     expect(takeFresh(first.seen, needEvents([need("a", "waiting", "t1")])).fresh).toEqual([]);
   });
 
+  it("notifies once for a possible wait that turns out to be pending", () => {
+    const first = takeFresh(takeFresh(null, []).seen, needEvents([need("a", "possible", "t1")]));
+    expect(first.fresh).toMatchObject([{ kind: "waiting" }]);
+    expect(takeFresh(first.seen, needEvents([need("a", "waiting", "t1")])).fresh).toEqual([]);
+  });
+
   it("does not repeat a need that flickers, but a new one does fire", () => {
     const first = takeFresh(takeFresh(null, []).seen, needEvents([need("a", "waiting", "t1")]));
     const gone = takeFresh(first.seen, []);

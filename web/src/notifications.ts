@@ -62,12 +62,11 @@ export function notificationsActive(): boolean {
 }
 
 export function needEvents(needs: Need[]): NotificationEvent[] {
-  return needs.map(({ instance, kind, since }) => ({
-    key: `need:${instance.id}:${kind}:${since}`,
-    kind,
-    instanceId: instance.id,
-    label: instance.label,
-  }));
+  return needs.map(({ instance, kind: needKind, since }) => {
+    // One notification per wait, whether or not it is verified later.
+    const kind: NotificationKind = needKind === "possible" ? "waiting" : needKind;
+    return { key: `need:${instance.id}:${kind}:${since}`, kind, instanceId: instance.id, label: instance.label };
+  });
 }
 
 // A cancelled close is not a failure, and a close with no result is neither.

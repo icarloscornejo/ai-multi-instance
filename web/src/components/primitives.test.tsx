@@ -5,6 +5,7 @@ import { MetricRow, StatusLabel } from "./primitives";
 
 const TONE_BY_KIND: Record<StatusKind, string> = {
   waiting: "text-status-warn",
+  possible: "text-txt-secondary",
   stalled: "text-diff-removed",
   failed: "text-diff-removed",
   stopped: "text-diff-removed",

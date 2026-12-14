@@ -1,5 +1,6 @@
 // What the Conversation view says about the state of its store, and which buttons go with it.
 import type { ConversationState } from "./conversationStore";
+import type { WaitEvidence } from "./types";
 
 export interface ConversationNotice {
   title: string;
@@ -7,6 +8,8 @@ export interface ConversationNotice {
   warn?: boolean;
   retry?: boolean;
   terminal?: boolean;
+  // Open Terminal also puts the keyboard in the terminal: the answer is typed there.
+  focusTerminal?: boolean;
 }
 
 export interface ConversationView {
@@ -34,7 +37,27 @@ function staleNotice({ connection, freshAt, error }: ConversationState, formatTi
   };
 }
 
-export function conversationView(state: ConversationState, formatTime: (iso: string) => string = clockTime): ConversationView {
+const WAITS: Record<WaitEvidence, ConversationNotice> = {
+  pending: { title: "Waiting for your answer", detail: "Answer it in the terminal.", warn: true },
+  possible: { title: "The agent may be waiting for you", detail: "MI cannot confirm it. Check the terminal." },
+};
+
+// A wait outranks every other notice. There is no safe way to answer from here, so the only way on
+// is the terminal.
+export function conversationView(
+  state: ConversationState,
+  formatTime: (iso: string) => string = clockTime,
+  wait?: WaitEvidence,
+): ConversationView {
+  const view: ConversationView = storeView(state, formatTime);
+  if (wait === undefined) return view;
+  return {
+    thread: view.thread,
+    notice: { ...WAITS[wait], terminal: true, focusTerminal: true, ...(view.notice?.retry && { retry: true }) },
+  };
+}
+
+function storeView(state: ConversationState, formatTime: (iso: string) => string): ConversationView {
   const { identity, capabilities, connection, stale, error, events, before } = state;
   const read = capabilities?.read;
   if (read !== undefined && read.support !== "supported") {

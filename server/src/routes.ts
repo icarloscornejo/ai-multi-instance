@@ -1271,6 +1271,8 @@ apiRouter.get("/ticket-queue", wrapAsync(ticketQueueHandler(loadQueueFromEnviron
 const childLooks = {
   readPaneBackground,
   readDelivery: (instance: InstanceRecord, sinceMs: number) => readDeliveryFile(instance.locationPath, sinceMs),
+  // The visible screen only: it stays in the server.
+  readScreen: async (instance: InstanceRecord) => capturePane(await getOriginalPaneId(instance.tmuxSession), 0),
 };
 
 // State is written by the hook script straight to disk, so no route accepts it.

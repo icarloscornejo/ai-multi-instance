@@ -3,7 +3,7 @@ import type { AgentStatesResponse, Instance } from "./types";
 export interface Need {
   instance: Instance;
   parent: Instance | undefined;
-  kind: "waiting" | "stalled";
+  kind: "waiting" | "possible" | "stalled";
   since: string;
 }
 
@@ -17,7 +17,7 @@ export function listNeeds(entries: AgentStatesResponse, instances: Instance[]): 
     needs.push({
       instance,
       parent: byId.get(instance.parentId ?? ""),
-      kind: entry.state === "waiting" ? "waiting" : "stalled",
+      kind: entry.state !== "waiting" ? "stalled" : entry.wait === "possible" ? "possible" : "waiting",
       since: entry.needSince,
     });
   }

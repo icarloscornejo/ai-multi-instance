@@ -203,10 +203,13 @@ export interface RestartResult {
 // Decided by the server for orchestrator children only (server/src/agentState.ts).
 export type ChildState = AgentState | "delivered" | "background" | "stalled";
 
+// pending: a request is proven open. possible: the agent said it waits, nothing confirms it still does.
+export type WaitEvidence = "pending" | "possible";
+
 // needSince: waiting since, or when a stalled child crossed its parent's threshold.
 export type AgentStatesResponse = Record<
   string,
-  { state: AgentState; updatedAt: string; needSince?: string; childState?: ChildState; deliveredAt?: string }
+  { state: AgentState; updatedAt: string; needSince?: string; wait?: WaitEvidence; childState?: ChildState; deliveredAt?: string }
 >;
 
 // The fields of server/src/history.ts's HistoryRecord that the board and the history view read.

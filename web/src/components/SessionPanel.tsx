@@ -33,6 +33,7 @@ interface SessionPanelProps {
   onChooseView: (view: PreferredView) => void;
   // App shows the child's terminal only then: one connected while hidden would be sized 80x24.
   onTerminalShown: (shown: boolean) => void;
+  onFocusTerminal: () => void;
   // null: the open tab exists only here.
   onOpenFull: (tab: SessionTabKey | null) => void;
   onSendKey: (data: string) => void;
@@ -127,9 +128,10 @@ export function SessionPanel(props: SessionPanelProps) {
     if (key === TERMINAL || key === CONVERSATION) props.onChooseView(key);
   };
   // Only for now, like the full view: an unavailable conversation keeps the stored choice.
-  const openTerminal = (): void => {
+  const openTerminal = (focusTerminal?: boolean): void => {
     setChosenTab(TERMINAL);
-    document.getElementById("session-tab-0")?.focus();
+    if (focusTerminal) props.onFocusTerminal();
+    else document.getElementById("session-tab-0")?.focus();
   };
   // A producer can drop the chosen tab between two polls.
   const index: number = Math.max(0, tabs.findIndex((tab) => tab.key === chosenTab));
@@ -321,7 +323,7 @@ export function SessionPanel(props: SessionPanelProps) {
       </div>
       {selected === CONVERSATION && (
         <ConversationBoundary instanceId={child.id} id="session-tabpanel" onOpenTerminal={openTerminal}>
-          <ConversationPanel instanceId={child.id} id="session-tabpanel" onOpenTerminal={openTerminal} />
+          <ConversationPanel instanceId={child.id} id="session-tabpanel" wait={entry?.wait} onOpenTerminal={openTerminal} />
         </ConversationBoundary>
       )}
       {!onTerminal && selected !== CONVERSATION && (
