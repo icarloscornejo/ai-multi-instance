@@ -161,7 +161,8 @@ are not caught.
 - [How it works](docs/how-it-works.md): tmux bridge, providers, resume, live
   data, the password gate, the tunnels and the Jira ticket queue inside.
 - [Orchestrators](docs/orchestrator-api.md): make an agent split work into
-  child sessions with the `mi` command, and the token API behind it.
+  child sessions with the `mi` command, the playbook it loads, and the token
+  API behind it.
 - [Nightly dream](docs/nightly-dream.md): a nightly report of what the day's
   sessions struggled with and exact changes that would prevent it, with a
   launchd example.

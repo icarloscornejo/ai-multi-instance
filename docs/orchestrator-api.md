@@ -5,12 +5,20 @@ An orchestrator is an agent session that splits work into child sessions and fol
 ## Make one and use it
 
 1. Create the instance as an orchestrator: check Orchestrator in New instance, or send `{"orchestrator": {"config": {...}}}` in the `POST /api/instances` body. Set max children if you want a cap. The values can be edited later in the instance's settings.
-2. In its terminal, the agent already has `MI_URL`, `MI_TOKEN` and `MI_INSTANCE_ID`, the `mi` command and `MI_GUIDE`, the path of [the guide](orchestrator-guide.md) written for agents. Tell it to read that file, then ask it to split work: it creates, follows and closes children by itself.
+2. In its terminal, the agent already has `MI_URL`, `MI_TOKEN` and `MI_INSTANCE_ID`, the `mi` command and `MI_GUIDE`, the path of [the guide](orchestrator-guide.md) written for agents. A Claude orchestrator also starts with [the playbook](#the-playbook) loaded: ask it for work and it drafts tickets, launches children, verifies and merges. Tell a Codex or Cursor orchestrator to read the guide.
 3. You can type `mi child list` yourself in that terminal at any time.
 
 What it can do, and nothing more: create children (each with its own branch and worktree when needed, a tag and a first message), list them with their state, close them with a result (`completed`, `failed` or `cancelled`, a short text and a link), detach one so it becomes a normal instance, and add an existing git repository to MI's locations. It cannot touch instances it did not create, its token opens nothing beyond that (and making a [conductor token](#conductor-token)), and the token only works from this machine. A child with uncommitted work keeps its worktree when closed, and `mi` says so.
 
 `mi` lives in `server/scripts/shims`, which MI puts first on PATH in every dashboard pane: there it wins over any other `mi` you have installed. It needs `MI_TOKEN` or `MI_CONDUCTOR_TOKEN`, so with neither it only prints what is missing. `mi --help` lists the options.
+
+## The playbook
+
+How an orchestrator works (talking to the person, tickets, parallel children, verify, merge, learn) is one file, [SKILL.md](../server/orchestrator-plugin/skills/orchestrator/SKILL.md), versioned with MI. MI starts a Claude orchestrator with `--plugin-dir server/orchestrator-plugin`, whose `SessionStart` hook puts that file in context. Nothing is written to your `CLAUDE.md`, settings or projects. With [drvr](#conductor-token) configured and running, the playbook hands launching, watching and merging to it; without it the agent uses `mi child`.
+
+An orchestrator that already runs gets it from its next start: create, resume or reattach.
+
+An orchestrator vault points to the playbook, it never copies it. In an MI orchestrator it is already loaded, and the vault's `CLAUDE.md` keeps only its own facts. A session outside MI imports it from a checkout of MI with `@<checkout>/server/orchestrator-plugin/skills/orchestrator/SKILL.md`.
 
 # Orchestrator token
 

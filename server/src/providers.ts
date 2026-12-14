@@ -44,6 +44,7 @@ export const PROVIDERS: Record<AgentProvider, AgentProviderDefinition> = {
 
 const statuslineScriptPath: string = path.resolve(import.meta.dirname, "../scripts/dashboard-statusline.sh");
 const agentStateScriptPath: string = path.resolve(import.meta.dirname, "../scripts/dashboard-agent-state.sh");
+const orchestratorPluginPath: string = path.resolve(import.meta.dirname, "../orchestrator-plugin");
 const AGENT_STATE_HOOK_EVENTS: readonly string[] = [
   "PermissionRequest",
   "Notification",
@@ -88,6 +89,8 @@ function buildClaudeCommand(instance: InstanceRecord, sessionId?: string): strin
     statusLine: { type: "command", command: statuslineScriptPath },
     hooks,
   });
+  // The playbook travels as a plugin, so the user's CLAUDE.md and project files stay untouched.
+  if (instance.orchestrator) parts.push("--plugin-dir", quoteForShell(orchestratorPluginPath));
   parts.push("--settings", quoteForShell(settingsOverride));
   parts.push("-n", quoteForShell(instance.label));
   return parts.join(" ");

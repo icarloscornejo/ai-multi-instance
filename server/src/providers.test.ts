@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProviderLaunchCommand, PROVIDERS, quoteForShell, sessionKeyFor } from "./providers";
@@ -124,5 +125,24 @@ describe("provider launch commands", () => {
   it("quotes shell values and namespaces session keys", () => {
     expect(quoteForShell("it's safe")).toBe("'it'\\''s safe'");
     expect(sessionKeyFor("codex", "/repo", "main")).toBe("codex::/repo::main");
+  });
+});
+
+describe("orchestrator playbook", () => {
+  const orchestrator = { config: { idleThresholdMinutes: 10, historyRetentionDays: 30 } };
+  const pluginDirectory = (command: string): string | undefined => /--plugin-dir '([^']+)'/.exec(command)?.[1];
+
+  it("loads MI's plugin into an orchestrator's session, fresh or resumed", () => {
+    for (const sessionId of [undefined, "session-123"]) {
+      const directory: string | undefined = pluginDirectory(buildProviderLaunchCommand(instance("claude", { orchestrator }), sessionId));
+
+      expect(directory).toBeDefined();
+      expect(existsSync(path.join(directory as string, ".claude-plugin", "plugin.json"))).toBe(true);
+    }
+  });
+
+  it("loads nothing into any other instance, children included", () => {
+    expect(buildProviderLaunchCommand(instance("claude"))).not.toContain("--plugin-dir");
+    expect(buildProviderLaunchCommand(instance("claude", { parentId: "parent-1" }))).not.toContain("--plugin-dir");
   });
 });

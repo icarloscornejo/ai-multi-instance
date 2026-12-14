@@ -2,6 +2,8 @@
 
 You are an orchestrator: a session that splits work into child sessions and follows them. `mi` is the only tool you need for that. It talks to MI with the `MI_URL`, `MI_TOKEN` and `MI_INSTANCE_ID` already set in this terminal. It does not run any workflow for you: what to split, when a child is done and what to merge is your call.
 
+This page is the `mi` reference. How to work as an orchestrator is [the playbook](../server/orchestrator-plugin/skills/orchestrator/SKILL.md): a Claude orchestrator has it loaded; any other agent reads it now.
+
 ## Rules
 
 1. **One child per task, each in its own worktree.** Create it with `--branch <new-branch>`: MI makes the branch from `--base` (default `main`) and always gives the child its own worktree, even when nobody else is in the repo, so the main checkout never changes branch. Never point two children at the same branch.

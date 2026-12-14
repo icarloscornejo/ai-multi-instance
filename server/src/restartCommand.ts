@@ -9,7 +9,7 @@ export type ScreenMode = "default" | "accept-edits" | "plan" | "bypass" | "auto"
 
 const SESSION_ID_PATTERN = /^(?!-)[\w-]{8,}$/;
 const INTERPRETERS = new Set(["bash", "sh", "zsh", "node"]);
-const VALUE_FLAGS = new Set(["--model", "--effort", "--settings", "--permission-mode", "--add-dir", "--mcp-config"]);
+const VALUE_FLAGS = new Set(["--model", "--effort", "--settings", "--permission-mode", "--add-dir", "--mcp-config", "--plugin-dir"]);
 const NAME_FLAGS = new Set(["-n", "--name"]);
 const RESUME_VALUE_FLAGS = new Set(["--resume", "-r", "--session-id"]);
 const RESUME_EQUALS_PREFIXES = ["--resume=", "--session-id="];

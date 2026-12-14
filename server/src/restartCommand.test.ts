@@ -155,6 +155,16 @@ describe("stripResumeFlags", () => {
   });
 });
 
+describe("an orchestrator's command line", () => {
+  it("is replayed with its plugin folder", () => {
+    const flat = `claude --plugin-dir /Users/example/mi/server/orchestrator-plugin --settings ${SETTINGS} -n Lead`;
+
+    expect(tokenizeCommandLine(flat, "Lead")).toEqual([
+      "claude", "--plugin-dir", "/Users/example/mi/server/orchestrator-plugin", "--settings", SETTINGS, "-n", "Lead",
+    ]);
+  });
+});
+
 describe("buildRestartCommand", () => {
   const tokens = ["/bin/bash", "/Users/example/bin/claude-me", "--model", "opusplan", "--settings", SETTINGS, "-n", "Auto-MI"];
 
