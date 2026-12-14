@@ -13,7 +13,7 @@ import { createConversationRegistry, type ConversationAdapter } from "./conversa
 import { CONVERSATION_SCHEMA_VERSION } from "./conversationContract";
 import type { ConversationEvent, ConversationStatus } from "./conversationContract";
 import { conversationCounters, type ConversationCounters } from "./conversationCounters";
-import { CONVERSATION_DISABLED, canRead, type ConversationFlags } from "./conversationFlags";
+import { CONVERSATION_DISABLED, canRead, canWrite, type ConversationFlags } from "./conversationFlags";
 import {
   STATUS,
   conversationHistory,
@@ -129,6 +129,8 @@ interface Watcher {
   primed: boolean;
   // What the pane runs: a change is a new epoch.
   signature?: string;
+  // Whether sending is on: a change needs new capabilities.
+  writable?: boolean;
   resolved: boolean;
   epoch: string;
   seq: number;
@@ -258,6 +260,9 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     else watcher.provider = resolution.status === "unresolved" ? resolution.provider : instance.provider;
     // Before the first read of the transcript.
     if (await stopIfTurnedOff(watcher)) return;
+    const writable: boolean = canWrite(await deps.flags(), watcher.provider);
+    if (watcher.writable !== undefined && writable !== watcher.writable) reset(watcher);
+    watcher.writable = writable;
     const signature: string =
       resolution.status === "resolved"
         ? resolution.identity.conversationKey

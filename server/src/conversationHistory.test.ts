@@ -144,6 +144,34 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+describe("the send capability", () => {
+  const writing = async () => conversationFlags({ providers: { claude: { write: true }, codex: { write: true } } });
+  const version = (value: string): string => record({ n: 1, version: value });
+
+  it.each([
+    ["writing is on and Claude is new enough", "2.1.346", "claude", writing, "supported"],
+    ["a later major part is compared as a number", "2.10.0", "claude", writing, "supported"],
+    ["Claude is too old", "2.1.99", "claude", writing, "unavailable"],
+    ["writing is off", "2.1.346", "claude", async () => conversationFlags(undefined), "unavailable"],
+    ["the pane runs Codex", "2.1.346", "codex", writing, "unavailable"],
+  ] as const)("when %s", async (_name, cli, provider, flags, support) => {
+    writeFileSync(transcript, version(cli));
+    resolution = { status: "resolved", identity: identity({ provider }) };
+    const root_ = provider === "codex" ? path.join(root, "codex", "sessions") : undefined;
+    if (root_ !== undefined) {
+      mkdirSync(root_, { recursive: true });
+      const rollout: string = path.join(root_, "rollout.jsonl");
+      writeFileSync(rollout, version(cli));
+      resolution = { status: "resolved", identity: identity({ provider, transcript: rollout }) };
+    }
+    const { capabilities } = await snapshot(service({ flags }));
+    expect(capabilities.read.support).toBe("supported");
+    expect(capabilities.send.support).toBe(support);
+    if (capabilities.send.support === "supported") expect(capabilities.send.delivery).toBe("guarded-terminal");
+    expect(capabilities.approvals.support).toBe("unavailable");
+  });
+});
+
 describe("snapshot", () => {
   it("gives identity, capabilities, status and the last page, and no local path", async () => {
     const history = service();

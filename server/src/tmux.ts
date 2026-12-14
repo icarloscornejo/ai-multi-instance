@@ -319,12 +319,30 @@ export function assertPasteable(text: string): void {
   if (text.trimEnd().endsWith(";")) throw new TmuxError("Refusing to paste text ending in a semicolon");
 }
 
+// Right after a paste the agent still reads as idle, whoever pasted.
+const pastedAtBySession = new Map<string, number>();
+export const lastPasteAt = (sessionName: string): number | undefined => pastedAtBySession.get(sessionName);
+
+// Where Enter would not reach the program alone: copy mode (or another mode) takes it for itself,
+// and synchronized panes hand it to every pane of the window.
+export async function isPaneInMode(target: string): Promise<boolean> {
+  return (await runTmux(["display-message", "-p", "-t", target, "#{pane_in_mode}#{pane_synchronized}"])) !== "00";
+}
+
 // `target` is a pane id when the text must reach one pane of a split session, not its active one.
-export async function pasteToSession(sessionName: string, text: string, target: string = sessionName): Promise<{ submitted: boolean }> {
+// `beforeEnter` is the last check: anything but true leaves the text unsent.
+export async function pasteToSession(
+  sessionName: string,
+  text: string,
+  target: string = sessionName,
+  beforeEnter?: () => Promise<boolean>
+): Promise<{ submitted: boolean }> {
   assertPasteable(text);
   const bufferName = `ccdash-pr-${randomBytes(8).toString("hex")}`;
   try {
     await runTmux(["set-buffer", "-b", bufferName, "--", text]);
+    // Before the paste: a failed one may still have landed.
+    pastedAtBySession.set(sessionName, Date.now());
     await runTmux(["paste-buffer", "-p", "-d", "-b", bufferName, "-t", target]);
   } catch {
     await runTmux(["delete-buffer", "-b", bufferName]).catch(() => undefined);
@@ -332,6 +350,7 @@ export async function pasteToSession(sessionName: string, text: string, target: 
   }
   await new Promise<void>((resolve) => setTimeout(resolve, ENTER_DELAY_MS));
   try {
+    if (beforeEnter !== undefined && !(await beforeEnter())) return { submitted: false };
     await runTmux(["send-keys", "-t", target, "Enter"]);
     return { submitted: true };
   } catch {

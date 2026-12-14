@@ -50,6 +50,7 @@ import { conversationTail } from "./restartCommand";
 import { conversationCounters } from "./conversationCounters";
 import { applyFlagsPatch, conversationFlags, type ConversationFlags } from "./conversationFlags";
 import { conversationHistory, historyError,type HistoryReply } from "./conversationHistory";
+import { conversationSender } from "./conversationSend";
 import {
   branchUpstream,
   currentBranch,
@@ -2024,7 +2025,17 @@ apiRouter.get(
   })
 );
 
-apiRouter.get("/conversation/counters", requireLocalHost, (_request: Request, response: Response): void => {
+// The receipt is the whole answer, a refusal included. Express parses only application/json, so a
+// cross-site form, which cannot set that type, sends nothing.
+apiRouter.post(
+  "/instances/:id/conversation/send",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    response.json(await conversationSender.send(await readableInstance(request.params.id, response), request.body));
+  })
+);
+
+apiRouter.get("/conversation/counters", requireLocalHost,(_request: Request, response: Response): void => {
   response.json(conversationCounters.snapshot());
 });
 

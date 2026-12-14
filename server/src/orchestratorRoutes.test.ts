@@ -56,6 +56,7 @@ vi.mock("./tmux", () => ({
   getPaneCurrentPath: vi.fn(),
   getSessionPresence: vi.fn(),
   killSession: vi.fn(),
+  lastPasteAt: vi.fn(),
   pasteToSession: vi.fn(),
 }));
 vi.mock("./agentState", async (importOriginal) => ({

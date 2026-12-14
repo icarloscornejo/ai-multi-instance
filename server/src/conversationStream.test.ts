@@ -161,6 +161,16 @@ async function join(hub: ConversationHub, socket: FakeSocket = fakeSocket()): Pr
 }
 
 describe("the flags on the live stream", () => {
+  it("sends a new snapshot when the write flag changes", async () => {
+    const hub: ConversationHub = makeHub();
+    const socket: FakeSocket = await join(hub);
+    flags = { providers: { claude: { write: true } } };
+    clock += 10_000;
+    await hub.tick();
+    expect(texts(socket.messages)).toEqual(["snapshot:one", "snapshot:one"]);
+    expect(epochOf(socket.messages[1])).not.toBe(epochOf(socket.messages[0]));
+  });
+
   it.each([
     ["the master flag", { enabled: false }],
     ["the provider's read flag", { providers: { claude: { read: false } } }],

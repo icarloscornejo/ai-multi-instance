@@ -22,6 +22,7 @@ import {
   clientActivitySeconds,
   createSession,
   getOriginalPaneId,
+  lastPasteAt,
   pasteToSession,
   sendEnterToPane,
   sendKeyToPane,
@@ -376,6 +377,27 @@ describe("pasteToSession", () => {
     await vi.advanceTimersByTimeAsync(200);
 
     await expect(pending).resolves.toEqual({ submitted: true });
+  });
+
+  it.each([
+    ["says no", async () => false],
+    ["throws", async () => Promise.reject(new Error("gone"))],
+  ])("presses no Enter when the last check %s", async (_name, beforeEnter) => {
+    const pending = pasteToSession("ccdash-abc", MESSAGE, "%3", beforeEnter);
+    await vi.advanceTimersByTimeAsync(200);
+
+    await expect(pending).resolves.toEqual({ submitted: false });
+    expect(callArguments().some((args) => args[0] === "send-keys")).toBe(false);
+  });
+
+  it("remembers when a session was last pasted into", async () => {
+    vi.setSystemTime(5_000);
+    const pending = pasteToSession("ccdash-remembered", MESSAGE);
+    await vi.advanceTimersByTimeAsync(200);
+    await pending;
+
+    expect(lastPasteAt("ccdash-remembered")).toBe(5_000);
+    expect(lastPasteAt("ccdash-never")).toBeUndefined();
   });
 
   it("deletes the buffer and throws a message without the text when set-buffer fails", async () => {

@@ -67,6 +67,10 @@ export const api = {
   getConversationPage: (instanceId: string, before: string, signal: AbortSignal): Promise<unknown> =>
     requestJson(`/api/instances/${instanceId}/conversation?before=${encodeURIComponent(before)}`, { signal }),
 
+  // The receipt, unchecked like the page: sendResult reads it.
+  sendConversationMessage: (instanceId: string, message: { actionId: string; conversationKey: string; text: string }): Promise<unknown> =>
+    requestJson(`/api/instances/${instanceId}/conversation/send`, { method: "POST", body: JSON.stringify(message) }),
+
   getUpdateStatus: (): Promise<UpdateStatus> => requestJson("/api/update-status"),
 
   checkForUpdate: (): Promise<UpdateStatus> => requestJson("/api/update/check", { method: "POST" }),

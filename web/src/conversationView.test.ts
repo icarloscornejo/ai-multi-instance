@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CONVERSATION_CAPABILITY_NAMES, type ConversationCapabilities } from "../../server/src/conversationContract";
 import type { ConversationState } from "./conversationStore";
-import { conversationView, type ConversationView } from "./conversationView";
+import { canCompose, conversationView, sendBlocked, sendResult, type ConversationView } from "./conversationView";
 
 const capabilities = (over: Partial<ConversationCapabilities> = {}): ConversationCapabilities => ({
   ...(Object.fromEntries(CONVERSATION_CAPABILITY_NAMES.map((name) => [name, { support: "supported" }])) as ConversationCapabilities),
@@ -117,5 +117,56 @@ describe("conversationView", () => {
 
   it("keeps Retry of the notice the wait replaces", () => {
     expect(conversationView({ ...loaded, error: failed }, () => "10:00", "pending").notice).toMatchObject({ retry: true });
+  });
+});
+
+describe("sending", () => {
+  const guarded = capabilities({ send: { support: "supported", delivery: "guarded-terminal" } });
+
+  it("has a send box only where the server types into the terminal", () => {
+    expect(canCompose({ ...loaded, capabilities: guarded })).toBe(true);
+    expect(canCompose({ ...loaded, capabilities: capabilities({ send: { support: "unavailable", reason: "why" } }) })).toBe(false);
+    expect(canCompose(loaded)).toBe(false);
+    expect(canCompose(nothing)).toBe(false);
+  });
+
+  it.each([
+    ["the content is stale", { stale: true }, undefined],
+    ["the socket is down", { connection: "reconnecting" }, undefined],
+    ["a turn is running", { status: "running" }, undefined],
+    ["the state is not known", { status: "unknown" }, undefined],
+    ["a request may be waiting", {}, "possible"],
+  ] as const)("is off while %s", (_name, over, wait) => {
+    expect(sendBlocked({ ...loaded, ...over }, wait)).toEqual(expect.any(String));
+  });
+
+  it("is on with an idle agent, no wait and live content", () => {
+    expect(sendBlocked(loaded, undefined)).toBeUndefined();
+  });
+
+  const receipt = (state: string, error?: object): object => ({
+    schemaVersion: 1,
+    type: "receipt",
+    actionId: "action-000001",
+    state,
+    ...(error && { error }),
+  });
+
+  it("clears the box only for a dispatched message", () => {
+    expect(sendResult(receipt("dispatched"))).toEqual({ sent: true });
+    expect(sendResult(receipt("failed", { code: "busy", message: "The agent is busy.", retryable: true }))).toEqual({
+      sent: false,
+      title: "Not sent",
+      detail: "The agent is busy.",
+    });
+  });
+
+  // Never "not sent" unless the server said so: sending again would type it twice.
+  it.each([
+    ["an uncertain receipt", receipt("uncertain", { code: "paste-failed", message: "Check.", retryable: false })],
+    ["no answer at all", undefined],
+    ["an answer that is not a receipt", { error: "Payload too large" }],
+  ])("says to check the terminal after %s", (_name, answer) => {
+    expect(sendResult(answer)).toMatchObject({ sent: false, title: "It may have been sent" });
   });
 });

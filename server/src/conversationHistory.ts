@@ -2,6 +2,7 @@
 // behind an opaque cursor (docs/mi-3.0/adr-002-transport-and-resources.md, "History API"). It only
 // reads: nothing here launches, types into a pane or writes state.
 import { createHash, randomBytes } from "node:crypto";
+import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isAgentReady } from "./agentReadiness";
@@ -26,7 +27,7 @@ import type {
   ConversationStatus,
 } from "./conversationContract";
 import { conversationCounters, type ConversationCounters } from "./conversationCounters";
-import { CONVERSATION_DISABLED, canRead, conversationFlags, type ConversationFlags } from "./conversationFlags";
+import { CONVERSATION_DISABLED, canRead, canWrite, conversationFlags, type ConversationFlags } from "./conversationFlags";
 import { loadState } from "./store";
 import { resolveConversationIdentity, type IdentityResolution, type LiveIdentity } from "./conversationIdentity";
 import type { DetectableProvider } from "./paneAgent";
@@ -185,11 +186,54 @@ const READ_ONLY: ConversationCapability = {
   reason: "This view is read-only for now. Reply from the Terminal view.",
 };
 
-function capabilitiesFor(read: ConversationCapability): ConversationCapabilities {
+const GUARDED_SEND: ConversationCapability = { support: "supported", delivery: "guarded-terminal" };
+const OLD_CLI: ConversationCapability = {
+  support: "unavailable",
+  reason: "Sending needs a newer Claude Code. Reply from the Terminal view.",
+};
+
+function capabilitiesFor(read: ConversationCapability, send: ConversationCapability = READ_ONLY): ConversationCapabilities {
   const readOnly: Record<string, ConversationCapability> = Object.fromEntries(
     CONVERSATION_CAPABILITY_NAMES.map((name: ConversationCapabilityName) => [name, READ_ONLY])
   );
-  return { ...(readOnly as Record<ConversationCapabilityName, ConversationCapability>), read };
+  return { ...(readOnly as Record<ConversationCapabilityName, ConversationCapability>), read, send };
+}
+
+// The oldest Claude Code that sending was tried on (ADR-001).
+const MIN_CLAUDE_SEND: readonly number[] = [2, 1, 346];
+// ponytail: only the end of the transcript is looked at; a longer last record reads as no version.
+const VERSION_TAIL_BYTES: number = 256 * 1024;
+
+export function claudeCanReceive(version: string | null): boolean {
+  const parts: number[] = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "")?.slice(1).map(Number) ?? [];
+  const newer: number = parts.findIndex((part, index) => part !== MIN_CLAUDE_SEND[index]);
+  return parts.length === 3 && (newer === -1 || parts[newer] > MIN_CLAUDE_SEND[newer]);
+}
+
+// The version that wrote the newest record carrying one, null when none can be read.
+export async function claudeVersionOf({ transcript }: Pick<LiveIdentity, "transcript">): Promise<string | null> {
+  if (transcript === null) return null;
+  try {
+    const file = await fs.open(transcript, "r");
+    try {
+      const { size } = await file.stat();
+      const buffer: Buffer = Buffer.alloc(Math.min(size, VERSION_TAIL_BYTES));
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, size - buffer.length);
+      for (const line of buffer.toString("utf8", 0, bytesRead).split("\n").reverse()) {
+        try {
+          const version: unknown = (JSON.parse(line) as { version?: unknown } | null)?.version;
+          if (typeof version === "string") return version;
+        } catch {
+          // The first line of the tail is cut, the last may be half written.
+        }
+      }
+      return null;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return null;
+  }
 }
 
 const unknownRead = (reason: string): ConversationCapability => ({ support: "unknown", reason });
@@ -343,13 +387,19 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
     if (await turnedOff(instance, resolution)) return historyError(CONVERSATION_DISABLED);
     const identity: ConversationIdentity = identityOf(instance, resolution, epoch);
     const status: ConversationStatus = await statusOf(instance);
-    const reply = (read: ConversationCapability, events: ConversationEvent[] = [], before: string | null = null, incomplete = false): HistoryReply => ({
+    const reply = (
+      read: ConversationCapability,
+      events: ConversationEvent[] = [],
+      before: string | null = null,
+      incomplete = false,
+      send?: ConversationCapability
+    ): HistoryReply => ({
       status: 200,
       body: {
         schemaVersion: CONVERSATION_SCHEMA_VERSION,
         type: "snapshot",
         identity,
-        capabilities: capabilitiesFor(read),
+        capabilities: capabilitiesFor(read, send),
         status,
         events,
         before,
@@ -393,7 +443,13 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
       read.before === null
         ? null
         : encodeCursor({ conversationKey: identity.conversationKey, epoch: identity.epoch, position: read.before });
-    return reply({ support: "supported" }, events, before, read.incomplete);
+    return reply({ support: "supported" }, events, before, read.incomplete, await sendOf(resolution.identity));
+  }
+
+  // Claude only (ADR-001). The state of the agent is checked when something is sent, not here.
+  async function sendOf(identity: LiveIdentity): Promise<ConversationCapability | undefined> {
+    if (identity.provider !== "claude" || !canWrite(await deps.flags(), identity.provider)) return undefined;
+    return claudeCanReceive(await claudeVersionOf(identity)) ? GUARDED_SEND : OLD_CLI;
   }
 
   return {

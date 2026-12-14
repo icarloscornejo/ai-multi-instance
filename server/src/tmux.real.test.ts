@@ -8,6 +8,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   createSession,
   getSessionPresence,
+  isPaneInMode,
+  pasteToSession,
   isSessionInitIncomplete,
   killOrphanedDashboardSessions,
   killSession,
@@ -83,6 +85,26 @@ describe("createSession (real tmux)", () => {
 
       await markSessionInitComplete(sessionName);
       expect(await isSessionInitIncomplete(sessionName)).toBe("not-confirmed-incomplete");
+    } finally {
+      await killSession(sessionName);
+    }
+  });
+
+  it("delivers Unicode, newlines, quotes and code to the pane's program byte for byte, once", async () => {
+    const sessionName = "ccdash-real-paste-session";
+    const received: string = join(isolatedSocketDir, "received.txt");
+    const text = 'Línea uno 🎉 世界\n\t"double" \'single\' `code` $(touch x); $HOME\n```sh\nls -la\n```';
+    await execFileAsync("tmux", ["new-session", "-d", "-s", sessionName, `cat > '${received}'`]);
+    try {
+      expect(await socketPathOf(sessionName)).toContain(isolatedSocketDir);
+      expect(await isPaneInMode(sessionName)).toBe(false);
+      await expect(pasteToSession(sessionName, text)).resolves.toEqual({ submitted: true });
+      await expect.poll(() => readFile(received, "utf8")).toBe(`${text}\n`);
+      await execFileAsync("tmux", ["set-option", "-w", "-t", sessionName, "synchronize-panes", "on"]);
+      expect(await isPaneInMode(sessionName)).toBe(true);
+      await execFileAsync("tmux", ["set-option", "-w", "-t", sessionName, "synchronize-panes", "off"]);
+      await execFileAsync("tmux", ["copy-mode", "-t", sessionName]);
+      expect(await isPaneInMode(sessionName)).toBe(true);
     } finally {
       await killSession(sessionName);
     }

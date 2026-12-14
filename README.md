@@ -90,8 +90,8 @@ password ever goes away.
 ## Conversation view (beta)
 
 The Conversation tab shows the chat of a Claude Code or Codex instance next to
-its terminal, on the same running agent. It is read only: you still answer in
-the Terminal. It reads the transcript the agent already writes and keeps no
+its terminal, on the same running agent. It is read only unless you turn
+sending on (below). It reads the transcript the agent already writes and keeps no
 copy of it. Whoever can open the terminal can open it, under the same password
 and network rules; requests carrying an orchestrator or conductor token are
 refused.
@@ -116,6 +116,21 @@ printf '{"password":"%s"}' "$PASSWORD" |
 ```
 
 then add `-b mi.cookies` to the command above, and delete `mi.cookies` after.
+
+### Sending from the Conversation tab
+
+Off by default. Turn it on with the same command and
+`{"providers":{"claude":{"write":true}}}`. It works for Claude Code 2.1.346 or
+later; Codex and Cursor stay read only.
+
+MI types the message into the agent's own pane, only while the agent is idle,
+and you confirm each send: it cannot see whether the terminal holds a draft or
+an open menu, and anything typed there is sent along. It refuses messages that
+start with `!` or `/`, are just `exit` or `quit`, end in `;` or `\`, hold
+control characters or exceed 4000 bytes.
+It never retries. A session that has not had a first prompt yet has no
+transcript, so type that one in the Terminal. A `/clear` or a kill in the split
+second before Enter cannot be caught.
 
 ## Screen tests
 

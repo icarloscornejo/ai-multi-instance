@@ -9,7 +9,7 @@ const world = vi.hoisted(() => ({
   agent: { state: "working", updatedAt: "2026-01-01T00:00:00Z" },
 }));
 vi.mock("./store", () => ({ loadState: vi.fn(async () => ({ instances: world.instances }) as unknown as DashboardState) }));
-vi.mock("./tmux", () => ({ getOriginalPaneId: vi.fn(async () => "%1"), pasteToSession: vi.fn() }));
+vi.mock("./tmux", () => ({ getOriginalPaneId: vi.fn(async () => "%1"), pasteToSession: vi.fn(), lastPasteAt: vi.fn() }));
 vi.mock("./agentState", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agentState")>()),
   readAgentStateFile: vi.fn(async () => JSON.stringify({ ...world.agent, paneJobPid: 1 })),
@@ -17,7 +17,7 @@ vi.mock("./agentState", async (importOriginal) => ({
   resolveAgentStates: vi.fn(async (instances: InstanceRecord[]) => ({ [instances[0].id]: { ...world.agent } })),
 }));
 
-import { pasteToSession } from "./tmux";
+import { lastPasteAt, pasteToSession } from "./tmux";
 import {
   _resetChildMessageDeliveryForTests,
   _useChildMessageFileForTests,
@@ -102,6 +102,19 @@ describe("queued child messages", () => {
     await deliverQueuedMessages();
     expect(pasted()).toEqual(["first", "second"]);
     expect(await statuses()).toEqual(["delivered", "delivered"]);
+  });
+
+  it("does not paste on an idle from before someone else's paste", async () => {
+    await enqueueChildMessage(child, parent, "queued");
+    idleSince("2026-01-02T09:59:00Z");
+    vi.mocked(lastPasteAt).mockReturnValue(Date.now() - 1000);
+    await deliverQueuedMessages();
+    expect(pasted()).toEqual([]);
+
+    idleSince("2026-01-02T10:00:00Z");
+    at("2026-01-02T10:00:40.000Z");
+    await deliverQueuedMessages();
+    expect(pasted()).toEqual(["queued"]);
   });
 
   it("goes on after 30 s when the paste never changed the state", async () => {

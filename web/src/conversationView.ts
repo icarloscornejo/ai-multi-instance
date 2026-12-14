@@ -1,6 +1,34 @@
 // What the Conversation view says about the state of its store, and which buttons go with it.
-import type { ConversationState } from "./conversationStore";
+import { parseConversationReceipt } from "../../server/src/conversationContract";
+import { sensitiveActionsAllowed, type ConversationState } from "./conversationStore";
 import type { WaitEvidence } from "./types";
+
+// Only the terminal delivery has a send box: its confirm step is what that delivery needs.
+export function canCompose({ identity, capabilities }: ConversationState): boolean {
+  const send = capabilities?.send;
+  return identity !== undefined && send?.support === "supported" && send.delivery === "guarded-terminal";
+}
+
+// Why nothing can be sent right now. The server checks again: this only spares a refused try.
+export function sendBlocked(state: ConversationState, wait: WaitEvidence | undefined): string | undefined {
+  if (!sensitiveActionsAllowed(state)) return "Sending is off until the conversation reconnects.";
+  if (wait !== undefined) return "Sending is off while the agent may be waiting for you.";
+  if (state.status === "running") return "Sending is off while the agent is working.";
+  if (state.status !== "idle") return "Sending is off until MI can tell the agent is idle.";
+  return undefined;
+}
+
+export type SendResult = { sent: true } | { sent: false; title: string; detail: string };
+
+// `answer` is the body of the reply, undefined when none came.
+export function sendResult(answer: unknown): SendResult {
+  const parsed = parseConversationReceipt(answer);
+  const state: string | undefined = parsed.ok ? parsed.value.state : undefined;
+  if (state === "dispatched" || state === "confirmed") return { sent: true };
+  const detail: string = (parsed.ok && parsed.value.error?.message) || "Check the terminal before sending it again.";
+  // Only the server can say nothing was typed.
+  return { sent: false, title: state === "failed" ? "Not sent" : "It may have been sent", detail };
+}
 
 export interface ConversationNotice {
   title: string;

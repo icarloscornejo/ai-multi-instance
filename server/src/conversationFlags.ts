@@ -44,7 +44,7 @@ export function conversationFlags(stored: unknown): ConversationFlags {
 export const canRead = (flags: ConversationFlags, provider: string): boolean =>
   flags.enabled && (!isFlagProvider(provider) || flags.providers[provider].read);
 
-// No route writes yet: whatever sends to an agent asks this first.
+// Whatever sends to an agent asks this first.
 export const canWrite = (flags: ConversationFlags, provider: string): boolean =>
   flags.enabled && isFlagProvider(provider) && flags.providers[provider].write;
 

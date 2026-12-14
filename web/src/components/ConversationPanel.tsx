@@ -1,7 +1,8 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CONVERSATION_DISABLED } from "../../../server/src/conversationFlags";
 import { conversationStore, useConversation, type ConversationState } from "../conversationStore";
-import { clockTime, conversationView, type ConversationNotice } from "../conversationView";
+import { canCompose, clockTime, conversationView, type ConversationNotice } from "../conversationView";
+import { ConversationComposer, SendRefusal, type Refusal } from "./ConversationComposer";
 import { useThreadScroll } from "../hooks/useThreadScroll";
 import type { ConversationIdentity, WaitEvidence } from "../types";
 import { Thread } from "./ConversationThread";
@@ -128,6 +129,9 @@ export function ConversationPanel({ instanceId, id, wait, onOpenTerminal, onDisa
     // The callbacks are new on every render and are not what this waits for.
   }, [errorCode, instanceId]);
   const { thread, notice } = conversationView(state, clockTime, wait);
+  // With its instance: the panel is not remounted for another one.
+  const [refused, setRefused] = useState<{ instanceId: string; result: Refusal }>();
+  const refusal: Refusal | undefined = refused?.instanceId === instanceId ? refused.result : undefined;
   const { scroller, content, atEnd, onScroll, toEnd } = useThreadScroll(instanceId, state.generation, () => {
     if (!state.pageFailed) void store.loadOlder();
   });
@@ -164,6 +168,18 @@ export function ConversationPanel({ instanceId, id, wait, onOpenTerminal, onDisa
       >
         {notice && <Notice notice={notice} docked={thread} onRetry={store.retry} onOpenTerminal={onOpenTerminal} />}
       </div>
+      <SendRefusal refusal={refusal} onOpenTerminal={onOpenTerminal} />
+      {canCompose(state) && (
+        <ConversationComposer
+          key={state.identity!.conversationKey}
+          instanceId={instanceId}
+          state={state}
+          wait={wait}
+          onOpenTerminal={onOpenTerminal}
+          refused={refusal !== undefined}
+          onResult={(result) => setRefused(result && { instanceId, result })}
+        />
+      )}
     </div>
   );
 }

@@ -157,6 +157,27 @@ describe("who may read a transcript", () => {
   });
 });
 
+describe("who may send", () => {
+  const post = (headers: Record<string, string>, body: unknown = { actionId: "action-000001", conversationKey: "c".repeat(32), text: CANARY }) =>
+    call("/instances/inst/conversation/send", { method: "POST", headers, body: JSON.stringify(body) });
+  const json = { "content-type": "application/json" };
+
+  it("answers a receipt that says sending is off, by default", async () => {
+    const reply = await post(json);
+    expect([reply.status, reply.headers.get("cache-control")]).toEqual([200, "no-store"]);
+    expect(await reply.json()).toMatchObject({ type: "receipt", state: "failed", error: { code: "send-disabled" } });
+  });
+
+  it("takes nothing from a token, a missing session or a body a cross-site form can send", async () => {
+    expect((await post({ ...json, authorization: "Bearer anything" })).status).toBe(403);
+    world.auth = true;
+    expect((await post(json)).status).toBe(401);
+    world.auth = false;
+    const form = await post({ "content-type": "text/plain" });
+    expect(await form.json()).toMatchObject({ state: "failed", error: { code: "invalid-payload" } });
+  });
+});
+
 describe("no copy of the transcript", () => {
   it("writes none of its text to the registry, the counters or the log", async () => {
     const lines: unknown[] = [];
