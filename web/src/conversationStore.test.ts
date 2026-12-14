@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { conversationStore, createConversationStore, sensitiveActionsAllowed, type ConversationIo, type ConversationSocket, type ConversationStore } from "./conversationStore";
+import { conversationStore, createConversationStore, sensitiveActionsAllowed, watchWake,type ConversationIo, type ConversationSocket, type ConversationStore } from "./conversationStore";
 
 const AT = "2026-03-02T12:00:00.000Z";
 const supported = { support: "supported" };
@@ -485,5 +485,56 @@ describe("subagents", () => {
     socket().send(delta(2, message("e2", "from a1", { itemId: "i", agentId: "a1" })));
     socket().send(delta(3, message("e3", "from a2", { itemId: "i", agentId: "a2" })));
     expect(texts(store)).toEqual(["one", "from a1", "from a2"]);
+  });
+});
+
+describe("waking up", () => {
+  it("resyncs a watched conversation on wake and stops listening when nobody watches", () => {
+    const sockets: FakeSocket[] = [];
+    let wake: (() => void) | null = null;
+    const store = createConversationStore("a", {
+      openSocket: (path) => {
+        const socket = new FakeSocket(path);
+        sockets.push(socket);
+        return socket;
+      },
+      fetchPage: () => new Promise(() => {}),
+      onWake: (listener) => {
+        wake = listener;
+        return () => {
+          wake = null;
+        };
+      },
+    });
+    const unsubscribe = store.subscribe(() => {});
+    sockets[0].send(snapshot());
+    wake!();
+    expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
+    expect(store.getState().stale).toBe(true);
+    unsubscribe();
+    expect(wake).toBeNull();
+  });
+
+  it("wakes after 15 s or more hidden and on a returning network, not after a short switch", () => {
+    const page = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
+    const network = new EventTarget();
+    const woke = vi.fn();
+    const stop = watchWake(page, network, woke);
+    const hide = (milliseconds: number): void => {
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersByTime(milliseconds);
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+    };
+    hide(14_000);
+    expect(woke).toHaveBeenCalledTimes(0);
+    hide(15_000);
+    expect(woke).toHaveBeenCalledTimes(1);
+    network.dispatchEvent(new Event("online"));
+    expect(woke).toHaveBeenCalledTimes(2);
+    stop();
+    network.dispatchEvent(new Event("online"));
+    expect(woke).toHaveBeenCalledTimes(2);
   });
 });

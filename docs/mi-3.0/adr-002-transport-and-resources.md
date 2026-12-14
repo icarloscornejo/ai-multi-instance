@@ -48,6 +48,18 @@ on a breaking change; a field or event kind added within it is optional for read
 - After every snapshot and reconnect the server sends again the latest `receipt` of each unresolved
   or recently ended attempt (idempotent by `actionId`).
 
+As built (MI-80, `server/src/conversationStream.ts`):
+
+- There is no `after` replay and no ring yet: every connect gets a snapshot, which is always correct,
+  and no client sends `after`. Receipts come with sending.
+- A rewind and a change of why a conversation cannot be read are new epochs too, and so is a capability
+  change: there are no capability snapshots inside an epoch. The snapshot comes from the history, which
+  reads record by record, so after a rewind it still shows the discarded turns, as a page reload does.
+- A snapshot that cannot be read sends the `error` and closes the socket (1011 when retryable, 4004 when
+  not), so a client never shows old content as current. `history-busy` waits instead.
+- The pane is asked again every 2 s and the transcript read every 500 ms.
+- The web resyncs when the page returns after 15 s or more hidden, or the network comes back.
+
 ## Tool events
 
 A `tool_call` may say what it does (`tool`: `read`, `search`, `edit`, `command`, `unknown`), so the

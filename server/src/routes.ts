@@ -48,7 +48,7 @@ import { loadState, updateState } from "./store";
 import { capturePane, getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, signalChannel } from "./tmux";
 import { conversationTail } from "./restartCommand";
 import { conversationCounters } from "./conversationCounters";
-import { createConversationHistory, historyError, type HistoryReply } from "./conversationHistory";
+import { conversationHistory, historyError,type HistoryReply } from "./conversationHistory";
 import {
   branchUpstream,
   currentBranch,
@@ -1965,8 +1965,6 @@ apiRouter.patch(
     response.json(publicInstance(outcome.instance));
   })
 );
-
-const conversationHistory = createConversationHistory();
 
 // The transcript of the session, read only (docs/mi-3.0/adr-002-transport-and-resources.md).
 apiRouter.get(

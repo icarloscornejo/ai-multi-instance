@@ -1,6 +1,5 @@
 // The Claude Code conversation adapter: the transcript of exactly the session the identity names,
 // plus what the agent state hook reports about it. It only reads files.
-import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { parseAgentStateFile, readAgentStateFile } from "./agentState";
@@ -10,7 +9,7 @@ import { parseConversationEvent } from "./conversationContract";
 import type { ConversationEvent } from "./conversationContract";
 import type { HistoryParser } from "./conversationHistory";
 import type { LiveIdentity } from "./conversationIdentity";
-import { createTranscriptReader, type TranscriptRead, type TranscriptReader, type TranscriptUnavailable } from "./transcriptReader";
+import { createTranscriptReader, fileKeyOf, type TranscriptRead, type TranscriptReader, type TranscriptUnavailable } from "./transcriptReader";
 
 export type ClaudeRead =
   | {
@@ -50,7 +49,8 @@ export interface ClaudeAdapter extends ConversationAdapter {
 export function createClaudeAdapter({ readState = readAgentStateFile }: ClaudeAdapterOptions = {}): ClaudeAdapter {
   function openStream(identity: LiveIdentity, transcript: string): ClaudeStream {
     const reader: TranscriptReader = createTranscriptReader(transcript, [path.join(identity.profile, "projects")]);
-    const fileKey: string = createHash("sha256").update(identity.sessionId).digest("hex").slice(0, 12);
+    // The history's key, so both give a marker the same id.
+    const fileKey: string = fileKeyOf(transcript);
     const newParser = (): ClaudeParser => createClaudeParser(identity.conversationKey, fileKey, verifiedVersions);
     let parser: ClaudeParser = newParser();
     let status: ConversationEvent | null = null;

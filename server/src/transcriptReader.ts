@@ -387,8 +387,10 @@ export async function readHistory(
   }
 }
 
-// The visible marker for a line that cannot be shown, the same for every provider. `fileKey` is a
-// short opaque id of the source file, never its path: it reaches the browser.
+// Short opaque id of a source file for event ids: it reaches the browser, the path never does.
+export const fileKeyOf = (file: string): string => createHash("sha256").update(file).digest("hex").slice(0, 16);
+
+// The visible marker for a line that cannot be shown, the same for every provider.
 export function markerEvent(
   record: Exclude<TranscriptRecord, { type: "record" }>,
   conversationKey: string,

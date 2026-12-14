@@ -49,6 +49,34 @@ export interface ConversationSocket {
 export interface ConversationIo {
   openSocket(path: string): ConversationSocket;
   fetchPage(instanceId: string, before: string, signal: AbortSignal): Promise<unknown>;
+  // Calls back when a socket may be dead without having said so. Returns the way to stop.
+  onWake?(listener: () => void): () => void;
+}
+
+// Under the server's heartbeat (15 s) a hidden page cannot have been dropped yet.
+const WAKE_AFTER_HIDDEN_MS = 15_000;
+
+export function watchWake(
+  page: EventTarget & { readonly visibilityState: DocumentVisibilityState },
+  network: EventTarget,
+  listener: () => void,
+): () => void {
+  let hiddenAt: number | undefined;
+  const visibility = (): void => {
+    if (page.visibilityState !== "visible") {
+      hiddenAt ??= Date.now();
+      return;
+    }
+    const slept: boolean = hiddenAt !== undefined && Date.now() - hiddenAt >= WAKE_AFTER_HIDDEN_MS;
+    hiddenAt = undefined;
+    if (slept) listener();
+  };
+  page.addEventListener("visibilitychange", visibility);
+  network.addEventListener("online", listener);
+  return () => {
+    page.removeEventListener("visibilitychange", visibility);
+    network.removeEventListener("online", listener);
+  };
 }
 
 export interface ConversationStore {
@@ -223,14 +251,17 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
     opened.onclose = (event) => lost(event.code);
   }
 
+  let unwake: (() => void) | undefined;
+
   const stop = (): void => {
+    unwake?.();
     clearTimeout(retryId);
     detach();
     cancelPage();
     set({ ...state, ...outdated(state), connection: "connecting" });
   };
 
-  return {
+  const store: ConversationStore = {
     getState: () => state,
     retry() {
       if (listeners.size === 0) return;
@@ -250,6 +281,7 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
         fatal = false;
         set({ ...state, connection: "connecting", error: undefined });
         connect();
+        unwake = io.onWake?.(() => store.retry());
       }
       return () => {
         if (listeners.delete(listener) && listeners.size === 0) stop();
@@ -284,6 +316,7 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
       }
     },
   };
+  return store;
 }
 
 const browserIo: ConversationIo = {
@@ -291,6 +324,7 @@ const browserIo: ConversationIo = {
   openSocket: (path) =>
     new WebSocket(`${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${path}`) as ConversationSocket,
   fetchPage: (instanceId, before, signal) => api.getConversationPage(instanceId, before, signal),
+  onWake: (listener) => watchWake(document, window, listener),
 };
 
 // ponytail: stores live as long as the page and keep what they loaded; evict when that weighs.

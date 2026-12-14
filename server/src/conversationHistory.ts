@@ -29,6 +29,7 @@ import { conversationCounters, type ConversationCounters } from "./conversationC
 import { resolveConversationIdentity, type IdentityResolution, type LiveIdentity } from "./conversationIdentity";
 import type { DetectableProvider } from "./paneAgent";
 import {
+  fileKeyOf,
   markerEvent,
   readHistory,
   type HistoryLimits,
@@ -58,9 +59,6 @@ const digest = (value: string, length: number): string => createHash("sha256").u
 
 const BOOT: string = randomBytes(16).toString("hex");
 
-// Short id of a transcript for event ids: it reaches the browser, the path never does.
-export const fileKeyOf = (file: string): string => digest(file, 16);
-
 export interface Cursor {
   conversationKey: string;
   epoch: string;
@@ -83,6 +81,12 @@ export function decodeCursor(raw: string): Cursor | null {
   } catch {
     return null;
   }
+}
+
+// The record's own time, or `fallback` for one that carries none.
+export function timestampOf(record: TranscriptRecord, fallback: string): string {
+  const stamp: unknown = record.type === "record" ? record.value.timestamp : undefined;
+  return typeof stamp === "string" && !Number.isNaN(Date.parse(stamp)) ? new Date(stamp).toISOString() : fallback;
 }
 
 // One record into the events a client gets, the same for history and for a live read.
@@ -190,7 +194,7 @@ const AMBIGUOUS = unknownRead("MI cannot tell which transcript belongs to this s
 const NO_AGENT = noRead("No agent is running in this session. Start it in the Terminal view.");
 const UNSUPPORTED = noRead("MI cannot read this agent's conversation yet. Use the Terminal view.");
 
-const STATUS: Record<AgentState, ConversationStatus> = { waiting: "waiting", working: "running", idle: "idle" };
+export const STATUS: Record<AgentState, ConversationStatus> = { waiting: "waiting", working: "running", idle: "idle" };
 
 interface Source {
   transcript: string;
@@ -229,8 +233,7 @@ async function readPage(
     [source.root],
     from,
     (record, modifiedAt) => {
-      const stamp: unknown = record.type === "record" ? record.value.timestamp : undefined;
-      const timestamp: string = typeof stamp === "string" && !Number.isNaN(Date.parse(stamp)) ? new Date(stamp).toISOString() : modifiedAt;
+      const timestamp: string = timestampOf(record, modifiedAt);
       const context = { conversationKey, fileKey, timestamp, counters: deps.counters };
       let events: ConversationEvent[] = eventsOfRecord(source.parser, record, context).filter((event) => !seen.has(event.eventId));
       let size: number = Buffer.byteLength(JSON.stringify(events));
@@ -389,3 +392,6 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
     },
   };
 }
+
+// One for the REST route and the live stream, so both share the limit on reads at once.
+export const conversationHistory = createConversationHistory();

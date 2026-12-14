@@ -3,14 +3,10 @@ import http from "node:http";
 import path from "node:path";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { WebSocketServer, type WebSocket, type RawData } from "ws";
-import {
-  AUTH_COOKIE_NAME,
-  isAuthEnabled,
-  readCookie,
-  revokeLiveSockets,
-  setSecretRotatedListener,
-  verifyToken,
-} from "./auth";
+import { revokeLiveSockets, setSecretRotatedListener } from "./auth";
+import { conversationCounters } from "./conversationCounters";
+import { createConversationHub, createConversationUpgrade } from "./conversationStream";
+import { upgradeRefusal } from "./wsGate";
 import {
   AttachCancelledError,
   PtySpawnError,
@@ -32,8 +28,7 @@ import { countSystemDynamicPtys, getPtmxMax } from "./ptyCapacity";
 import { apiRouter } from "./routes";
 import { ensureSessionDataFolders } from "./sessionData";
 import { waitForRestartsToFinish } from "./sessionRestart";
-import { getTunnelMode, migrateNamedTunnelProtocol } from "./namedTunnel";
-import { isLocalRequestHost } from "./requestHost";
+import { migrateNamedTunnelProtocol } from "./namedTunnel";
 import { formatCrashLine, startServerLog } from "./serverLog";
 import { loadState, tmuxTmpdirRecordPath } from "./store";
 import { reconcileLegacyTmuxSockets } from "./tmux";
@@ -153,7 +148,12 @@ const webSocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_WS
 // Sockets are only authenticated at upgrade time, so rotating the signing secret (the killswitch,
 // or a password change) must also cut the ones already open. Clients reconnect, hit a 401 on the
 // upgrade and land on the login screen.
-setSecretRotatedListener(() => revokeLiveSockets(webSocketServer.clients));
+const conversationUpgrade = createConversationUpgrade(createConversationHub());
+// One listener is held: it must cut both servers' sockets.
+setSecretRotatedListener(() => {
+  revokeLiveSockets(webSocketServer.clients);
+  revokeLiveSockets(conversationUpgrade.server.clients);
+});
 
 // EventEmitter contract: an "error" event with no listener throws as an uncaught exception
 // instead of just emitting (see Node's EventEmitter docs). Neither of these two servers had
@@ -184,15 +184,16 @@ webSocketServer.on("error", (error: Error) => {
 // the first heartbeat sweep and get terminated, regardless of whether it's actually alive.
 const WS_HEARTBEAT_INTERVAL_MS = 15_000;
 startHeartbeat(webSocketServer, WS_HEARTBEAT_INTERVAL_MS);
+startHeartbeat(conversationUpgrade.server, WS_HEARTBEAT_INTERVAL_MS);
 
 httpServer.on("upgrade", (request, socket, head) => {
   const requestUrl = new URL(request.url ?? "/", "http://localhost");
-  const pathMatch = requestUrl.pathname.match(/^\/ws\/terminal\/([\w-]+)$/);
+  const pathMatch = requestUrl.pathname.match(/^\/ws\/(terminal|conversation)\/([\w-]+)$/);
   if (pathMatch === null) {
     socket.destroy();
     return;
   }
-  const instanceId: string = pathMatch[1];
+  const [, channel, instanceId] = pathMatch;
   // Shared with every live "resize" message (see validateTerminalSize in terminal.ts): this
   // used to only reject non-finite values (Number.isInteger(Infinity) is false, so that half
   // was already safe) but had no upper bound at all, so an attacker/buggy client could still
@@ -203,25 +204,16 @@ httpServer.on("upgrade", (request, socket, head) => {
   );
 
   void (async () => {
-    // Same fail-closed rule as the REST API (see routes.ts): in named-tunnel mode the connector
-    // outlives this process, so a passwordless state must never be reachable through the public
-    // URL. The terminal WebSocket is the most sensitive thing here, so this check comes first.
-    if (getTunnelMode() === "named" && !isAuthEnabled() && !isLocalRequestHost(request.headers.host)) {
-      socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+    const refusal: string | null = await upgradeRefusal(request);
+    if (refusal !== null) {
+      if (channel === "conversation" && refusal.startsWith("401")) conversationCounters.count("auth", "unauthorized");
+      socket.write(`HTTP/1.1 ${refusal}\r\n\r\n`);
       socket.destroy();
       return;
     }
-    // The WS upgrade is the real attack surface (it reads/writes the terminal
-    // directly), so it needs the same cookie check as the REST API even though
-    // the static HTML/assets stay open.
-    if (isAuthEnabled()) {
-      const token: string | undefined = readCookie(request.headers.cookie, AUTH_COOKIE_NAME);
-      const isValid: boolean = await verifyToken(token);
-      if (!isValid) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-        socket.destroy();
-        return;
-      }
+    if (channel === "conversation") {
+      conversationUpgrade.handle(request, socket, head, instanceId);
+      return;
     }
     completeUpgrade();
   })().catch((error: Error) => {

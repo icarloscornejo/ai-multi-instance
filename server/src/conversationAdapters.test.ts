@@ -87,6 +87,15 @@ describe("a changed identity invalidates the stream and its actions", () => {
     expect(claude.closed).toEqual([]);
   });
 
+  it("hands out the open stream and closes it when the instance is released", async () => {
+    const { registry, claude } = setup(resolved("k1"));
+    const first = await registry.refresh(one);
+    expect((await registry.refresh(one)).handle).toBe(first.handle);
+    await registry.close(one.id);
+    expect(claude.closed).toEqual(["k1"]);
+    expect((await registry.refresh(one)).handle).not.toBe(first.handle);
+  });
+
   it("opens one stream for concurrent refreshes", async () => {
     const { registry, claude } = setup(resolved("k1"));
     await Promise.all([registry.refresh(one), registry.refresh(one)]);
