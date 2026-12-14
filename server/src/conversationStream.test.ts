@@ -204,10 +204,10 @@ describe("receipts on the live stream", () => {
 });
 
 describe("the flags on the live stream", () => {
-  it("sends a new snapshot when the write flag changes", async () => {
+  it.each(["write", "answer"])("sends a new snapshot when the %s flag changes", async (flag) => {
     const hub: ConversationHub = makeHub();
     const socket: FakeSocket = await join(hub);
-    flags = { providers: { claude: { write: true } } };
+    flags = { providers: { claude: { [flag]: true } } };
     clock += 10_000;
     await hub.tick();
     expect(texts(socket.messages)).toEqual(["snapshot:one", "snapshot:one"]);

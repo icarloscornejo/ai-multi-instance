@@ -117,6 +117,22 @@ printf '{"password":"%s"}' "$PASSWORD" |
 
 then add `-b mi.cookies` to the command above, and delete `mi.cookies` after.
 
+### Answering permissions and questions from the Conversation tab
+
+Off by default. Turn it on with the same command and
+`{"providers":{"claude":{"answer":true}}}`. Claude Code 2.1.346 or later, in
+sessions started (or restarted) after MI had this. While Claude waits, the tab
+shows the request the terminal is showing: allow once or deny, the "allow for
+this session" options Claude itself suggests (with a confirmation), or the
+answers to its questions. The terminal dialog stays usable all along, and
+nothing is ever approved by a timeout or a disconnect: after 5 minutes only the
+terminal can answer.
+
+Options that write a settings file ("don't ask again") or switch the permission
+mode stay in the terminal. So does a command too long for the dialog to show in
+full, and a request MI cannot tie to the dialog on screen: the tab then just
+says the agent is waiting.
+
 ### Sending from the Conversation tab
 
 Off by default. Turn it on with the same command and

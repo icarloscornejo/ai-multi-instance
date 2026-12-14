@@ -193,6 +193,24 @@ describe("who may send", () => {
   });
 });
 
+describe("who may answer a request", () => {
+  const list = (headers: Record<string, string> = {}) => call("/instances/inst/conversation/requests", { headers });
+  const post = (headers: Record<string, string>) =>
+    call("/instances/inst/conversation/answer", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" });
+
+  it("offers nothing by default, never cached", async () => {
+    const reply = await list();
+    expect([reply.status, reply.headers.get("cache-control"), await reply.json()]).toEqual([200, "no-store", []]);
+  });
+
+  it("takes nothing from a token or without the login", async () => {
+    const token = { authorization: "Bearer anything" };
+    expect([(await list(token)).status, (await post(token)).status]).toEqual([403, 403]);
+    world.auth = true;
+    expect([(await list()).status, (await post({})).status]).toEqual([401, 401]);
+  });
+});
+
 describe("no copy of the transcript", () => {
   it("writes none of its text to the registry, the counters or the log", async () => {
     const lines: unknown[] = [];

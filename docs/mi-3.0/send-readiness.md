@@ -107,6 +107,16 @@ Trial hooks with a 5 s timeout on 2.1.346. MI already registers both events.
   timeout is too short for a person to answer from the web. A longer one delays the question dialog by
   that long for `PreToolUse`, so hold `PermissionRequest` instead, where the dialog stays usable.
 
+### Held hooks (MI-94, 2.1.347)
+
+- `permission_suggestions` held `addDirectories` or `setMode` for the session, or was null. The
+  terminal's "don't ask again for curl *" was not in it.
+- `allow` with that suggestion as `updatedPermissions` was accepted.
+- `updatedInput.answers` keyed by question text works, with free text, and several choices joined
+  with a comma.
+- Answering in the terminal does **not** stop a held hook. Its later `allow` does nothing. So a
+  waiting hook alone does not prove its request is still open: MI also reads the dialog.
+
 ## Effects on the user's machine
 
 No settings, `CLAUDE.md`, rules, hooks or `config.toml` changed (compared by hash before and after).

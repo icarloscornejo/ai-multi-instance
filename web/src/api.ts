@@ -17,6 +17,8 @@ import type {
   HistoryRecord,
   SessionData,
   TicketQueue,
+  PendingRequest,
+  RequestChoice,
 } from "./types";
 import { ApiError } from "./apiError";
 import { dayQuery, type DateFilter } from "./history";
@@ -75,6 +77,16 @@ export const api = {
     requestJson(`/api/instances/${instanceId}/conversation/send`, { method: "POST", body: JSON.stringify(message) }),
   stopConversationTurn: (instanceId: string, turn: { actionId: string; conversationKey: string; turnStartedAt: string }): Promise<unknown> =>
     requestJson(`/api/instances/${instanceId}/conversation/stop`, { method: "POST", body: JSON.stringify(turn) }),
+
+  getConversationRequests: (instanceId: string): Promise<PendingRequest[]> =>
+    requestJson(`/api/instances/${instanceId}/conversation/requests`),
+
+  // The receipt, unchecked like the send one.
+  answerConversationRequest: (
+    instanceId: string,
+    answer: { requestId: string; conversationKey: string; choice: RequestChoice },
+  ): Promise<unknown> =>
+    requestJson(`/api/instances/${instanceId}/conversation/answer`, { method: "POST", body: JSON.stringify(answer) }),
 
   getUpdateStatus: (): Promise<UpdateStatus> => requestJson("/api/update-status"),
 

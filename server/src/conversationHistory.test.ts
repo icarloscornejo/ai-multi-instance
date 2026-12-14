@@ -172,6 +172,17 @@ describe("the send capability", () => {
     expect(capabilities.interrupt.support).toBe(support);
     expect(capabilities.approvals.support).toBe("unavailable");
   });
+
+  it("offers approvals and questions, answered natively, once answering is on", async () => {
+    writeFileSync(transcript, version("2.1.346"));
+    resolution = { status: "resolved", identity: identity({ provider: "claude" }) };
+    const flags = async () => conversationFlags({ providers: { claude: { answer: true } } });
+    const { capabilities } = await snapshot(service({ flags }));
+    expect([capabilities.approvals, capabilities.questions]).toEqual([
+      { support: "supported", delivery: "native" },
+      { support: "supported", delivery: "native" },
+    ]);
+  });
 });
 
 describe("attachments and slash commands", () => {

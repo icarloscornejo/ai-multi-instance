@@ -45,6 +45,7 @@ export const PROVIDERS: Record<AgentProvider, AgentProviderDefinition> = {
 const statuslineScriptPath: string = path.resolve(import.meta.dirname, "../scripts/dashboard-statusline.sh");
 const agentStateScriptPath: string = path.resolve(import.meta.dirname, "../scripts/dashboard-agent-state.sh");
 const orchestratorPluginPath: string = path.resolve(import.meta.dirname, "../orchestrator-plugin");
+const permissionScriptPath: string = path.resolve(import.meta.dirname, "../scripts/dashboard-permission.sh");
 const AGENT_STATE_HOOK_EVENTS: readonly string[] = [
   "PermissionRequest",
   "Notification",
@@ -83,6 +84,8 @@ function buildClaudeCommand(instance: InstanceRecord, sessionId?: string): strin
     };
     // Only the question tool needs the early signal; every other tool is covered by other events.
     if (eventName === "PreToolUse") hookGroup.matcher = "AskUserQuestion";
+    // Waits for an answer from MI. Longer than its own 300 s, so it cleans up before Claude stops it.
+    if (eventName === "PermissionRequest") hookGroup.hooks.push({ type: "command", command: permissionScriptPath, timeout: 310 });
     hooks[eventName] = [hookGroup];
   }
   const settingsOverride: string = JSON.stringify({

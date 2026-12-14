@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFlagsPatch, canRead, canWrite, conversationFlags } from "./conversationFlags";
+import { applyFlagsPatch, canAnswer, canRead, canWrite, conversationFlags } from "./conversationFlags";
 
 describe("conversation flags", () => {
   it("reads by default and never writes by default", () => {
@@ -25,10 +25,22 @@ describe("conversation flags", () => {
     expect(canWrite(flags, "claude")).toBe(false);
   });
 
+  it("answers requests only for Claude, only while it is read, and only once turned on", () => {
+    const on = { providers: { claude: { answer: true }, codex: { answer: true } } };
+    expect(canAnswer(conversationFlags(undefined), "claude")).toBe(false);
+    expect(canAnswer(conversationFlags(on), "claude")).toBe(true);
+    expect(canAnswer(conversationFlags(on), "codex")).toBe(false);
+    expect(canAnswer(conversationFlags({ providers: { claude: { answer: true, read: false } } }), "claude")).toBe(false);
+    expect(canAnswer(conversationFlags({ providers: { claude: { answer: "true" } } }), "claude")).toBe(false);
+    // What is stored survives a reload.
+    expect(conversationFlags(conversationFlags(on)).providers.claude.answer).toBe(true);
+    expect(applyFlagsPatch(conversationFlags(undefined), { providers: { claude: { answer: true } } })?.providers.claude.answer).toBe(true);
+  });
+
   it("changes only what a patch names and refuses anything else", () => {
     const current = conversationFlags(undefined);
     const next = applyFlagsPatch(current, { providers: { codex: { read: false } } });
-    expect(next).toEqual({ ...current, providers: { ...current.providers, codex: { read: false, write: false } } });
+    expect(next).toEqual({ ...current, providers: { ...current.providers, codex: { read: false, write: false, answer: false } } });
     for (const patch of [undefined, [], { enable: false }, { enabled: "no" }, { providers: { gemini: {} } }, { providers: { claude: { run: true } } }]) {
       expect(applyFlagsPatch(current, patch)).toBeNull();
     }

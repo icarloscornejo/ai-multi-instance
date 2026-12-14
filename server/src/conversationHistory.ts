@@ -27,7 +27,7 @@ import type {
   ConversationStatus,
 } from "./conversationContract";
 import { conversationCounters, type ConversationCounters } from "./conversationCounters";
-import { CONVERSATION_DISABLED, canRead, canWrite, conversationFlags, type ConversationFlags } from "./conversationFlags";
+import { CONVERSATION_DISABLED, canAnswer, canRead, canWrite,conversationFlags, type ConversationFlags } from "./conversationFlags";
 import { loadState } from "./store";
 import { resolveConversationIdentity, type IdentityResolution, type LiveIdentity } from "./conversationIdentity";
 import type { DetectableProvider } from "./paneAgent";
@@ -192,10 +192,14 @@ const OLD_CLI: ConversationCapability = {
   reason: "Sending needs a newer Claude Code. Reply from the Terminal view.",
 };
 
+// Permission requests and questions, answered through the hook.
+const NATIVE_ANSWER: ConversationCapability = { support: "supported", delivery: "native" };
+
 function capabilitiesFor(
   read: ConversationCapability,
   send: ConversationCapability = READ_ONLY,
-  extras: boolean = false
+  extras: boolean = false,
+  answer: ConversationCapability = READ_ONLY
 ): ConversationCapabilities {
   const readOnly: Record<string, ConversationCapability> = Object.fromEntries(
     CONVERSATION_CAPABILITY_NAMES.map((name: ConversationCapabilityName) => [name, READ_ONLY])
@@ -209,6 +213,8 @@ function capabilitiesFor(
     interrupt: send,
     attachments: attached,
     slashCommands: attached,
+    approvals: answer,
+    questions: answer,
   };
 }
 
@@ -412,14 +418,14 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
       events: ConversationEvent[] = [],
       before: string | null = null,
       incomplete = false,
-      { send, extras }: { send?: ConversationCapability; extras?: boolean } = {}
+      { send, extras, answer }: { send?: ConversationCapability; extras?: boolean; answer?: ConversationCapability } = {}
     ): HistoryReply => ({
       status: 200,
       body: {
         schemaVersion: CONVERSATION_SCHEMA_VERSION,
         type: "snapshot",
         identity,
-        capabilities: capabilitiesFor(read, send, extras),
+        capabilities: capabilitiesFor(read, send, extras, answer),
         status,
         events,
         before,
@@ -463,7 +469,13 @@ export function createConversationHistory(deps: ConversationHistoryDeps = defaul
       read.before === null
         ? null
         : encodeCursor({ conversationKey: identity.conversationKey, epoch: identity.epoch, position: read.before });
-    return reply({ support: "supported" }, events, before, read.incomplete, await sendOf(resolution.identity));
+    const { identity: live } = resolution;
+    return reply({ support: "supported" }, events, before, read.incomplete, { ...(await sendOf(live)), answer: await answerOf(live) });
+  }
+
+  async function answerOf(identity: LiveIdentity): Promise<ConversationCapability | undefined> {
+    if (!canAnswer(await deps.flags(), identity.provider)) return undefined;
+    return claudeCanReceive(await claudeVersionOf(identity)) ? NATIVE_ANSWER : undefined;
   }
 
   // Claude only (ADR-001). The state of the agent is checked when something is sent, not here.

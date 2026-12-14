@@ -13,7 +13,7 @@ import { createConversationRegistry, type ConversationAdapter } from "./conversa
 import { CONVERSATION_SCHEMA_VERSION } from "./conversationContract";
 import type { ConversationEvent, ConversationStatus } from "./conversationContract";
 import { conversationCounters, type ConversationCounters } from "./conversationCounters";
-import { CONVERSATION_DISABLED, canRead, canWrite, type ConversationFlags } from "./conversationFlags";
+import { CONVERSATION_DISABLED, canAnswer, canRead, canWrite, type ConversationFlags } from "./conversationFlags";
 import { conversationReceipts, type ReceiptStore, type SendReceipt } from "./conversationReceipts";
 import {
   STATUS,
@@ -133,8 +133,8 @@ interface Watcher {
   primed: boolean;
   // What the pane runs: a change is a new epoch.
   signature?: string;
-  // Whether sending is on: a change needs new capabilities.
-  writable?: boolean;
+  // Whether sending and answering are on: a change needs new capabilities.
+  actions?: string;
   resolved: boolean;
   epoch: string;
   seq: number;
@@ -281,9 +281,10 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     else if (resolution.status === "no-agent") deps.receipts.moved(instance.id, null);
     // Before the first read of the transcript.
     if (await stopIfTurnedOff(watcher)) return;
-    const writable: boolean = canWrite(await deps.flags(), watcher.provider);
-    if (watcher.writable !== undefined && writable !== watcher.writable) reset(watcher);
-    watcher.writable = writable;
+    const flags: ConversationFlags = await deps.flags();
+    const actions: string = `${canWrite(flags, watcher.provider)}/${canAnswer(flags, watcher.provider)}`;
+    if (watcher.actions !== undefined && actions !== watcher.actions) reset(watcher);
+    watcher.actions = actions;
     const signature: string =
       resolution.status === "resolved"
         ? resolution.identity.conversationKey

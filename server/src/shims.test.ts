@@ -72,7 +72,9 @@ describe("claude shim hooks", () => {
     const scriptPath: string = path.join(scriptsDirectory, "dashboard-agent-state.sh");
     for (const eventName of eventNames) {
       expect(settings.hooks[eventName]).toHaveLength(1);
-      expect(settings.hooks[eventName][0].hooks).toEqual([{ type: "command", command: scriptPath, timeout: 5 }]);
+      // The second hook of a permission request is compared with the launch command's below.
+      expect(settings.hooks[eventName][0].hooks).toHaveLength(eventName === "PermissionRequest" ? 2 : 1);
+      expect(settings.hooks[eventName][0].hooks[0]).toEqual({ type: "command", command: scriptPath, timeout: 5 });
     }
     expect(settings.hooks.PreToolUse[0].matcher).toBe("AskUserQuestion");
     expect(settings.statusLine).toBeDefined();

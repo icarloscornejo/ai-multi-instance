@@ -246,6 +246,34 @@ const event: Check<ConversationEvent> = (value, path) => {
   return eventKinds.unsupported({ ...source, kind: "unsupported", category: kind.slice(0, MAX_CATEGORY) }, path);
 };
 
+// A request a hook is waiting on right now, and what may be answered to it. Only the server lists
+// these, so they need no validator.
+export interface RequestQuestion {
+  question: string;
+  header: string;
+  multiSelect: boolean;
+  options: { label: string; description?: string }[];
+}
+
+export interface PendingRequest {
+  requestId: string;
+  conversationKey: string;
+  toolName: string;
+  kind: "permission" | "question";
+  detail: string;
+  // False when `detail` was cut: what cannot be read in full cannot be allowed from the page.
+  allowable: boolean;
+  always: { index: number; effect: string }[];
+  questions?: RequestQuestion[];
+  expiresAt: string;
+}
+
+export type RequestChoice =
+  | { type: "allow" }
+  | { type: "deny" }
+  | { type: "always"; index: number; confirmed: true }
+  | { type: "answers"; answers: { selected: string[]; other?: string }[] };
+
 // `seq` numbers every published change of one epoch. 0 is before the first one.
 const cursor = object({ conversationKey: id(), epoch: id(), seq: integer(0) });
 export type ConversationCursor = Infer<typeof cursor>;

@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { CONVERSATION_DISABLED } from "../../../server/src/conversationFlags";
 import { conversationOutbox, useOutbox, type Outgoing } from "../conversationOutbox";
-import { conversationStore, useConversation, type ConversationState } from "../conversationStore";
+import { conversationStore, sensitiveActionsAllowed, useConversation, type ConversationState } from "../conversationStore";
 import { canCompose, clockTime, conversationView, type ConversationNotice } from "../conversationView";
 import { ConversationComposer, SendRefusal, type Refusal } from "./ConversationComposer";
+import { ConversationRequest, usePendingRequest } from "./ConversationRequest";
 import { useThreadScroll } from "../hooks/useThreadScroll";
 import type { ConversationIdentity, WaitEvidence } from "../types";
 import { Thread } from "./ConversationThread";
@@ -141,7 +142,15 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
   const { sent } = useOutbox(conversationKey);
   // Before paint, so a message and the event that replaces it are never both on screen.
   useLayoutEffect(() => conversationOutbox.reconcile(conversationKey, state.events), [conversationKey, state.events, sent]);
-  const { thread, notice } = conversationView(state, clockTime, wait, sent.length > 0);
+  const answerable: boolean = state.capabilities?.approvals.support === "supported" && wait !== undefined;
+  const found = usePendingRequest(instanceId, answerable);
+  // Never one of the conversation that was here before.
+  const request = found?.conversationKey === state.identity?.conversationKey ? found : undefined;
+  const view = conversationView(state, clockTime, request === undefined ? wait : undefined, sent.length > 0);
+  const { thread } = view;
+  // The card says it better than the wait or read-only notice, and has its own Open Terminal. One
+  // about the connection stays.
+  const notice = request === undefined || state.stale || view.notice?.retry ? view.notice : undefined;
   // With its instance: the panel is not remounted for another one.
   const [refused, setRefused] = useState<{ instanceId: string; result: Refusal }>();
   const refusal: Refusal | undefined = refused?.instanceId === instanceId ? refused.result : undefined;
@@ -193,6 +202,16 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
       >
         {notice && <Notice notice={notice} docked={thread} onRetry={store.retry} onOpenTerminal={onOpenTerminal} />}
       </div>
+      {request !== undefined && (
+        <ConversationRequest
+          key={request.requestId}
+          instanceId={instanceId}
+          request={request}
+          disabled={!sensitiveActionsAllowed(state)}
+          onOpenTerminal={onOpenTerminal}
+          onResult={(result) => setRefused(result && { instanceId, result })}
+        />
+      )}
       <SendRefusal refusal={refusal} onOpenTerminal={onOpenTerminal} />
       {canCompose(state) && (
         <ConversationComposer

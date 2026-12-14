@@ -51,6 +51,7 @@ import { conversationCounters } from "./conversationCounters";
 import { applyFlagsPatch, conversationFlags, type ConversationFlags } from "./conversationFlags";
 import { conversationHistory, historyError,type HistoryReply } from "./conversationHistory";
 import { conversationSender } from "./conversationSend";
+import { conversationAnswers } from "./conversationAnswers";
 import {
   branchUpstream,
   currentBranch,
@@ -2046,7 +2047,32 @@ apiRouter.post(
   })
 );
 
-apiRouter.get("/conversation/counters", requireLocalHost,(_request: Request, response: Response): void => {
+// The permission request or question the terminal is showing, when MI can answer it.
+apiRouter.get(
+  "/instances/:id/conversation/requests",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    try {
+      const instance = await readableInstance(request.params.id, response);
+      response.json(instance === undefined ? [] : await conversationAnswers.list(instance));
+    } catch (error) {
+      // Same as the history: a message can name a path.
+      console.error(`[server] conversation requests failed: ${(error as Error).name}`);
+      // Not an empty list: the page keeps the card and what was typed into it.
+      response.status(500).json({ error: "MI could not check this session." });
+    }
+  })
+);
+
+apiRouter.post(
+  "/instances/:id/conversation/answer",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    response.json(await conversationAnswers.answer(await readableInstance(request.params.id, response), request.body));
+  })
+);
+
+apiRouter.get("/conversation/counters", requireLocalHost, (_request: Request, response: Response): void => {
   response.json(conversationCounters.snapshot());
 });
 

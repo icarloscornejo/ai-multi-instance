@@ -52,7 +52,9 @@ describe("provider launch commands", () => {
     for (const eventName of HOOK_EVENTS) {
       const groups = settings.hooks[eventName];
       expect(groups).toHaveLength(1);
-      expect(groups[0].hooks).toEqual([{ type: "command", command: scriptPath, timeout: 5 }]);
+      // A permission request also gets the hook that waits for an answer from MI.
+      const waiting = { type: "command", command: path.join(path.dirname(scriptPath), "dashboard-permission.sh"), timeout: 310 };
+      expect(groups[0].hooks).toEqual([{ type: "command", command: scriptPath, timeout: 5 }, ...(eventName === "PermissionRequest" ? [waiting] : [])]);
       // only PreToolUse is narrowed to one tool
       if (eventName === "PreToolUse") expect(groups[0].matcher).toBe("AskUserQuestion");
       else expect(groups[0].matcher).toBeUndefined();
