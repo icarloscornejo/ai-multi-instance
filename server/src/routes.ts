@@ -2035,6 +2035,14 @@ apiRouter.post(
   })
 );
 
+apiRouter.post(
+  "/instances/:id/conversation/stop",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    response.json(await conversationSender.stop(await readableInstance(request.params.id, response), request.body));
+  })
+);
+
 apiRouter.get("/conversation/counters", requireLocalHost,(_request: Request, response: Response): void => {
   response.json(conversationCounters.snapshot());
 });

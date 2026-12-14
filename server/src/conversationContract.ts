@@ -255,7 +255,8 @@ export type ConversationError = Infer<typeof conversationError>;
 
 const receipt = {
   actionId: id(),
-  // `dispatched` is only a transport effect. `confirmed` means the text is in the conversation.
+  // `dispatched` is only a transport effect. `confirmed` means the text is in the conversation; for a
+  // stop, that the agent's screen says the turn was interrupted.
   state: oneOf(["pending", "dispatched", "confirmed", "failed", "uncertain"], "uncertain"),
   error: optional(conversationError),
   eventId: optional(id()),

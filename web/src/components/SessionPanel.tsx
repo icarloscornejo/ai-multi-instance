@@ -330,6 +330,7 @@ export function SessionPanel(props: SessionPanelProps) {
             instanceId={child.id}
             id="session-tabpanel"
             wait={entry?.wait}
+            turn={entry?.turnStartedAt}
             onOpenTerminal={openTerminal}
             onDisabled={props.onConversationDisabled}
           />

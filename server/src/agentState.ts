@@ -33,6 +33,8 @@ export type ChildState = "waiting" | "working" | "delivered" | "background" | "s
 export interface AgentStateEntry {
   state: AgentState;
   updatedAt: string;
+  // Only on a working entry: which turn is running, so a stop can name the one the person saw.
+  turnStartedAt?: string;
   // Present when the session needs the person: since when it waits, or when a stalled child
   // crossed its parent's threshold. The raw state of a stalled child stays idle.
   needSince?: string;
@@ -133,6 +135,7 @@ async function describe(
   const config = instances.find((candidate) => candidate.id === instance.parentId)?.orchestrator?.config;
   const asChild = (childState: ChildState): Partial<AgentStateEntry> => (config === undefined ? {} : { childState });
   if (parsed.state === "waiting") return { ...entry, ...asChild("waiting"), needSince: since };
+  if (parsed.state === "working" && parsed.turnStartedAt !== undefined) entry.turnStartedAt = parsed.turnStartedAt;
   if (config === undefined || parsed.state === "working") return { ...entry, ...asChild("working") };
 
   const turnStartMs: number = Date.parse(parsed.turnStartedAt ?? instance.createdAt);

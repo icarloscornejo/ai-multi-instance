@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CONVERSATION_CAPABILITY_NAMES, type ConversationCapabilities } from "../../server/src/conversationContract";
 import type { ConversationState } from "./conversationStore";
-import { canCompose, conversationView, sendBlocked, sendResult, type ConversationView } from "./conversationView";
+import { canCompose, conversationView, sendBlocked, sendResult, stopResult, type ConversationView } from "./conversationView";
 
 const capabilities = (over: Partial<ConversationCapabilities> = {}): ConversationCapabilities => ({
   ...(Object.fromEntries(CONVERSATION_CAPABILITY_NAMES.map((name) => [name, { support: "supported" }])) as ConversationCapabilities),
@@ -168,5 +168,17 @@ describe("sending", () => {
     ["an answer that is not a receipt", { error: "Payload too large" }],
   ])("says to check the terminal after %s", (_name, answer) => {
     expect(sendResult(answer)).toMatchObject({ sent: false, title: "It may have been sent" });
+  });
+
+  it("calls a stop confirmed only when the server says so", () => {
+    expect(stopResult(receipt("confirmed"))).toBeUndefined();
+    expect(stopResult(receipt("failed", { code: "stop-not-running", message: "Nothing was running.", retryable: true }))).toEqual({
+      sent: false,
+      title: "Not stopped",
+      detail: "Nothing was running.",
+    });
+    for (const answer of [receipt("uncertain"), receipt("dispatched"), undefined]) {
+      expect(stopResult(answer)).toEqual({ sent: false, title: "MI could not confirm the stop", detail: "Check the terminal." });
+    }
   });
 });

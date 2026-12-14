@@ -176,6 +176,21 @@ describe("who may send", () => {
     const form = await post({ "content-type": "text/plain" });
     expect(await form.json()).toMatchObject({ state: "failed", error: { code: "invalid-payload" } });
   });
+
+  it("guards Stop the same way", async () => {
+    const stop = (headers: Record<string, string>) =>
+      call("/instances/inst/conversation/stop", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ actionId: "action-000002", conversationKey: "c".repeat(32), turnStartedAt: "2026-12-14T09:59:00Z" }),
+      });
+    expect(await (await stop(json)).json()).toMatchObject({ type: "receipt", state: "failed" });
+    expect((await stop({ ...json, authorization: "Bearer anything" })).status).toBe(403);
+    world.auth = true;
+    expect((await stop(json)).status).toBe(401);
+    world.auth = false;
+    expect(await (await stop({ "content-type": "text/plain" })).json()).toMatchObject({ error: { code: "invalid-payload" } });
+  });
 });
 
 describe("no copy of the transcript", () => {

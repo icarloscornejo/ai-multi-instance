@@ -30,6 +30,15 @@ export function sendResult(answer: unknown): SendResult {
   return { sent: false, title: state === "failed" ? "Not sent" : "It may have been sent", detail };
 }
 
+// Undefined once the agent said it stopped; anything less is shown, with the way to the terminal.
+export function stopResult(answer: unknown): Extract<SendResult, { sent: false }> | undefined {
+  const parsed = parseConversationReceipt(answer);
+  const state: string | undefined = parsed.ok ? parsed.value.state : undefined;
+  if (state === "confirmed") return undefined;
+  const detail: string = (parsed.ok && parsed.value.error?.message) || "Check the terminal.";
+  return { sent: false, title: state === "failed" ? "Not stopped" : "MI could not confirm the stop", detail };
+}
+
 export interface ConversationNotice {
   title: string;
   detail?: string;

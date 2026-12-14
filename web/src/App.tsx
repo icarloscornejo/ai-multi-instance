@@ -1363,6 +1363,7 @@ export function App() {
                   <ConversationPanel
                     instanceId={activeInstance.id}
                     wait={agentEntries[activeInstance.id]?.wait}
+                    turn={agentEntries[activeInstance.id]?.turnStartedAt}
                     onOpenTerminal={openTerminalTab}
                     onDisabled={refreshConfig}
                   />

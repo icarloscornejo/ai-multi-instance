@@ -210,7 +210,15 @@ export type WaitEvidence = "pending" | "possible";
 // needSince: waiting since, or when a stalled child crossed its parent's threshold.
 export type AgentStatesResponse = Record<
   string,
-  { state: AgentState; updatedAt: string; needSince?: string; wait?: WaitEvidence; childState?: ChildState; deliveredAt?: string }
+  {
+    state: AgentState;
+    updatedAt: string;
+    turnStartedAt?: string;
+    needSince?: string;
+    wait?: WaitEvidence;
+    childState?: ChildState;
+    deliveredAt?: string;
+  }
 >;
 
 // The fields of server/src/history.ts's HistoryRecord that the board and the history view read.

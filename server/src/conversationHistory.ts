@@ -196,7 +196,8 @@ function capabilitiesFor(read: ConversationCapability, send: ConversationCapabil
   const readOnly: Record<string, ConversationCapability> = Object.fromEntries(
     CONVERSATION_CAPABILITY_NAMES.map((name: ConversationCapabilityName) => [name, READ_ONLY])
   );
-  return { ...(readOnly as Record<ConversationCapabilityName, ConversationCapability>), read, send };
+  // Stop types into the same terminal as send, so it is on exactly when send is.
+  return { ...(readOnly as Record<ConversationCapabilityName, ConversationCapability>), read, send, interrupt: send };
 }
 
 // The oldest Claude Code that sending was tried on (ADR-001).

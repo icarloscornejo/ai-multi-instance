@@ -491,10 +491,10 @@ export async function sendEnterToPane(target: string): Promise<void> {
   await sendToPane(target, ["Enter"]);
 }
 
-// The only keys the restart flow needs besides Enter, in tmux's names: Shift+Tab cycles the mode,
-// C-c drops whatever is half typed at a shell prompt.
-export async function sendKeyToPane(target: string, key: "BTab" | "C-c"): Promise<void> {
-  if (key !== "BTab" && key !== "C-c") throw new TmuxError("Refusing to send a key outside the allow-list");
+// The only keys needed besides Enter, in tmux's names: Shift+Tab cycles the mode, C-c drops
+// whatever is half typed at a shell prompt, Escape stops Claude's running turn.
+export async function sendKeyToPane(target: string, key: "BTab" | "C-c" | "Escape"): Promise<void> {
+  if (key !== "BTab" && key !== "C-c" && key !== "Escape") throw new TmuxError("Refusing to send a key outside the allow-list");
   await sendToPane(target, [key]);
 }
 

@@ -112,12 +112,14 @@ interface ConversationPanelProps {
   instanceId: string;
   id?: string;
   wait?: WaitEvidence;
+  // The turn the agent is on, when it is running one.
+  turn?: string;
   onOpenTerminal: (focusTerminal?: boolean) => void;
   // The server turned the view off.
   onDisabled: () => void;
 }
 
-export function ConversationPanel({ instanceId, id, wait, onOpenTerminal, onDisabled }: ConversationPanelProps) {
+export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, onDisabled }: ConversationPanelProps) {
   const state: ConversationState = useConversation(instanceId);
   const store = conversationStore(instanceId);
   const errorCode: string | undefined = state.error?.code;
@@ -175,6 +177,7 @@ export function ConversationPanel({ instanceId, id, wait, onOpenTerminal, onDisa
           instanceId={instanceId}
           state={state}
           wait={wait}
+          turn={turn}
           onOpenTerminal={onOpenTerminal}
           refused={refusal !== undefined}
           onResult={(result) => setRefused(result && { instanceId, result })}

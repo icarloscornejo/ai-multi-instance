@@ -522,8 +522,16 @@ describe("pane-targeted helpers for restart", () => {
     expect(runTmuxMock).toHaveBeenCalledWith("tmux", ["send-keys", "-t", "%7", "C-c"], expect.anything());
   });
 
+  it("sendKeyToPane sends Escape to stop a running turn", async () => {
+    runTmuxMock.mockResolvedValue({ stdout: "", stderr: "" });
+
+    await sendKeyToPane("%7", "Escape");
+
+    expect(runTmuxMock).toHaveBeenCalledWith("tmux", ["send-keys", "-t", "%7", "Escape"], expect.anything());
+  });
+
   it("sendKeyToPane refuses any key outside the allow-list and sends nothing", async () => {
-    for (const key of ["Enter", "C-d", "Escape", "BTab; kill-server"]) {
+    for (const key of ["Enter", "C-d", "BTab; kill-server"]) {
       await expect(sendKeyToPane("%7", key as "BTab")).rejects.toBeInstanceOf(Error);
     }
     expect(runTmuxMock).not.toHaveBeenCalled();

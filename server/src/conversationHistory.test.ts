@@ -168,6 +168,8 @@ describe("the send capability", () => {
     expect(capabilities.read.support).toBe("supported");
     expect(capabilities.send.support).toBe(support);
     if (capabilities.send.support === "supported") expect(capabilities.send.delivery).toBe("guarded-terminal");
+    // Stop types into the same terminal, under the same conditions.
+    expect(capabilities.interrupt.support).toBe(support);
     expect(capabilities.approvals.support).toBe("unavailable");
   });
 });

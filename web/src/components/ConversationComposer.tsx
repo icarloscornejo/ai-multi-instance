@@ -1,9 +1,10 @@
 // The send box of the Conversation view. Every send is confirmed: nothing can tell whether the
 // terminal holds a draft or a menu. The message shows in the thread only once the transcript has it.
+// Stop is one press: it says requested until the agent itself says it was interrupted.
 import { useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
-import type { ConversationState } from "../conversationStore";
-import { sendBlocked, sendResult, type SendResult } from "../conversationView";
+import { sensitiveActionsAllowed, type ConversationState } from "../conversationStore";
+import { sendBlocked, sendResult, stopResult, type SendResult } from "../conversationView";
 import { inputClassName } from "../ui";
 import type { WaitEvidence } from "../types";
 import { Button } from "./primitives";
@@ -16,6 +17,7 @@ interface ComposerProps {
   instanceId: string;
   state: ConversationState;
   wait?: WaitEvidence;
+  turn?: string;
   onOpenTerminal: (focusTerminal?: boolean) => void;
   // True while SendRefusal shows one, which has its own Open Terminal.
   refused: boolean;
@@ -46,7 +48,7 @@ export function SendRefusal({ refusal, onOpenTerminal }: { refusal?: Refusal; on
 }
 
 // Keyed by conversation, so a draft never goes to another session.
-export function ConversationComposer({ instanceId, state, wait, onOpenTerminal, refused, onResult }: ComposerProps): ReactNode {
+export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerminal, refused, onResult }: ComposerProps): ReactNode {
   const [text, setText] = useState("");
   const [step, setStep] = useState<"writing" | "confirming" | "sending">("writing");
   const box = useRef<HTMLTextAreaElement>(null);
@@ -64,6 +66,33 @@ export function ConversationComposer({ instanceId, state, wait, onOpenTerminal, 
     box.current?.focus();
   };
 
+  // The stop asked for in this view. It stays with its turn, so the next one can be stopped.
+  const [asked, setAsked] = useState<{ turn: string; phase: "requested" | "confirmed" | "unconfirmed" }>();
+  const phase = asked !== undefined && asked.turn === turn ? asked.phase : undefined;
+  const stoppable: boolean = state.capabilities?.interrupt.support === "supported" && state.status === "running";
+
+  // The newest turn asked to stop: the answer for an older one must not land on it.
+  const latest = useRef<string>();
+  const stop = async (running: string): Promise<void> => {
+    latest.current = running;
+    onResult(undefined);
+    setAsked({ turn: running, phase: "requested" });
+    const answer: unknown = await api
+      .stopConversationTurn(instanceId, {
+        actionId: newActionId(),
+        conversationKey: state.identity!.conversationKey,
+        turnStartedAt: running,
+      })
+      .catch(() => undefined);
+    if (latest.current !== running) return;
+    const refusal: Refusal | undefined = stopResult(answer);
+    // Only a warning is passed on: success must not clear one raised meanwhile.
+    if (refusal !== undefined) onResult(refusal);
+    // "Not stopped" typed nothing, so it can be pressed again.
+    if (refusal?.title === "Not stopped") setAsked(undefined);
+    else setAsked({ turn: running, phase: refusal === undefined ? "confirmed" : "unconfirmed" });
+  };
+
   const openTerminal = <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>;
 
   return (
@@ -74,6 +103,10 @@ export function ConversationComposer({ instanceId, state, wait, onOpenTerminal, 
           {!refused && openTerminal}
         </div>
       )}
+      <div role="status" className={`${note} empty:hidden`}>
+        {phase === "requested" && "Stop requested…"}
+        {phase === "confirmed" && "Stop confirmed. Your last prompt may be back in the terminal input."}
+      </div>
       {step === "confirming" ? (
         <div role="group" aria-label="Confirm sending" className={note}>
           <span className="min-w-0 flex-[1_1_240px]">
@@ -119,6 +152,14 @@ export function ConversationComposer({ instanceId, state, wait, onOpenTerminal, 
         >
           Send
         </Button>
+        {stoppable && (
+          <Button
+            disabled={!sensitiveActionsAllowed(state) || wait !== undefined || turn === undefined || phase !== undefined}
+            onClick={() => void stop(turn!)}
+          >
+            Stop
+          </Button>
+        )}
       </div>
     </div>
   );

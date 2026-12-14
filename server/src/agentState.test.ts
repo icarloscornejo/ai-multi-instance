@@ -82,6 +82,15 @@ describe("resolveAgentStates", () => {
     expect(result.aaaa1111.needSince).toBeUndefined();
   });
 
+  it("names the running turn, so a stop can say which one it saw", async () => {
+    const result = await resolveAgentStates([instance("aaaa1111")], {
+      readState: async () => stateFile({ state: "working", turnStartedAt: "2026-11-02T09:59:00Z" }),
+      findAgent: async () => agentOf(4242),
+    });
+
+    expect(result.aaaa1111.turnStartedAt).toBe("2026-11-02T09:59:00Z");
+  });
+
   it.each([
     ["the recorded pane job differs from the running one", agentOf(9999)],
     ["no agent is running", { kind: "none" } as PaneAgent],

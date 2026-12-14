@@ -54,6 +54,9 @@ function setup(changes: Partial<ConversationSenderDeps> = {}) {
     lastPasteAt: () => undefined,
     paste,
     now: () => NOW,
+    capture: async () => "",
+    pressKey: async () => {},
+    sleep: async () => {},
     ...changes,
   };
   return { sender: createConversationSender(deps), paste: (changes.paste as typeof paste | undefined) ?? paste };

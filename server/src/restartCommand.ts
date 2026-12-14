@@ -235,6 +235,30 @@ export function looksBusy(paneText: string): boolean {
   return nearBox.some((line) => /esc to interrupt/i.test(line));
 }
 
+// The same hint for Stop, also when a narrow pane cuts the footer: "esc to i…".
+export function showsInterruptHint(paneText: string): boolean {
+  const window = screenWindow(paneText);
+  if (!window) return false;
+  // The footer below the box, or a spinner line "… (5s · esc to interrupt)" above it. Never what is
+  // typed in the box or said in an answer.
+  const footer: string[] = window.lines.slice(window.bottomBorder + 1);
+  const above: string[] = window.lines.slice(Math.max(0, window.topBorder - BUSY_LINES_ABOVE_BOX), window.topBorder);
+  return (
+    footer.some((line) => /esc to (interrupt|i[a-z]*…)/i.test(line)) ||
+    above.some((line) => /…\s*\(.*esc to interrupt/i.test(line))
+  );
+}
+
+// The line Claude leaves right above the input box after an interrupt (it can wrap onto a second one),
+// "∷ Interrupted" for a cut answer and "⎿ Interrupted" for a cut tool.
+// Only there: the same words further up are an older turn, or the agent quoting them.
+export function showsInterrupted(paneText: string): boolean {
+  const window = screenWindow(paneText);
+  if (!window) return false;
+  const above: string[] = window.lines.slice(0, window.topBorder).filter((line) => line.trim() !== "");
+  return above.slice(-2).some((line) => /^\s*[^\w\s⏺❯]?\s*Interrupted · What should/.test(line));
+}
+
 export function versionFromPath(args: string): string | null {
   return /\/versions\/(\d+\.\d+\.\d+)/.exec(args)?.[1] ?? null;
 }
