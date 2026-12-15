@@ -84,6 +84,7 @@ vi.mock("./history", async (importOriginal) => ({
 import { initializeInstanceSession } from "./terminal";
 import { getSessionPresence } from "./tmux";
 import { apiRouter } from "./routes";
+import { listenOnFreePort } from "../../test-support/listen";
 
 const initMock = vi.mocked(initializeInstanceSession);
 const presenceMock = vi.mocked(getSessionPresence);
@@ -201,9 +202,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use("/", apiRouter);
-  server = app.listen(0);
-  await new Promise((resolve) => server.once("listening", resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ({ server, baseUrl } = await listenOnFreePort(app));
 });
 
 afterAll(async () => {
@@ -644,7 +643,9 @@ describe("worktree operations are serialized with instance creation", () => {
     const creating = createInstance({ locationPath: repo, label: "held" });
     await vi.waitFor(() => expect(persist).toBeDefined());
     const deleting = staleDelete(repo, ["feature/a"]);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Negative check on a real git process: nothing observable says "it is now waiting", so
+    // give it a few turns of the event loop (documented exception to the no-sleep rule).
+    for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
     expect(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feature/a");
 
     letCreateFinish();

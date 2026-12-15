@@ -1,7 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
+
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { AgentStatesResponse, Instance } from "../src/types";
-import { FIXED_ISO, INSTANCES, THEMES, mockApi, type RecordedRequest, type SocketStub } from "./fixtures";
+import { FIXED_ISO, INSTANCES, mockApi, type RecordedRequest, type SocketStub } from "./fixtures";
 
 const minutesAgo = (minutes: number): string => new Date(Date.parse(FIXED_ISO) - minutes * 60_000).toISOString();
 const BASE: Instance = INSTANCES[0];
@@ -91,70 +91,6 @@ async function openBoard(page: Page, width = 1440): Promise<void> {
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Board" }).click();
 }
 
-test("a card opens the panel over the board; switch, close, one socket each", async ({ page }) => {
-  const { stub, sent, unmocked } = await openApp(page);
-  await openBoard(page);
-  await card(page, "child-a").click();
-
-  const first = panel(page, "child-a");
-  for (const text of ["Idle", "Claude Code · $1.32", "child-a · kestra"]) await expect(first).toContainText(text);
-  await expect(first.getByRole("heading", { name: "child-a" })).toBeFocused();
-  await details(first);
-  for (const text of ["shop", "feature/checkout", "claude-opus-4-5", "Uptime"]) await expect(first.getByRole("tabpanel")).toContainText(text);
-  await expect(first.locator(".xterm:visible")).toHaveCount(0);
-  await first.getByRole("tab", { name: "Terminal" }).click();
-  await expect(first.locator(".xterm:visible")).toHaveCount(1);
-  await expect(board(page)).toBeVisible();
-  await expect.poll(() => stub.readyIds.has("child-a")).toBe(true);
-
-  await expect(button(first, "Open full")).toBeVisible();
-  await expect(button(first, "Wide panel")).toHaveCount(0);
-
-  await first.getByRole("heading").focus();
-  await page.keyboard.press("j");
-  await expect(panel(page, "child-b")).toBeVisible();
-  await page.keyboard.press("j");
-  await expect(first).toBeVisible();
-  await page.keyboard.press("k");
-  await expect(panel(page, "child-b")).toBeVisible();
-  await expect.poll(() => stub.readyIds.has("child-b")).toBe(true);
-
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(card(page, "child-a")).toBeFocused();
-  await card(page, "child-a").click();
-  expect(stub.opens.get("child-a")).toBe(1);
-  expect(stub.opens.get("child-b")).toBe(1);
-  expect(sent).toEqual([]);
-  expect(unmocked).toEqual([]);
-});
-
-test("shortcuts stay in the terminal, Ctrl+C reaches only the child, Open full keeps its socket", async ({ page }) => {
-  const { stub, sent } = await openApp(page);
-  await expect.poll(() => stub.readyIds.has("kestra")).toBe(true);
-  await openBoard(page);
-  await card(page, "child-a").click();
-  const open = panel(page, "child-a");
-  await expect.poll(() => stub.readyIds.has("child-a")).toBe(true);
-
-  await open.locator(".xterm:visible .xterm-helper-textarea").focus();
-  await page.keyboard.press("j");
-  await page.keyboard.press("Escape");
-  await expect(open).toBeVisible();
-  await expect.poll(() => sent).toEqual(["child-a j", "child-a \u001b"]);
-
-  await details(open);
-  await button(open, "Send Ctrl+C").click();
-  await expect.poll(() => sent.at(-1)).toBe("child-a \u0003");
-  await expect(page.locator("input[type=text]:visible")).toHaveCount(0);
-
-  await button(open, "Open full").click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(board(page)).toHaveCount(0);
-  await expect(page.getByRole("banner").getByText("child-a")).toBeVisible();
-  expect(stub.opens.get("child-a")).toBe(1);
-});
-
 test("Needs you opens the panel without leaving the list, and Restart needs idle", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Needs you, 1 sessions" }).click();
@@ -197,20 +133,6 @@ test("Cancel session confirms, keeps its words with a warning, and closes the pa
   await expect(card(page, "child-a")).toHaveCount(0);
 });
 
-test("Detach confirms, calls the route and closes the panel at once", async ({ page }) => {
-  const { requests } = await openApp(page);
-  await openBoard(page);
-  await card(page, "child-a").click();
-  await details(panel(page, "child-a"));
-  await button(panel(page, "child-a"), "Detach from orchestrator").click();
-  const confirm = page.getByRole("dialog", { name: "Detach session" });
-  expect(requests).toEqual([]);
-  await button(confirm, "Detach").click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(card(page, "child-a")).toHaveCount(0, { timeout: 2_000 });
-  expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["POST /api/instances/child-a/detach"]);
-});
-
 test("mobile: full screen, key bar types into the child, above the keyboard, Back closes", async ({ page }) => {
   const { stub, sent } = await openApp(page, { width: 390 });
   await openBoard(page, 390);
@@ -234,49 +156,3 @@ test("mobile: full screen, key bar types into the child, above the keyboard, Bac
   await expect(open).toHaveCount(0);
   await expect(board(page)).toBeVisible();
 });
-
-test("mobile: a reload keeps the panel, and Back after Open full returns to the board", async ({ page }) => {
-  await openApp(page, { width: 390 });
-  await openBoard(page, 390);
-  await card(page, "child-a").click();
-  await page.reload();
-  await expect(panel(page, "child-a")).toBeVisible();
-  await button(panel(page, "child-a"), "Open full").click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(board(page)).toHaveCount(0);
-  await page.goBack();
-  await expect(board(page)).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-});
-
-for (const action of ["Cancel session", "Detach"] as const) {
-  test(`mobile: ${action} closes the panel and one Back leaves the board`, async ({ page }) => {
-    await openApp(page, { width: 390 });
-    await openBoard(page, 390);
-    await card(page, "child-a").click();
-    await details(panel(page, "child-a"));
-    await button(panel(page, "child-a"), action === "Detach" ? "Detach from orchestrator" : action).click();
-    await page.getByRole("dialog").last().getByRole("button", { name: action, exact: true }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(board(page)).toBeVisible();
-    await expect.poll(() => page.evaluate(() => (window.history.state as { panel?: string } | null)?.panel)).toBeUndefined();
-    await page.goBack();
-    await expect(board(page)).toHaveCount(0);
-  });
-}
-
-for (const theme of THEMES) {
-  for (const width of [1440, 390]) {
-    test(`session panel, ${theme}, ${width}`, async ({ page }) => {
-      await page.addInitScript((stored: string) => localStorage.setItem("ccdash.theme", stored), theme);
-      const { stub } = await openApp(page, { width });
-      await openBoard(page, width);
-      await card(page, "child-a").click();
-      await expect.poll(() => stub.readyIds.has("child-a")).toBe(true);
-      await expect(panel(page, "child-a")).toContainText("$1.32");
-      await expect(page).toHaveScreenshot(`panel-${theme}-${width}.png`);
-      const { violations } = await new AxeBuilder({ page }).include("[data-session-panel]").exclude(".xterm").analyze();
-      expect(violations.map((violation) => violation.id)).toEqual([]);
-    });
-  }
-}

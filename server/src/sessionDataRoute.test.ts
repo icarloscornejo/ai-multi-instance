@@ -57,6 +57,7 @@ vi.mock("./auth", () => ({
 import { _useHistoryStoreForTests, createHistoryStore } from "./history";
 import { ensureSessionDataFolders, sessionDataPath } from "./sessionData";
 import { apiRouter } from "./routes";
+import { listenOnFreePort } from "../../test-support/listen";
 
 const ID = "aaaa1111";
 const COOKIE = { cookie: "ccdash_auth=valid" };
@@ -70,9 +71,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use("/", apiRouter);
-  server = app.listen(0);
-  await new Promise((resolve) => server.once("listening", resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ({ server, baseUrl } = await listenOnFreePort(app));
 });
 
 afterAll(() => {

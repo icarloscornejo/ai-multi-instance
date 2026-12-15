@@ -9,6 +9,7 @@ import { createClaudeParser } from "./claudeTranscript";
 import { parseConversationEvent, type ConversationEvent } from "./conversationContract";
 import { violations } from "./fixtures/conversationLeaks";
 import type { TranscriptRecord } from "./transcriptReader";
+import { eachRow } from "../../test-support/eachRow";
 
 const KIT: string = path.resolve(import.meta.dirname, "fixtures/conversationKit");
 const CAPTURES: string = path.resolve(import.meta.dirname, "fixtures/conversation");
@@ -64,7 +65,7 @@ describe("contract kit", () => {
     for (const [provider, version] of versions) expect(casesOf(provider, version), `${provider}/${version}`).not.toEqual([]);
   });
 
-  it.each(cases)("$provider $version $stem gives its expected events", ({ provider, version, input, sibling, expected }) => {
+  it("$provider $version $stem gives its expected events (every row)", () => eachRow(cases, ({ provider, version, input, sibling, expected }) => {
     const source = values(input);
     for (const record of source) {
       if (record.version !== undefined) expect(record.version).toBe(version);
@@ -77,5 +78,5 @@ describe("contract kit", () => {
     );
     for (const event of events) expect(parseConversationEvent(event)).toEqual({ ok: true, value: event });
     expect(events).toEqual(JSON.parse(readFileSync(expected, "utf8")));
-  });
+  }));
 });

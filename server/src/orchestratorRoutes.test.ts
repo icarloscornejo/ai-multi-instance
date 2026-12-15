@@ -125,6 +125,7 @@ import { readSessionData } from "./sessionData";
 import { hashToken, resetChildTracking } from "./orchestrator";
 import { realRestartDeps } from "./restartDeps";
 import { apiRouter } from "./routes";
+import { listenOnFreePort } from "../../test-support/listen";
 
 const COOKIE = { cookie: "ccdash_auth=valid" };
 const initMock = vi.mocked(initializeInstanceSession);
@@ -214,9 +215,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use("/", apiRouter);
-  server = app.listen(0);
-  await new Promise((resolve) => server.once("listening", resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ({ server, baseUrl } = await listenOnFreePort(app));
 });
 
 afterAll(() => {
@@ -361,9 +360,15 @@ describe("deleting an orchestrator", () => {
 describe("deleting the same instance twice at once", () => {
   it("answers 204 to both, as it did before the close flow was shared", async () => {
     stateHolder.current = baseState([makeInstance({ id: "plain001", label: "plain", tmuxSession: "ccdash-plain001" })]);
-    // Slow kill: the second request finds the instance before the first one removes it.
-    vi.mocked(killSession).mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    // Held kill: the second request finds the instance before the first one removes it.
+    let releaseKill: () => void = () => undefined;
+    const killHeld = new Promise<void>((resolve) => (releaseKill = resolve));
+    vi.mocked(killSession).mockImplementation(() => killHeld);
     const requests = [1, 2].map(() => fetch(`${baseUrl}/instances/plain001`, { method: "DELETE", headers: COOKIE }));
+    await vi.waitFor(() => expect(killSession).toHaveBeenCalled());
+    // The second request has no observable "arrived" signal: let the loopback deliver it.
+    for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    releaseKill();
     expect((await Promise.all(requests)).map((response) => response.status)).toEqual([204, 204]);
   });
 });

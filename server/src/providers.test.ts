@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProviderLaunchCommand, PROVIDERS, quoteForShell, sessionKeyFor } from "./providers";
 import type { AgentProvider, InstanceRecord } from "./types";
+import { eachRow } from "../../test-support/eachRow";
 
 function instance(provider: AgentProvider, overrides: Partial<InstanceRecord> = {}): InstanceRecord {
   return {
@@ -62,11 +63,11 @@ describe("provider launch commands", () => {
     expect(settings.statusLine).toBeDefined();
   });
 
-  it.each(["codex", "cursor"] as const)("injects no hooks for %s", (provider) => {
+  it("injects no hooks for <row> (every row)", () => eachRow(["codex", "cursor"] as const, (provider) => {
     const command = buildProviderLaunchCommand(instance(provider));
     expect(command).not.toContain("hooks");
     expect(command).not.toContain("dashboard-agent-state.sh");
-  });
+  }));
 
   it("injects no hooks into a custom command", () => {
     const custom = "my-cli --flag";
@@ -99,7 +100,7 @@ describe("provider launch commands", () => {
   });
 
   it("builds a Codex command with no syntax errors", () => {
-    execSync(`zsh -n -c ${quoteForShell(buildProviderLaunchCommand(instance("codex")))}`);
+    expect(() => execSync(`zsh -n -c ${quoteForShell(buildProviderLaunchCommand(instance("codex")))}`)).not.toThrow();
   });
 
   it("resumes Cursor with its chat ID", () => {

@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { VERSIONS, violations } from "./fixtures/conversationLeaks";
+import { eachRow } from "../../test-support/eachRow";
 
 const ROOT: string = path.resolve(import.meta.dirname, "fixtures/conversation");
 const SCENARIOS: readonly string[] = ["normal", "multiline", "tools", "error", "interrupt", "resume", "clear", "same-cwd"];
@@ -126,7 +127,7 @@ describe("conversation fixtures", () => {
     expect(found).toEqual([]);
   });
 
-  it.each([
+  it("given <row> when checked then it is rejected (every row)", () => eachRow([
     ["a dynamic key", { "src/secret-plan.ts": 1 }],
     ["a numeric account id", { accountId: 12345 }],
     ["a string organization id", { organizationUuid: "00000000-0000-4000-8000-000000000001" }],
@@ -139,9 +140,9 @@ describe("conversation fixtures", () => {
     ["a real date", { timestamp: "2026-12-12T19:20:26.000Z" }],
     ["a real epoch", { startedAtMs: 1797125122000 }],
     ["an unknown version", { version: "1.2.3-client.Internal2026" }],
-  ])("given %s when checked then it is rejected", (_label, record) => {
+  ], (_label, record) => {
     expect(violations(record)).not.toEqual([]);
-  });
+  }));
 
   it("given a sanitized record when checked then it passes", () => {
     const record = {

@@ -28,7 +28,8 @@ async function startFakeAgent(configDir: string, cwd: string): Promise<AgentFoun
     stdio: "ignore",
   });
   children.push(child);
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  // "spawn" fires once the process has exec'd, which is when ps can read its environment.
+  await new Promise((resolve) => child.once("spawn", resolve));
   return { kind: "agent", provider: "claude", paneJobPid: child.pid!, agentPid: child.pid!, startedAtMs: Date.now() - 5_000, resumeId: null };
 }
 
@@ -114,7 +115,9 @@ describe("claudeFallback", () => {
     const agent = await startFakeAgent(configDir, cwd);
     expect((await claudeFallback(agent, new Set()))?.sessionId).toBe("session-1");
 
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Age the first transcript so "newer" does not depend on the clock tick between the writes.
+    const past = new Date(Date.now() - 60_000);
+    await fs.utimes(path.join(projectDir, "session-1.jsonl"), past, past);
     await fs.writeFile(path.join(projectDir, "session-2.jsonl"), assistantLine("session-2", "m", { input_tokens: 5 }));
     expect((await claudeFallback(agent, new Set()))?.sessionId).toBe("session-2");
   });

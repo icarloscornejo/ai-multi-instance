@@ -138,6 +138,7 @@ import { branchUpstream, currentBranch, GitError, runGit } from "./git";
 import { resolveLiveStatus } from "./liveStatus";
 import { reviewRequestFor } from "./reviewRequests";
 import { apiRouter } from "./routes";
+import { listenOnFreePort } from "../../test-support/listen";
 
 const runGitMock = vi.mocked(runGit);
 const initMock = vi.mocked(initializeInstanceSession);
@@ -214,9 +215,7 @@ beforeAll(async () => {
     }
     response.status(500).json({ error: error.message });
   });
-  server = app.listen(0);
-  await new Promise((resolve) => server.once("listening", resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ({ server, baseUrl } = await listenOnFreePort(app));
 });
 
 afterAll(() => {
@@ -1019,7 +1018,7 @@ describe("concurrent writers never lose each other's commits", () => {
     vi.mocked(loadState).mockImplementation(async () => committedState);
     vi.mocked(saveState).mockImplementation(async (nextState: DashboardState) => {
       // Slow write, then publish: the window in which a bare loadState still sees old data.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => setImmediate(resolve));
       committedState = structuredClone(nextState);
     });
     temporaryHomeDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "ccdash-home-"));

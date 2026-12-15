@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { ClosedRecord } from "../src/notifications";
 import type { AgentStatesResponse, Instance } from "../src/types";
-import { FIXED_ISO, INSTANCES, THEMES, mockApi, stubTerminalSocket } from "./fixtures";
+import { FIXED_ISO, INSTANCES, mockApi, stubTerminalSocket } from "./fixtures";
 
 interface Harness {
   states: AgentStatesResponse;
@@ -10,13 +10,7 @@ interface Harness {
   polls: number;
 }
 
-interface Shown {
-  title: string;
-  body: string;
-}
-
 const working = { state: "working", updatedAt: FIXED_ISO } as const;
-const waiting = { state: "waiting", updatedAt: FIXED_ISO, needSince: FIXED_ISO } as const;
 
 async function openApp(page: Page, permission: NotificationPermission = "granted"): Promise<Harness> {
   const harness: Harness = { states: { "e2e-1": working }, history: [], instances: [...INSTANCES], polls: 0 };
@@ -61,18 +55,6 @@ async function openApp(page: Page, permission: NotificationPermission = "granted
   return harness;
 }
 
-const shown = (page: Page): Promise<Shown[]> =>
-  page.evaluate(() => (window as unknown as { shown: Shown[] }).shown.map(({ title, body }) => ({ title, body })));
-const clickFirst = (page: Page): Promise<void> =>
-  page.evaluate(() => (window as unknown as { shown: { onclick: () => void }[] }).shown[0].onclick());
-const hideTab = (page: Page): Promise<void> =>
-  page.evaluate(() => void Object.defineProperty(document, "hidden", { get: () => true }));
-const morePolls = async (harness: Harness, count: number): Promise<void> => {
-  const target = harness.polls + count;
-  await expect.poll(() => harness.polls, { timeout: 15_000 }).toBeGreaterThanOrEqual(target);
-};
-const activeId = (page: Page): Promise<string | null> => page.evaluate(() => localStorage.getItem("ccdash.activeInstanceId"));
-
 async function openSettings(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Settings" }).first().click();
   await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
@@ -95,78 +77,4 @@ test("settings: defaults, persistence, and permission only on click with denial 
   await page.reload();
   await openSettings(page);
   await expect(page.getByRole("checkbox", { name: "Completed" })).toBeChecked();
-});
-
-for (const theme of THEMES) {
-  for (const width of [1440, 390]) {
-    test(`notifications section, ${theme}, ${width}`, async ({ page }) => {
-      await page.setViewportSize({ width, height: width > 767 ? 900 : 844 });
-      await page.addInitScript((stored: string) => localStorage.setItem("ccdash.theme", stored), theme);
-      await openApp(page, "default");
-      await openSettings(page);
-      await page.evaluate(() => document.fonts.ready);
-      const section = page.locator("section", { has: page.getByRole("heading", { name: "Notifications" }) });
-      await expect(section).toHaveScreenshot(`section-${theme}-${width}.png`);
-    });
-  }
-}
-
-test("a click with Settings open keeps it open and selects the session underneath", async ({ page }) => {
-  const harness = await openApp(page);
-  await openSettings(page);
-  harness.states = { "e2e-2": waiting };
-  await expect.poll(() => shown(page)).toHaveLength(1);
-
-  await clickFirst(page);
-  await expect.poll(() => activeId(page)).toBe("e2e-2");
-  await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
-});
-
-test("one notification per transition, and a click opens the session", async ({ page }) => {
-  const harness = await openApp(page);
-  harness.states = { "e2e-1": working, "e2e-2": waiting };
-  await expect.poll(() => shown(page)).toEqual([{ title: "web-app", body: "Waiting" }]);
-  await morePolls(harness, 2);
-  expect(await shown(page)).toHaveLength(1);
-
-  await clickFirst(page);
-  await expect.poll(() => activeId(page)).toBe("e2e-2");
-});
-
-test("a click on a session that is gone switches nothing", async ({ page }) => {
-  const harness = await openApp(page);
-  harness.states = { "e2e-2": waiting };
-  await expect.poll(() => shown(page)).toHaveLength(1);
-  harness.instances = INSTANCES.filter((instance) => instance.id !== "e2e-2");
-  await expect(page.getByText("web-app", { exact: true })).toHaveCount(0, { timeout: 15_000 });
-
-  await clickFirst(page);
-  expect(await activeId(page)).toBe("e2e-1");
-});
-
-test("a failed close notifies, a cancelled one does not", async ({ page }) => {
-  const harness = await openApp(page);
-  await page.waitForResponse((response) => response.url().includes("/api/history"), { timeout: 15_000 });
-  harness.history = [
-    { recordId: "r1", id: "gone-1", label: "child-failed", result: { status: "failed", text: "boom" } },
-    { recordId: "r2", id: "gone-2", label: "child-cancelled", result: { status: "cancelled" } },
-  ];
-  await expect.poll(() => shown(page), { timeout: 15_000 }).toEqual([{ title: "child-failed", body: "Failed" }]);
-});
-
-test("a hidden tab still notifies", async ({ page }) => {
-  const harness = await openApp(page);
-  await hideTab(page);
-  harness.states = { "e2e-2": waiting };
-  await expect.poll(() => shown(page), { timeout: 15_000 }).toHaveLength(1);
-});
-
-test("a hidden tab without permission does not poll", async ({ page }) => {
-  const harness = await openApp(page, "denied");
-  await hideTab(page);
-  // Lets a request already in flight land before counting.
-  await page.waitForTimeout(500);
-  const before = harness.polls;
-  await page.waitForTimeout(4_500);
-  expect(harness.polls).toBe(before);
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatWaited, isOpenOldestKey, listNeeds } from "./needsYou";
 import type { AgentStatesResponse, Instance } from "./types";
+import { eachRow } from "../../test-support/eachRow";
 
 const instance = (id: string, extra: Partial<Instance> = {}): Instance => ({ id, label: id, ...extra }) as Instance;
 const INSTANCES: Instance[] = [
@@ -52,11 +53,11 @@ describe("isOpenOldestKey", () => {
   const key = (extra: Partial<KeyboardEvent> = {}): KeyboardEvent =>
     ({ key: "n", ctrlKey: false, metaKey: false, altKey: false, repeat: false, defaultPrevented: false, target: element(false), ...extra }) as KeyboardEvent;
 
-  it.each(["n", "N"])("accepts %s outside a typing control", (value) => {
+  it("accepts <row> outside a typing control (every row)", () => eachRow(["n", "N"], (value) => {
     expect(isOpenOldestKey(key({ key: value }))).toBe(true);
-  });
+  }));
 
-  it.each([
+  it("ignores <row> (every row)", () => eachRow([
     ["another key", { key: "m" }],
     ["Ctrl", { ctrlKey: true }],
     ["Meta", { metaKey: true }],
@@ -64,19 +65,19 @@ describe("isOpenOldestKey", () => {
     ["a repeat", { repeat: true }],
     ["a handled event", { defaultPrevented: true }],
     ["typing in the terminal or a field", { target: element(true) }],
-  ])("ignores %s", (_name, extra) => {
+  ], (_name, extra) => {
     expect(isOpenOldestKey(key(extra))).toBe(false);
-  });
+  }));
 });
 
 describe("formatWaited", () => {
   const since = "2026-11-02T10:00:00Z";
-  it.each([
+  it("after <row> seconds shows <row> (every row)", () => eachRow([
     [30, "<1m"],
     [12 * 60, "12m"],
     [125 * 60, "2h 5m"],
     [-5, "<1m"],
-  ])("after %d seconds shows %s", (seconds, expected) => {
+  ], (seconds, expected) => {
     expect(formatWaited(since, Date.parse(since) + seconds * 1000)).toBe(expected);
-  });
+  }));
 });

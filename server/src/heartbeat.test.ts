@@ -4,10 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { registerHeartbeat, startHeartbeat } from "./heartbeat";
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 // index.ts always constructs its WebSocketServer with { noServer: true } and completes the
 // upgrade by hand (see the Caddyfile/Vite path this app runs behind). Mirrors that exactly:
 // under noServer, ws never emits "connection" (see addListeners in ws's websocket-server.js,
@@ -57,10 +53,17 @@ describe("heartbeat", () => {
       client.once("error", reject);
     });
 
-    // 100ms interval: 750ms covers 7 heartbeat sweeps. Before the fix (heartbeat wired to a
+    // Wait for four server pings, i.e. four sweeps. Before the fix (heartbeat wired to a
     // "connection" listener that never fires under noServer), the socket read as "didn't
-    // answer" on the very first sweep and was terminated well within this window.
-    await sleep(750);
+    // answer" on the second sweep and was terminated before the fourth ping.
+    await new Promise<void>((resolve) => {
+      let pings = 0;
+      client.on("ping", () => {
+        pings += 1;
+        if (pings === 4) resolve();
+      });
+      client.once("close", () => resolve());
+    });
 
     expect(client.readyState).toBe(WebSocket.OPEN);
   });
@@ -84,10 +87,14 @@ describe("heartbeat", () => {
     // a minimal fake server object exercises the real containment logic without opening any
     // actual sockets.
     const fakeServer = { clients: new Set([badSocket, goodSocket]) };
+    vi.useFakeTimers();
     const stopHeartbeat = startHeartbeat(fakeServer as unknown as WebSocketServer, 10);
-    cleanup = stopHeartbeat;
+    cleanup = () => {
+      stopHeartbeat();
+      vi.useRealTimers();
+    };
 
-    await sleep(30); // several sweeps at a 10ms interval
+    vi.advanceTimersByTime(30); // several sweeps at a 10ms interval
 
     expect(badSocket.ping).toHaveBeenCalled();
     // The proof the sweep survived the bad socket's throw and kept going: the good socket

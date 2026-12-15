@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PendingRequest } from "../types";
 import { ClosedRequest, ConversationRequest } from "./ConversationRequest";
+import { eachRow } from "../../../test-support/eachRow";
 
 const base = {
   requestId: "a",
@@ -67,11 +68,11 @@ describe("the question card", () => {
 });
 
 describe("a closed card", () => {
-  it.each(["resolved", "expired"] as const)("has no way to answer once %s", (phase) => {
+  it("has no way to answer once <row> (every row)", () => eachRow(["resolved", "expired"] as const, (phase) => {
     const html = renderToStaticMarkup(<ClosedRequest request={PERMISSION} phase={phase} onOpenTerminal={nothing} onDismiss={nothing} />);
     expect(html).toContain(phase === "expired" ? "Expired" : "No longer open");
     expect(html).toContain("npm test");
     expect(buttons(html)).toEqual(["Open Terminal", "Dismiss"]);
     expect(html).not.toContain("<input");
-  });
+  }));
 });

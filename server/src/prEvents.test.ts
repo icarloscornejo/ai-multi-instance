@@ -110,31 +110,28 @@ describe("collectEvents structure", () => {
 });
 
 describe("collectEvents filters", () => {
-  it.each(["failure", "timed_out"])("keeps a completed check run that concluded %s", (conclusion) => {
+  it("keeps a completed check run that concluded <row> (every row)", () => eachRow(["failure", "timed_out"], (conclusion) => {
     expect(collect({ checkRuns: [checkRun({ conclusion })] })).toHaveLength(1);
-  });
+  }));
 
-  it.each(["success", "cancelled", "skipped", "neutral", "action_required", "stale", null])(
-    "ignores a check run that concluded %s",
-    (conclusion) => {
+  it("ignores a check run that concluded <row> (every row)", () => eachRow(["success", "cancelled", "skipped", "neutral", "action_required", "stale", null], (conclusion) => {
       expect(collect({ checkRuns: [checkRun({ conclusion })] })).toEqual([]);
-    }
-  );
+    }));
 
-  it.each(["queued", "in_progress"])("ignores a check run still %s even with a failing conclusion", (status) => {
+  it("ignores a check run still <row> even with a failing conclusion (every row)", () => eachRow(["queued", "in_progress"], (status) => {
     expect(collect({ checkRuns: [checkRun({ status })] })).toEqual([]);
-  });
+  }));
 
-  it.each(["APPROVED", "CHANGES_REQUESTED"])("keeps a %s review", (state) => {
+  it("keeps a <row> review (every row)", () => eachRow(["APPROVED", "CHANGES_REQUESTED"], (state) => {
     const [reviewEvent] = collect({ reviews: [review({ state })] });
 
     expect(reviewEvent.kind).toBe("review");
     expect(reviewEvent.label.toLowerCase().replace(/_/g, " ")).toContain(state.toLowerCase().replace(/_/g, " "));
-  });
+  }));
 
-  it.each(["COMMENTED", "DISMISSED", "PENDING"])("ignores a %s review", (state) => {
+  it("ignores a <row> review (every row)", () => eachRow(["COMMENTED", "DISMISSED", "PENDING"], (state) => {
     expect(collect({ reviews: [review({ state })] })).toEqual([]);
-  });
+  }));
 
   it("drops a review whose user is null", () => {
     expect(collect({ reviews: [review({ user: null })] })).toEqual([]);
@@ -149,14 +146,14 @@ describe("collectEvents filters", () => {
 });
 
 describe("collectEvents bot and own-author rules", () => {
-  it.each([
+  it("drops a review from <row> (every row)", () => eachRow([
     ["an account of type Bot", { login: "some-app", type: "Bot" }],
     ["a [bot] suffix", { login: "dependabot[bot]", type: "User" }],
     ["the configured bot list", { login: "renovate-helper", type: "User" }],
     ["the configured bot list in another case", { login: "Renovate-Helper", type: "User" }],
-  ])("drops a review from %s", (_name, user) => {
+  ], (_name, user) => {
     expect(collect({ reviews: [review({ user })] })).toEqual([]);
-  });
+  }));
 
   it("drops a review written by the token owner", () => {
     expect(collect({ reviews: [review({ user: { login: "token-owner", type: "User" } })] })).toEqual([]);
@@ -196,23 +193,19 @@ describe("collectEvents hostile input", () => {
     "",
   ];
 
-  it.each(hostileAuthors)("never lets the review author %j through unsafe", (login) => {
+  it("never lets the review author <row> through unsafe (every row)", () => eachRow(hostileAuthors, (login) => {
     const events = collect({ reviews: [review({ user: { login, type: "User" } })] });
 
-    for (const reviewEvent of events) {
-      expect(reviewEvent.author).toMatch(/^[A-Za-z0-9][A-Za-z0-9\-_.[\]]{0,99}$/);
-    }
-  });
+    expect(events.every((reviewEvent) => /^[A-Za-z0-9][A-Za-z0-9\-_.[\]]{0,99}$/.test(reviewEvent.author))).toBe(true);
+  }));
 
-  it.each(hostileAuthors)("never lets the app slug %j through unsafe", (slug) => {
+  it("never lets the app slug <row> through unsafe (every row)", () => eachRow(hostileAuthors, (slug) => {
     const events = collect({ checkRuns: [checkRun({ app: { slug } })] });
 
-    for (const ciEvent of events) {
-      expect(ciEvent.author).toMatch(/^[A-Za-z0-9][A-Za-z0-9\-_.[\]]{0,99}$/);
-    }
-  });
+    expect(events.every((ciEvent) => /^[A-Za-z0-9][A-Za-z0-9\-_.[\]]{0,99}$/.test(ciEvent.author))).toBe(true);
+  }));
 
-  it.each([
+  it("neutralizes the check name <row> (every row)", () => eachRow([
     "build\u001b[201~now",
     "line1\nline2",
     "‮reversed",
@@ -224,7 +217,7 @@ describe("collectEvents hostile input", () => {
     "`whoami`",
     "$(whoami)",
     "a".repeat(500),
-  ])("neutralizes the check name %j", (name) => {
+  ], (name) => {
     const events = collect({ checkRuns: [checkRun({ name })] });
 
     for (const ciEvent of events) {
@@ -232,7 +225,7 @@ describe("collectEvents hostile input", () => {
       expect(ciEvent.label.length).toBeLessThanOrEqual(100);
       expect(ciEvent.label).not.toContain("[201~");
     }
-  });
+  }));
 });
 
 describe("formatMessage", () => {
@@ -264,16 +257,13 @@ describe("formatMessage", () => {
     expect(message).not.toContain("[201~");
   });
 
-  it.each(["http://github.com/acme/widgets/runs/1", "https://evil.example/runs/1", "javascript:alert(1)", "https://github.com.evil.example/x"])(
-    "does not carry the non-github link %s",
-    (link) => {
+  it("does not carry the non-github link <row> (every row)", () => eachRow(["http://github.com/acme/widgets/runs/1", "https://evil.example/runs/1", "javascript:alert(1)", "https://github.com.evil.example/x"], (link) => {
       const message: string = formatMessage(7, [event({ link })]);
 
       expect(message).not.toContain("evil.example");
       expect(message).not.toContain("javascript:");
       expect(message).not.toContain("http://");
-    }
-  );
+    }));
 
   it("shows at most ten events and says how many more were omitted", () => {
     const events: PrEvent[] = Array.from({ length: 12 }, (_value, index) =>
@@ -329,7 +319,7 @@ describe("canDeliver", () => {
     expect(canDeliver({ ...base, updatedAt: new Date(now - 20_000).toISOString() })).toBe(true);
   });
 
-  it.each([
+  it("blocks on <row> (every row)", () => eachRow([
     ["idle for only five seconds", { updatedAt: new Date(now - 5_000).toISOString() }],
     ["a state change in the future", { updatedAt: new Date(now + 5_000).toISOString() }],
     ["working", { state: "working" as const }],
@@ -341,9 +331,9 @@ describe("canDeliver", () => {
     ["a codex agent", { provider: "codex" }],
     ["a pane that does not match", { paneMatches: false }],
     ["a recent client keystroke", { recentClientActivity: true }],
-  ])("blocks on %s", (_name, override) => {
+  ], (_name, override) => {
     expect(canDeliver({ ...base, ...override } as Parameters<typeof canDeliver>[0])).toBe(false);
-  });
+  }));
 });
 
 describe("queue helpers", () => {
@@ -392,6 +382,7 @@ describe("queue helpers", () => {
 });
 
 import { formatMessage as formatMessageForProvider, GITLAB_LINK_PATTERN as GITLAB_PATTERN_EXPORT, type PrEvent as ProviderPrEvent } from "./prEvents";
+import { eachRow } from "../../test-support/eachRow";
 
 describe("formatMessage per provider", () => {
   const githubEvent: ProviderPrEvent = {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gitlabTokenEnvFromRows, gitlabTokenEnvRowsFromMap, validateGitlabTokenEnvRows } from "./gitlabTokenEnv";
+import { eachRow } from "../../test-support/eachRow";
 
 describe("gitlabTokenEnvRowsFromMap", () => {
   it("hydrates one row per host sorted by host", () => {
@@ -54,7 +55,7 @@ describe("validateGitlabTokenEnvRows", () => {
     expect(result.errors).toEqual([null, null, null]);
   });
 
-  it.each([
+  it("flags a row with <row> (every row)", () => eachRow([
     ["a host with userinfo", { host: "user@evil.example.com", envName: "CORP_GITLAB" }],
     ["a host with a port", { host: "gitlab.example.com:8443", envName: "CORP_GITLAB" }],
     ["a host with a path", { host: "gitlab.example.com/x", envName: "CORP_GITLAB" }],
@@ -70,13 +71,13 @@ describe("validateGitlabTokenEnvRows", () => {
     ["a GH_ variable", { host: "gitlab.example.com", envName: "GH_TOKEN" }],
     ["a variable without GITLAB", { host: "gitlab.example.com", envName: "ANTHROPIC_API_KEY" }],
     ["an unrelated service variable", { host: "gitlab.example.com", envName: "CORP_FIGMA_TOKEN" }],
-  ])("flags a row with %s", (_name, row) => {
+  ], (_name, row) => {
     const result = validateGitlabTokenEnvRows([row]);
 
     expect(result.valid).toBe(false);
     expect(typeof result.errors[0]).toBe("string");
     expect(result.errors[0]).not.toBe("");
-  });
+  }));
 
   it("flags a duplicate host regardless of case on the later row", () => {
     const result = validateGitlabTokenEnvRows([

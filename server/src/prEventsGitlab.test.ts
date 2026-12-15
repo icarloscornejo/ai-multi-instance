@@ -8,6 +8,7 @@ import {
 } from "./prEventsGitlab";
 import { formatMessage, GITLAB_LINK_PATTERN, type PrEvent } from "./prEvents";
 import type { ReviewRequest } from "./reviewRequests";
+import { eachRow } from "../../test-support/eachRow";
 
 const HEAD = "1111111111111111111111111111111111111111";
 const HOST = "gitlab.example.com";
@@ -36,11 +37,11 @@ function approval(userId: number, username: string, overrides: Record<string, un
 }
 
 describe("isValidGitlabHost", () => {
-  it.each(["gitlab.example.com", "git.corp.example.org", "gitlab-1.example.com", "a.io", "xn--bcher-kva.example"])("accepts %s", (host) => {
+  it("accepts <row> (every row)", () => eachRow(["gitlab.example.com", "git.corp.example.org", "gitlab-1.example.com", "a.io", "xn--bcher-kva.example"], (host) => {
     expect(isValidGitlabHost(host)).toBe(true);
-  });
+  }));
 
-  it.each([
+  it("rejects <row> (every row)", () => eachRow([
     "",
     "localhost",
     "GitLab.example.com",
@@ -62,9 +63,9 @@ describe("isValidGitlabHost", () => {
     "gitlab example.com",
     `${"a".repeat(64)}.example.com`,
     `${"a.".repeat(130)}com`,
-  ])("rejects %j", (host) => {
+  ], (host) => {
     expect(isValidGitlabHost(host)).toBe(false);
-  });
+  }));
 });
 
 describe("normalizeGitlabHostKey", () => {
@@ -72,21 +73,18 @@ describe("normalizeGitlabHostKey", () => {
     expect(normalizeGitlabHostKey("  GitLab.Example.COM ")).toBe("gitlab.example.com");
   });
 
-  it.each(["user@evil.com", "evil.com:8443", "evil.com/x", "https://evil.com", "10.0.0.1", "", "a@b@c.com"])(
-    "returns null for %j instead of reducing it to a hostname",
-    (raw) => {
+  it("returns null for <row> instead of reducing it to a hostname (every row)", () => eachRow(["user@evil.com", "evil.com:8443", "evil.com/x", "https://evil.com", "10.0.0.1", "", "a@b@c.com"], (raw) => {
       expect(normalizeGitlabHostKey(raw)).toBeNull();
-    }
-  );
+    }));
 });
 
 describe("isValidTokenEnvName", () => {
-  it.each(["GITLAB_CORP_TOKEN", "_GITLAB", "GITLAB_TOKEN", "CORP_GITLAB_TOKEN", `${"A".repeat(94)}GITLAB`])("accepts %s", (name) => {
+  it("accepts <row> (every row)", () => eachRow(["GITLAB_CORP_TOKEN", "_GITLAB", "GITLAB_TOKEN", "CORP_GITLAB_TOKEN", `${"A".repeat(94)}GITLAB`], (name) => {
     expect(name.length).toBeLessThanOrEqual(100);
     expect(isValidTokenEnvName(name)).toBe(true);
-  });
+  }));
 
-  it.each([
+  it("rejects <row> (every row)", () => eachRow([
     "",
     "_x",
     "myVar1",
@@ -107,9 +105,9 @@ describe("isValidTokenEnvName", () => {
     "GH_ENTERPRISE_TOKEN",
     "X=Y",
     "X\nY",
-  ])("rejects %j", (name) => {
+  ], (name) => {
     expect(isValidTokenEnvName(name)).toBe(false);
-  });
+  }));
 });
 
 describe("parseGitlabMr", () => {
@@ -129,7 +127,7 @@ describe("parseGitlabMr", () => {
     });
   });
 
-  it.each([
+  it("rejects <row> (every row)", () => eachRow([
     ["userinfo", "https://user@gitlab.example.com/acme/widgets/-/merge_requests/7"],
     ["double at", "https://a@b@gitlab.example.com/acme/widgets/-/merge_requests/7"],
     ["backslash host", "https://gitlab.example.com\\@evil.com/acme/widgets/-/merge_requests/7"],
@@ -151,9 +149,9 @@ describe("parseGitlabMr", () => {
     ["nine segments", "https://gitlab.example.com/a/b/c/d/e/f/g/h/i/-/merge_requests/7"],
     ["very long path", `https://gitlab.example.com/${"a".repeat(150)}/${"b".repeat(80)}/-/merge_requests/7`],
     ["no project", "https://gitlab.example.com/-/merge_requests/7"],
-  ])("rejects %s", (_name, url) => {
+  ], (_name, url) => {
     expect(parseGitlabMr(mrReview(url))).toBeNull();
-  });
+  }));
 
   it("rejects a null url and a github review", () => {
     expect(parseGitlabMr(mrReview(null))).toBeNull();
@@ -183,7 +181,7 @@ describe("collectGitlabEvents jobs", () => {
     expect(events.map((event) => event.id)).toEqual(["ci:301"]);
   });
 
-  it.each([
+  it("ignores a job that is <row> (every row)", () => eachRow([
     ["canceled", { status: "canceled" }],
     ["skipped", { status: "skipped" }],
     ["manual", { status: "manual" }],
@@ -195,9 +193,9 @@ describe("collectGitlabEvents jobs", () => {
     ["negative id", { id: -3 }],
     ["fractional id", { id: 1.5 }],
     ["no name", { name: undefined }],
-  ])("ignores a job that is %s", (_name, overrides) => {
+  ], (_name, overrides) => {
     expect(collectGitlabEvents({ jobs: [job(301, overrides)], approvals: [] }, RULES)).toEqual([]);
-  });
+  }));
 
   it("never carries log, user or other free text into an event", () => {
     const events = collectGitlabEvents({ jobs: [job(301)], approvals: [approval(5, "alice")] }, RULES);
@@ -239,7 +237,7 @@ describe("collectGitlabEvents approvals", () => {
     expect(events).toEqual([]);
   });
 
-  it.each([
+  it("drops an approval with <row> (every row)", () => eachRow([
     ["no user", {}],
     ["no user id", { user: { username: "alice" } }],
     ["string user id", { user: { id: "5", username: "alice" } }],
@@ -250,9 +248,9 @@ describe("collectGitlabEvents approvals", () => {
     ["username with a leading special character", { user: { id: 5, username: "-alice" } }],
     ["username with spaces", { user: { id: 5, username: "alice bob" } }],
     ["very long username", { user: { id: 5, username: "a".repeat(101) } }],
-  ])("drops an approval with %s", (_name, raw) => {
+  ], (_name, raw) => {
     expect(collectGitlabEvents({ jobs: [], approvals: [raw] }, RULES)).toEqual([]);
-  });
+  }));
 });
 
 describe("collectGitlabEvents hygiene", () => {
@@ -277,7 +275,7 @@ describe("collectGitlabEvents hygiene", () => {
     expect(events[0].label).toBe("unnamed: failed");
   });
 
-  it.each([
+  it("never builds a link from a project path with <row> (every row)", () => eachRow([
     ["a newline", "acme/wid\ngets"],
     ["spaces", "acme/wid gets"],
     ["an escape", "acme/\u001b[201~"],
@@ -286,7 +284,7 @@ describe("collectGitlabEvents hygiene", () => {
     ["a backslash", "acme\\widgets"],
     ["an at sign", "acme@evil.com/widgets"],
     ["an over-long path", `${"a".repeat(150)}/${"b".repeat(100)}`],
-  ])("never builds a link from a project path with %s", (_name, projectPath) => {
+  ], (_name, projectPath) => {
     const events = collectGitlabEvents({ jobs: [job(301)], approvals: [approval(5, "alice")] }, { ...RULES, projectPath });
 
     for (const event of events) {
@@ -295,7 +293,7 @@ describe("collectGitlabEvents hygiene", () => {
     const message = formatMessage(7, events, "gitlab");
     expect(message).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
     expect(message).not.toContain("evil.com");
-  });
+  }));
 
   it("produces a one-line message with every link matching the GitLab pattern", () => {
     const events = collectGitlabEvents({ jobs: [job(301), job(302, { name: "lint" })], approvals: [approval(5, "alice")] }, RULES);
@@ -308,15 +306,15 @@ describe("collectGitlabEvents hygiene", () => {
 });
 
 describe("GITLAB_LINK_PATTERN", () => {
-  it.each([
+  it("accepts <row> (every row)", () => eachRow([
     "https://gitlab.example.com/acme/widgets/-/jobs/301",
     "https://gitlab.example.com/acme/team/widgets/-/jobs/301",
     "https://gitlab.example.com/acme/team/widgets/-/merge_requests/7",
-  ])("accepts %s", (link) => {
+  ], (link) => {
     expect(link).toMatch(GITLAB_LINK_PATTERN);
-  });
+  }));
 
-  it.each([
+  it("rejects <row> (every row)", () => eachRow([
     "https://github.com/acme/widgets/runs/1",
     "https://github.com/acme/widgets/pull/7#pullrequestreview-9",
     "http://gitlab.example.com/acme/widgets/-/jobs/301",
@@ -329,9 +327,9 @@ describe("GITLAB_LINK_PATTERN", () => {
     "https://gitlab.example.com/acme/widgets/-/issues/3",
     "https://gitlab.example.com/acme/../-/jobs/3",
     "https://gitlab.example.com/acme/widgets/-/jobs/301\n",
-  ])("rejects %j", (link) => {
+  ], (link) => {
     expect(link).not.toMatch(GITLAB_LINK_PATTERN);
-  });
+  }));
 });
 
 describe("event shape", () => {

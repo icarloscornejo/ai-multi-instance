@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentStateLabel, agentStateTone, sortByWaiting } from "./agentState";
+import { eachRow } from "../../test-support/eachRow";
 
 type Item = { id: string };
 const items: Item[] = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
@@ -35,10 +36,10 @@ describe("sortByWaiting", () => {
 });
 
 describe("agentStateLabel and agentStateTone", () => {
-  it.each(["waiting", "working", "idle"] as const)("gives %s a non-empty label and a tone", (state) => {
+  it("gives <row> a non-empty label and a tone (every row)", () => eachRow(["waiting", "working", "idle"] as const, (state) => {
     expect(agentStateLabel(state).length).toBeGreaterThan(0);
     expect(agentStateTone(state)).toBeTruthy();
-  });
+  }));
 
   it("gives each state a distinct label", () => {
     const labels = (["waiting", "working", "idle"] as const).map(agentStateLabel);

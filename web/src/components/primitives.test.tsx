@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { StatusKind } from "../ui";
 import { MetricRow, StatusLabel } from "./primitives";
+import { eachRow } from "../../../test-support/eachRow";
 
 const TONE_BY_KIND: Record<StatusKind, string> = {
   waiting: "text-status-warn",
@@ -17,11 +18,11 @@ const TONE_BY_KIND: Record<StatusKind, string> = {
 };
 
 describe("StatusLabel", () => {
-  it.each(Object.entries(TONE_BY_KIND))("renders %s with its color class and word", (kind, toneClassName) => {
+  it("renders <row> with its color class and word (every row)", () => eachRow(Object.entries(TONE_BY_KIND), (kind, toneClassName) => {
     const markup: string = renderToStaticMarkup(<StatusLabel kind={kind as StatusKind} />);
     expect(markup).toContain(toneClassName);
     expect(markup).toContain(kind.charAt(0).toUpperCase() + kind.slice(1));
-  });
+  }));
 
   it("renders the optional dot only when asked", () => {
     expect(renderToStaticMarkup(<StatusLabel kind="waiting" showDot />)).toContain("data-dot");

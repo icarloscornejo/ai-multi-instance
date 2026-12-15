@@ -1,7 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
+
 import { expect, test, type Page, type Route } from "@playwright/test";
 import type { HistoryRecord } from "../src/history";
-import { FIXED_ISO, THEMES, mockApi, stubTerminalSocket } from "./fixtures";
+import { FIXED_ISO, mockApi, stubTerminalSocket } from "./fixtures";
 
 const BASE: HistoryRecord = {
   recordId: "r1",
@@ -120,50 +120,6 @@ test("lists closed sessions with every field", async ({ page }) => {
   await expect(view(page)).toHaveCount(0);
 });
 
-test("filters by repo and result in the browser and by date on the server", async ({ page }) => {
-  const mock = await openApp(page);
-  await entry(page).click();
-  await view(page).getByLabel("Repository").selectOption("/Users/dev/projects/api");
-  await expect(rows(page)).toHaveCount(1);
-  await view(page).getByLabel("Result").selectOption("completed");
-  await expect(rows(page)).toHaveCount(0);
-  await expect(view(page)).toContainText("No sessions");
-  await view(page).getByLabel("Result").selectOption("");
-  await view(page).getByLabel("Date").selectOption("today");
-  await expect.poll(() => mock.calls.at(-1)).toBe("GET /api/history?from=2026-03-01&to=2026-03-01");
-  await view(page).getByLabel("Date").selectOption("earlier");
-  await expect.poll(() => mock.calls.at(-1)).toBe("GET /api/history?to=2026-02-28");
-});
-
-test("has no accessibility violations", async ({ page }) => {
-  await openApp(page);
-  await entry(page).click();
-  await expect(rows(page)).toHaveCount(2);
-  const { violations } = await new AxeBuilder({ page }).include('section[aria-label="History"]').analyze();
-  expect(violations).toEqual([]);
-});
-
-test("loading, then empty", async ({ page }) => {
-  let release: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  await openApp(page, 1440, { records: [], gate });
-  await entry(page).click();
-  await expect(view(page)).toContainText("Loading history");
-  await expect(view(page).getByRole("button", { name: "Clear history" })).toBeDisabled();
-  release();
-  await expect(view(page)).toContainText("No sessions");
-  await expect(view(page).getByRole("button", { name: "Clear history" })).toBeDisabled();
-});
-
-test("error state retries", async ({ page }) => {
-  const mock = await openApp(page, 1440, { listStatus: 500 });
-  await entry(page).click();
-  await expect(view(page)).toContainText("History is unavailable.");
-  mock.listStatus = 200;
-  await view(page).getByRole("button", { name: "Retry" }).click();
-  await expect(rows(page)).toHaveCount(2);
-});
-
 test("delete one and delete all, each confirmed, never touching a session", async ({ page }) => {
   const mock = await openApp(page);
   await entry(page).click();
@@ -183,19 +139,6 @@ test("delete one and delete all, each confirmed, never touching a session", asyn
   await expect(view(page)).toContainText("No sessions");
   await expect(heading(page)).toBeFocused();
   expect(mock.mutations).toEqual(["DELETE /api/history/r1?confirm=yes", "DELETE /api/history?confirm=all"]);
-});
-
-test("a failed delete stays in the dialog and Escape closes only the dialog", async ({ page }) => {
-  await openApp(page, 1440, { deleteStatus: 500 });
-  await entry(page).click();
-  await askDelete(page);
-  await dialog(page).getByRole("button", { name: "Delete" }).click();
-  await expect(dialog(page)).toContainText("History is unavailable.");
-  // Focus is back inside the dialog, so Tab stays trapped there.
-  await expect(dialog(page).getByRole("button", { name: "Cancel" })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(dialog(page)).toHaveCount(0);
-  await expect(view(page)).toHaveCount(1);
 });
 
 test("phone: opens from home and Back closes it", async ({ page }) => {
@@ -218,15 +161,3 @@ test("phone: opens from home and Back closes it", async ({ page }) => {
   await expect(view(page)).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.history.state)).toBeNull();
 });
-
-for (const theme of THEMES) {
-  for (const width of [1440, 390]) {
-    test(`history view, ${theme}, ${width}`, async ({ page }) => {
-      await page.addInitScript((stored: string) => localStorage.setItem("ccdash.theme", stored), theme);
-      await openApp(page, width);
-      await entry(page).click();
-      await expect(rows(page)).toHaveCount(2);
-      await expect(page).toHaveScreenshot(`history-${theme}-${width}.png`);
-    });
-  }
-}

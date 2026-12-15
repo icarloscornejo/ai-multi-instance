@@ -9,6 +9,7 @@ import {
   parsePsOutput,
   type ProcessRow,
 } from "./paneAgent";
+import { eachRow } from "../../test-support/eachRow";
 
 const NOW_MS = 1_000_000_000;
 
@@ -44,7 +45,7 @@ describe("parsing", () => {
 });
 
 describe("detectProvider", () => {
-  it.each([
+  it("<row> -> <row> (every row)", () => eachRow([
     ["claude --model opusplan --effort medium", "claude"],
     ["/Users/x/.local/share/claude/versions/2.1.310 --resume abc", null],
     ["node /opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js", "claude"],
@@ -55,9 +56,9 @@ describe("detectProvider", () => {
     ["/Users/x/.local/share/cursor-agent/versions/1/node /Users/x/.local/share/cursor-agent/versions/1/index.js", "cursor"],
     ["/bin/bash /Users/x/bin/claude-me --resume abcdef12", null],
     ["vim notes.txt", null],
-  ])("%s -> %s", (args, expected) => {
+  ], (args, expected) => {
     expect(detectProvider(args)).toBe(expected);
-  });
+  }));
 
   it("extracts resume ids for each CLI shape", () => {
     expect(extractResumeId("claude --resume fbdfd0a2-e628-4d39-be7b-4f5633e30f8d --model x")).toBe(

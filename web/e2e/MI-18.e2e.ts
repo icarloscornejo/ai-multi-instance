@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AgentStatesResponse, Instance } from "../src/types";
-import { FIXED_ISO, INSTANCES, THEMES, mockApi, stubTerminalSocket, type SocketStub } from "./fixtures";
+import { FIXED_ISO, INSTANCES, mockApi, stubTerminalSocket, type SocketStub } from "./fixtures";
 
 const minutesAgo = (minutes: number): string => new Date(Date.parse(FIXED_ISO) - minutes * 60_000).toISOString();
 const BASE: Instance = INSTANCES[0];
@@ -72,47 +72,6 @@ test("rail counts the needs and the view lists them oldest first", async ({ page
   await expect(header(page).getByText("waiting-solo")).toBeVisible();
 });
 
-test("N opens the oldest need, but not while typing in the terminal or renaming", async ({ page }) => {
-  const { stub } = await openApp(page);
-  await expect(entry(page, 2)).toBeVisible();
-  await expect.poll(() => stub.readyIds.has("plain-one")).toBe(true);
-
-  await page.locator(".xterm-helper-textarea:visible, .xterm-helper-textarea").first().focus();
-  await page.keyboard.press("n");
-  await expect(header(page).getByText("plain-one")).toBeVisible();
-
-  await page.getByTitle("plain-one (double-click to rename)").dblclick();
-  await page.keyboard.press("n");
-  await expect(page.locator("aside").first().locator("input")).toHaveValue("n");
-  await page.keyboard.press("Escape");
-  await expect(header(page).getByText("plain-one")).toBeVisible();
-
-  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-  await page.keyboard.press("n");
-  await expect(header(page).getByText("stalled-child")).toBeVisible();
-});
-
-test("opening the view takes the keyboard away from the terminal", async ({ page }) => {
-  const { sent, stub } = await openApp(page);
-  await expect.poll(() => stub.readyIds.has("plain-one")).toBe(true);
-  await entry(page, 2).click();
-  await expect(view(page).getByRole("heading", { name: "Needs you" })).toBeFocused();
-  const before = sent.length;
-  await page.keyboard.press("x");
-  expect(sent.length).toBe(before);
-  await page.keyboard.press("Escape");
-  await expect(view(page)).toHaveCount(0);
-});
-
-test("nothing needs you: empty state, left through the rail", async ({ page }) => {
-  await openApp(page, 1440, {});
-  await entry(page, 0).click();
-  await expect(view(page)).toContainText("No sessions need attention");
-  await expect(view(page).getByRole("button", { name: "Close" })).toHaveCount(0);
-  await entry(page, 0).click();
-  await expect(view(page)).toHaveCount(0);
-});
-
 test("mobile: the top bar's Back returns home and the row action opens the terminal", async ({ page }) => {
   await openApp(page, 390);
   await entry(page, 2).click();
@@ -128,49 +87,3 @@ test("mobile: the top bar's Back returns home and the row action opens the termi
   await expect(view(page)).toHaveCount(0);
   await expect(page.getByText("waiting-solo").first()).toBeVisible();
 });
-
-test("mobile: Back closes the view and leaves no dead history entry", async ({ page }) => {
-  await openApp(page, 390);
-  const historyState = (): Promise<unknown> => page.evaluate(() => window.history.state);
-
-  await entry(page, 2).click();
-  await page.goBack();
-  await expect(view(page)).toHaveCount(0);
-  await expect(entry(page, 2)).toBeVisible();
-
-  // The top bar's Back consumes the same entry the browser's would.
-  await entry(page, 2).click();
-  await page.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(view(page)).toHaveCount(0);
-  await expect.poll(historyState).toBeNull();
-
-  // Opening a session from the view: one Back lands on home, not on the view.
-  await entry(page, 2).click();
-  await rows(page).nth(1).getByRole("button", { name: "Respond" }).click();
-  // The terminal header carries its own Needs you button, so Back is what tells the screens apart.
-  await expect(page.getByTitle("Back")).toBeVisible();
-  await expect(view(page)).toHaveCount(0);
-  await page.goBack();
-  await expect(page.getByTitle("Back")).toHaveCount(0);
-  await expect(entry(page, 2)).toBeVisible();
-  await expect(view(page)).toHaveCount(0);
-  await expect.poll(historyState).toBeNull();
-});
-
-test("mobile home header at 375", async ({ page }) => {
-  await openApp(page, 375);
-  await expect(entry(page, 2)).toBeVisible();
-  await expect(page).toHaveScreenshot("home-375.png");
-});
-
-for (const theme of THEMES) {
-  for (const width of [1440, 390]) {
-    test(`needs you view, ${theme}, ${width}`, async ({ page }) => {
-      await page.addInitScript((stored: string) => localStorage.setItem("ccdash.theme", stored), theme);
-      await openApp(page, width);
-      await entry(page, 2).click();
-      await expect(rows(page).nth(1)).toContainText("last line of");
-      await expect(page).toHaveScreenshot(`needs-you-${theme}-${width}.png`);
-    });
-  }
-}

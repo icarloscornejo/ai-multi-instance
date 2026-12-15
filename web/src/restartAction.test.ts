@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./apiError";
 import { restartBlockReason, restartNotice, shouldApplyLateNotice } from "./restartAction";
 import type { RestartResult } from "./types";
+import { eachRow } from "../../test-support/eachRow";
 
 describe("restartBlockReason", () => {
   it("allows a restart for an idle session with no request pending", () => {
@@ -15,13 +16,13 @@ describe("restartBlockReason", () => {
     expect(reason).toMatch(/\S/);
   });
 
-  it.each(["codex", "cursor", "custom"] as const)("blocks an idle %s session, which the server cannot restart", (provider) => {
+  it("blocks an idle <row> session, which the server cannot restart (every row)", () => eachRow(["codex", "cursor", "custom"] as const, (provider) => {
     expect(restartBlockReason("idle", false, provider)).toMatch(/Only a Claude session/);
-  });
+  }));
 
-  it.each(["working", "waiting"] as const)("blocks a %s session so a turn is never cut off", (state) => {
+  it("blocks a <row> session so a turn is never cut off (every row)", () => eachRow(["working", "waiting"] as const, (state) => {
     expect(restartBlockReason(state, false)).toMatch(/\S/);
-  });
+  }));
 
   it("blocks while a restart request is already pending in this client, even when the state reads idle", () => {
     expect(restartBlockReason("idle", true)).toMatch(/\S/);

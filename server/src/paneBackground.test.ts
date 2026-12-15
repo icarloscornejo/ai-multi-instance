@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { hasBackgroundFooter } from "./paneBackground";
+import { eachRow } from "../../test-support/eachRow";
 
 describe("hasBackgroundFooter", () => {
-  it.each([
+  it("detects the footer <row> (every row)", () => eachRow([
     "  ⏵⏵ auto mode on · 1 shell · ← for agents",
     "  ⏵⏵ accept edits on · 3 shells · esc to interrupt",
     "  1 background task · ↓ to manage",
     "  2 background tasks",
     "  ? for shortcuts · 1 monitor",
-  ])("detects the footer %s", (footer) => {
+  ], (footer) => {
     expect(hasBackgroundFooter(`⏺ Done.\n\n> \n${footer}\n\n`)).toBe(true);
-  });
+  }));
 
   it("is false for an idle footer", () => {
     expect(hasBackgroundFooter("> \n  ? for shortcuts")).toBe(false);

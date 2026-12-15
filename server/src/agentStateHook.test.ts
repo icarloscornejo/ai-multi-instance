@@ -354,11 +354,21 @@ describe("agent state hook script: delivery marker", () => {
   });
 
   it("keeps the turn start across a permission answer", async () => {
-    send({ hook_event_name: "UserPromptSubmit" });
+    // A `date` that moves one second on every call, so a rewritten turnStartedAt would differ.
+    const shim = path.join(rootDirectory, "bin");
+    await fs.mkdir(shim);
+    await fs.writeFile(
+      path.join(shim, "date"),
+      `#!/bin/sh\nc="${rootDirectory}/tick"\nn=$(($(cat "$c" 2>/dev/null || echo 0) + 1))\necho $n > "$c"\nprintf '2026-01-01T00:00:%02dZ\\n' $n\n`,
+      { mode: 0o755 },
+    );
+    const sendTicking = (payload: Record<string, unknown>) =>
+      runHook(JSON.stringify({ session_id: "s", ...payload }), { PATH: `${shim}:${process.env.PATH ?? "/usr/bin:/bin"}` });
+    sendTicking({ hook_event_name: "UserPromptSubmit" });
     const started = (await readState())?.turnStartedAt;
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    send({ hook_event_name: "PermissionRequest" });
-    send({ hook_event_name: "PostToolUse" });
+    expect(started).toMatch(/^2026-01-01T00:00:\d\dZ$/);
+    sendTicking({ hook_event_name: "PermissionRequest" });
+    sendTicking({ hook_event_name: "PostToolUse" });
 
     expect((await readState())?.turnStartedAt).toBe(started);
   });

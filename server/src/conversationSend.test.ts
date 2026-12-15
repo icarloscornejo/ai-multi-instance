@@ -7,6 +7,7 @@ import { createReceiptStore, type SendReceipt } from "./conversationReceipts";
 import { createConversationSender, type ConversationSenderDeps } from "./conversationSend";
 import { withSessionLock } from "./sessionLock";
 import type { InstanceRecord } from "./types";
+import { eachRowAsync } from "../../test-support/eachRow";
 
 const INSTANCE = { id: "inst", provider: "claude", tmuxSession: "ccdash-send" } as InstanceRecord;
 const NOW = Date.parse("2026-12-14T10:00:00.000Z");
@@ -86,7 +87,7 @@ describe("sending a prompt", () => {
     expect(paste.mock.calls.map(([session, sent, target]) => [session, sent, target])).toEqual([["ccdash-send", text, "%7"]]);
   });
 
-  it.each([
+  it("types nothing for <row> (every row)", async () => await eachRowAsync([
     ["a shell command of Claude's", "!rm -rf /", "unsupported-text"],
     ["a slash command after blank lines", "\n /clear", "unsupported-text"],
     ["an escape sequence", "a\u001b[201~b", "unsafe-text"],
@@ -96,24 +97,21 @@ describe("sending a prompt", () => {
     ["a word that quits Claude", " quit\n", "unsupported-text"],
     ["over the size limit", "é".repeat(2001), "text-too-long"],
     ["blank text", "  \n ", "invalid-payload"],
-  ])("types nothing for %s", async (_name, text, code) => {
+  ], async (_name, text, code) => {
     const { sender, paste } = setup();
     expect(outcome(await sender.send(INSTANCE, request({ text })))).toEqual(["failed", code]);
     expect(paste).not.toHaveBeenCalled();
-  });
+  }));
 
-  it.each([undefined, null, "text", { actionId: "short", conversationKey: "key-1", text: "a" }, { text: "a" }])(
-    "types nothing for the body %j",
-    async (body) => {
+  it("types nothing for the body <row> (every row)", async () => await eachRowAsync([undefined, null, "text", { actionId: "short", conversationKey: "key-1", text: "a" }, { text: "a" }], async (body) => {
       const { sender, paste } = setup();
       const receipt = await sender.send(INSTANCE, body);
       expect(outcome(receipt)).toEqual(["failed", "invalid-payload"]);
       expect(parseConversationMessage(JSON.stringify(receipt)).ok).toBe(true);
       expect(paste).not.toHaveBeenCalled();
-    }
-  );
+    }));
 
-  it.each<[string, Partial<ConversationSenderDeps>, string]>([
+  it("types nothing when <row> (every row)", async () => await eachRowAsync([
     ["sending is off (the default)", { flags: async () => conversationFlags(undefined) }, "send-disabled"],
     ["reading is off", { flags: async () => conversationFlags({ providers: { claude: { read: false, write: true } } }) }, "send-disabled"],
     ["a restart is in progress", { isRestarting: () => true }, "not-ready"],
@@ -133,11 +131,11 @@ describe("sending a prompt", () => {
     ["something was pasted after the idle", { lastPasteAt: () => NOW - 1000 }, "not-ready"],
     ["the pane is in copy mode", { paneInMode: async () => true }, "needs-terminal"],
     ["a check throws", { paneInMode: async () => Promise.reject(new Error("tmux")) }, "internal"],
-  ])("types nothing when %s", async (_name, changes, code) => {
+  ], async (_name, changes, code) => {
     const { sender, paste } = setup(changes);
     expect(outcome(await sender.send(INSTANCE, request()))).toEqual(["failed", code]);
     expect(paste).not.toHaveBeenCalled();
-  });
+  }));
 
   it("types nothing for an instance that does not exist", async () => {
     const { sender, paste } = setup();
@@ -151,13 +149,13 @@ describe("sending a prompt", () => {
   });
 
   // Each one turns true only once the text is in the pane.
-  it.each<[string, (after: () => boolean) => Partial<ConversationSenderDeps>]>([
+  it("presses no Enter when <row> after the paste, and says it does not know (every row)", async () => await eachRowAsync(([
     ["a restart starts", (after) => ({ isRestarting: after })],
     ["a request appears", (after) => ({ agentState: async () => ({ state: after() ? "waiting" : "idle" }) as AgentStateEntry })],
     ["the conversation changes", (after) => ({ resolve: async () => resolved(after() ? { conversationKey: "key-2" } : {}) })],
     ["the pane enters copy mode", (after) => ({ paneInMode: async () => after() })],
     ["someone types in a terminal client", (after) => ({ lastClientInput: async () => (after() ? NOW / 1000 : NOW / 1000 - 60) })],
-  ])("presses no Enter when %s after the paste, and says it does not know", async (_name, changes) => {
+  ] as [string, (after: () => boolean) => Partial<ConversationSenderDeps>][]), async (_name: string, changes: (after: () => boolean) => Partial<ConversationSenderDeps>) => {
     let landed = false;
     const paste = vi.fn<ConversationSenderDeps["paste"]>(async (_session, _text, _target, beforeEnter) => {
       landed = true;
@@ -165,7 +163,7 @@ describe("sending a prompt", () => {
     });
     const { sender } = setup({ ...changes(() => landed), paste });
     expect(outcome(await sender.send(INSTANCE, request()))).toEqual(["uncertain", "pasted-not-submitted"]);
-  });
+  }));
 
   it("does not know what happened when the paste fails", async () => {
     const paste = vi.fn<ConversationSenderDeps["paste"]>(async () => Promise.reject(new Error("tmux")));
@@ -183,17 +181,17 @@ describe("sending a prompt", () => {
     expect(paste).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
+  it("refuses a used action id with <row> (every row)", async () => await eachRowAsync([
     ["another text", { text: "bye" }, INSTANCE],
     ["another conversation", { conversationKey: "key-2" }, INSTANCE],
     ["another instance", {}, { ...INSTANCE, id: "other", tmuxSession: "ccdash-other" }],
-  ])("refuses a used action id with %s", async (_name, changes, instance) => {
+  ], async (_name, changes, instance) => {
     const { sender, paste } = setup();
     const body = request();
     await sender.send(INSTANCE, body);
     expect(outcome(await sender.send(instance, { ...body, ...changes }))).toEqual(["failed", "action-conflict"]);
     expect(paste).toHaveBeenCalledTimes(1);
-  });
+  }));
 
   it("knows no old receipt after a restart: the same body is a new send, with every check", async () => {
     const body = request();
@@ -276,17 +274,17 @@ describe("sending images and commands", () => {
     expect(pasted(paste)).toEqual([["look", [`/private/images/${NAME}`]]]);
   });
 
-  it.each<[string, unknown, string]>([
+  it("types nothing for <row> (every row)", async () => await eachRowAsync([
     ["a path", ["../secret.png"], "invalid-payload"],
     ["an absolute path", [`/etc/${NAME}`], "invalid-payload"],
     ["a list that is not one", NAME, "invalid-payload"],
     ["too many", Array(6).fill(NAME), "invalid-payload"],
     ["a file that is gone", [NAME.replace("0001", "0002")], "image-missing"],
-  ])("types nothing for %s", async (_name, images, code) => {
+  ], async (_name, images, code) => {
     const { sender, paste } = setup(extras);
     expect(outcome(await sender.send(INSTANCE, request({ images })))).toEqual(["failed", code]);
     expect(paste).not.toHaveBeenCalled();
-  });
+  }));
 
   it("types a verified command, alone", async () => {
     const { sender, paste } = setup(extras);
@@ -301,9 +299,9 @@ describe("sending images and commands", () => {
     expect(outcome(await sender.send(INSTANCE, request({ images: [NAME] })))).toEqual(["failed", "needs-terminal"]);
   });
 
-  it.each([{ text: "look", images: [NAME] }, { text: "/code-review" }])("needs the verified Claude version for %j", async (body) => {
+  it("needs the verified Claude version for <row> (every row)", async () => await eachRowAsync([{ text: "look", images: [NAME] }, { text: "/code-review" }], async (body) => {
     const { sender, paste } = setup({ ...extras, claudeVersion: async () => "2.1.346" });
     expect(outcome(await sender.send(INSTANCE, request(body)))).toEqual(["failed", "send-unsupported"]);
     expect(paste).not.toHaveBeenCalled();
-  });
+  }));
 });

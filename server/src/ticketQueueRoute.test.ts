@@ -2,6 +2,7 @@ import type { AddressInfo } from "node:net";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { JiraConfigError, ticketQueueHandler, type QueueResponse } from "./ticketQueue";
+import { listenOnFreePort } from "../../test-support/listen";
 
 const loadMock = vi.fn<(project: string) => Promise<QueueResponse>>();
 const LEAKY_MESSAGE = "failed for https://secret-site.atlassian.net with token SECRET_TOKEN_VALUE at /Users/someone/.doer/config.json";
@@ -15,9 +16,7 @@ beforeAll(async () => {
   const router = express.Router();
   router.get("/ticket-queue", (request, response) => void ticketQueueHandler(loadMock)(request, response));
   app.use("/api", router);
-  server = app.listen(0);
-  await new Promise((resolve) => server.once("listening", resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ({ server, baseUrl } = await listenOnFreePort(app));
 });
 
 afterAll(() => {

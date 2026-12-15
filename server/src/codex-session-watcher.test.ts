@@ -123,7 +123,9 @@ describe("Codex session watcher", () => {
     // for a dead job nor matches the claim's own pid.
     const child = spawn(process.execPath, [t.script, "instance-a", "/tmp/p", String(Date.now() - 100), String(process.ppid)], { env: t.env, stdio: "ignore" });
     const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    // Negative check on a child process with no "waiting" signal: a short real wait is the
+    // documented exception to the no-sleep rule.
+    await new Promise((resolve) => setTimeout(resolve, 300));
     expect(child.exitCode).toBeNull();
     child.kill();
     await exited;

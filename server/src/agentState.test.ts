@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { parseAgentStateFile, resolveAgentStates, type AgentState } from "./agentState";
 import type { PaneAgent } from "./paneAgent";
 import type { InstanceRecord } from "./types";
+import { eachRow, eachRowAsync } from "../../test-support/eachRow";
 
 function stateFile(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -35,9 +36,9 @@ function agentOf(paneJobPid: number, provider: "claude" | "codex" | "cursor" = "
 }
 
 describe("parseAgentStateFile", () => {
-  it.each(["waiting", "working", "idle"] as AgentState[])("accepts the closed value %s", (state) => {
+  it("accepts the closed value <row> (every row)", () => eachRow(["waiting", "working", "idle"] as AgentState[], (state) => {
     expect(parseAgentStateFile(stateFile({ state }))).toMatchObject({ state, paneJobPid: 4242, updatedAt: "2026-11-02T10:00:00Z" });
-  });
+  }));
 
   it("keeps the session id the hook wrote, so a restart can resume the right conversation", () => {
     expect(parseAgentStateFile(stateFile({ sessionId: "0198aaaa-bbbb-4ccc-8ddd-eeeeffff0001" }))).toMatchObject({
@@ -45,15 +46,15 @@ describe("parseAgentStateFile", () => {
     });
   });
 
-  it.each([
+  it("reports a null session id when it is <row>, without invalidating the file (every row)", () => eachRow([
     ["missing", stateFile({ sessionId: undefined })],
     ["a number", stateFile({ sessionId: 7 })],
     ["null", stateFile({ sessionId: null })],
-  ])("reports a null session id when it is %s, without invalidating the file", (_name, raw) => {
+  ], (_name, raw) => {
     expect(parseAgentStateFile(raw)).toMatchObject({ state: "waiting", paneJobPid: 4242, sessionId: null });
-  });
+  }));
 
-  it.each([
+  it("returns null for <row> (every row)", () => eachRow([
     ["an unknown state string", stateFile({ state: "blocked" })],
     ["a non-string state", stateFile({ state: 3 })],
     ["a missing state", stateFile({ state: undefined })],
@@ -66,9 +67,9 @@ describe("parseAgentStateFile", () => {
     ["empty content", ""],
     ["JSON null", "null"],
     ["a JSON array", "[]"],
-  ])("returns null for %s", (_name, raw) => {
+  ], (_name, raw) => {
     expect(parseAgentStateFile(raw)).toBeNull();
-  });
+  }));
 });
 
 describe("resolveAgentStates", () => {
@@ -91,20 +92,20 @@ describe("resolveAgentStates", () => {
     expect(result.aaaa1111.turnStartedAt).toBe("2026-11-02T09:59:00Z");
   });
 
-  it.each([
+  it("omits the instance when <row> (every row)", async () => await eachRowAsync([
     ["the recorded pane job differs from the running one", agentOf(9999)],
     ["no agent is running", { kind: "none" } as PaneAgent],
     ["the probe could not tell", { kind: "unknown" } as PaneAgent],
     ["the detected agent is codex", agentOf(4242, "codex")],
     ["the detected agent is cursor", agentOf(4242, "cursor")],
-  ])("omits the instance when %s", async (_name, agent) => {
+  ], async (_name, agent) => {
     const result = await resolveAgentStates([instance("aaaa1111")], {
       readState: async () => stateFile(),
       findAgent: async () => agent,
     });
 
     expect(result).toEqual({});
-  });
+  }));
 
   it("counts a hand-started Claude inside a dashboard pane whatever the instance provider is", async () => {
     const result = await resolveAgentStates([instance("aaaa1111", { provider: "custom" })], {
@@ -168,12 +169,12 @@ describe("resolveAgentStates", () => {
     return result[target.id];
   };
 
-  it.each([
+  it("does not stall an idle child <row> (every row)", async () => await eachRowAsync([
     ["below the threshold", 4, 0],
     ["exactly at the threshold", 5, 0],
-  ])("does not stall an idle child %s", async (_name, minutes, extraMs) => {
+  ], async (_name, minutes, extraMs) => {
     expect((await idleEntry(instance("c1", { parentId: "0rch0000" }), minutes, extraMs)).needSince).toBeUndefined();
-  });
+  }));
 
   it("stalls an idle child past its parent's threshold, dated at the crossing, and keeps it idle", async () => {
     expect(await idleEntry(instance("c1", { parentId: "0rch0000" }), 5, 1)).toMatchObject({
@@ -182,14 +183,14 @@ describe("resolveAgentStates", () => {
     });
   });
 
-  it.each([
+  it("never stalls <row> (every row)", async () => await eachRowAsync([
     ["a standalone instance", instance("solo")],
     ["the orchestrator itself", orchestrator],
     ["a child of an unknown parent", instance("c2", { parentId: "gone" })],
     ["a child of a plain instance", instance("c3", { parentId: "c3" })],
-  ])("never stalls %s", async (_name, target) => {
+  ], async (_name, target) => {
     expect((await idleEntry(target, 600)).needSince).toBeUndefined();
-  });
+  }));
 
   it("flags only an idle child past the threshold as stalled", async () => {
     const child: InstanceRecord = instance("c1", { parentId: "0rch0000" });
@@ -197,7 +198,7 @@ describe("resolveAgentStates", () => {
     for (const minutes of [4, 5]) expect((await idleEntry(child, minutes)).stalled).toBeUndefined();
   });
 
-  it.each(["working", "waiting"])("never flags a %s child as stalled", async (state) => {
+  it("never flags a <row> child as stalled (every row)", async () => await eachRowAsync(["working", "waiting"], async (state) => {
     const result = await resolveAgentStates(
       [orchestrator, instance("c1", { parentId: "0rch0000" })],
       { readState: async () => stateFile({ state, since: SINCE }), findAgent: async () => agentOf(4242) },
@@ -205,7 +206,7 @@ describe("resolveAgentStates", () => {
     );
     expect(result.c1.state).toBe(state);
     expect(result.c1.stalled).toBeUndefined();
-  });
+  }));
 
   it("returns an empty map for no instances", async () => {
     expect(await resolveAgentStates([], { readState: async () => null, findAgent: async () => ({ kind: "none" }) })).toEqual({});
@@ -242,7 +243,7 @@ describe("child states", () => {
     return result[child.id];
   }
 
-  it.each<[string, Scene, string]>([
+  it("reports <row> (every row)", async () => await eachRowAsync([
     ["working", { file: { state: "working" } }, "working"],
     ["waiting", { file: { state: "waiting" } }, "waiting"],
     ["waiting over everything else", { file: { state: "waiting" }, background: true, delivered: true }, "waiting"],
@@ -253,9 +254,9 @@ describe("child states", () => {
     ["idle under the threshold", { minutes: 9 }, "idle"],
     ["idle past the threshold", { minutes: 11 }, "stalled"],
     ["delivery recorded by the hook", { file: { delivery }, minutes: 60 }, "delivered"],
-  ])("reports %s", async (_name, scene, expected) => {
+  ], async (_name, scene, expected) => {
     expect((await childEntry(scene))?.childState).toBe(expected);
-  });
+  }));
 
   it("gives a delivered child its delivery time and nothing that asks for the person", async () => {
     const entry = await childEntry({ delivered: true, minutes: 60 });
@@ -320,17 +321,17 @@ describe("child states", () => {
     expect(readDelivery).not.toHaveBeenCalled();
   });
 
-  it.each([
+  it("drops <row> from the state file (every row)", () => eachRow([
     ["a bad sha", { delivery: { ...delivery, sha: "rm -rf" } }],
     ["a bad key", { delivery: { ...delivery, key: "x" } }],
     ["a non-object", { delivery: "DONE" }],
     ["a bad turn start", { turnStartedAt: "soon" }],
-  ])("drops %s from the state file", (_name, extra) => {
+  ], (_name, extra) => {
     const parsed = parseAgentStateFile(stateFile(extra));
     expect(parsed).not.toBeNull();
     expect(parsed).not.toHaveProperty("delivery");
     expect(parsed).not.toHaveProperty("turnStartedAt");
-  });
+  }));
 
   it("gives no child state to a session without its orchestrator in the list", async () => {
     const result = await resolveAgentStates([instance("aaaa1111")], {
@@ -373,15 +374,15 @@ describe("waiting requests", () => {
     expect(await resolve(DIALOG)).toMatchObject({ state: "waiting", wait: "pending", needSince: ASKED });
   });
 
-  it.each([
+  it("is gone when answered in the terminal: <row> (every row)", async () => await eachRowAsync([
     ["working while the tool runs", inputBox("✻ Beaming… (5s · esc to interrupt)"), "working"],
     ["idle once dismissed", inputBox(), "idle"],
-  ])("is gone when answered in the terminal: %s", async (_name, pane, state) => {
+  ], async (_name, pane, state) => {
     const entry = await resolve(pane);
     expect(entry).toMatchObject({ state });
     expect(entry.needSince).toBeUndefined();
     expect(entry.wait).toBeUndefined();
-  });
+  }));
 
   it("does not turn a resolved child into a stalled one", async () => {
     const entry = await resolve(inputBox(), {}, instance("c1", { parentId: "0rch0000" }), 60);
@@ -389,15 +390,15 @@ describe("waiting requests", () => {
     expect(entry.needSince).toBeUndefined();
   });
 
-  it.each([
+  it("is only a possible wait when <row> (every row)", async () => await eachRowAsync([
     ["the screen cannot be read", new Error("no pane"), {}, 1],
     ["the screen says nothing", "$ ", {}, 1],
     ["the dialog may not be drawn yet", inputBox(), { since: "2026-11-02T09:00:00Z" }, 0],
     ["a background agent asked", inputBox(), { event: "Notification", notification: "agent_needs_input" }, 1],
     ["work runs in the background", inputBox("⏺ Done.", "  ⏵⏵ accept edits on · 1 shell"), {}, 1],
-  ])("is only a possible wait when %s", async (_name, pane, file, minutesLater) => {
+  ], async (_name, pane, file, minutesLater) => {
     expect(await resolve(pane, file, instance("aaaa1111"), minutesLater)).toMatchObject({ state: "waiting", wait: "possible" });
-  });
+  }));
 
   it("drops a notification type it does not know", () => {
     expect(parseAgentStateFile(stateFile({ notification: "something_else" }))).not.toHaveProperty("notification");

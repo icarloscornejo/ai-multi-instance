@@ -67,6 +67,7 @@ import { conversationCounters } from "./conversationCounters";
 import { apiRouter } from "./routes";
 import { ensureSessionDataFolders, removeSessionData, sessionDataPath } from "./sessionData";
 import { saveState } from "./store";
+import { listenOnFreePort } from "../../test-support/listen";
 
 const CANARY = "canary-transcript-text";
 let root: string;
@@ -82,9 +83,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use("/", apiRouter);
-  server = app.listen(0);
-  await new Promise((resolve) => server.once("listening", resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ({ server, baseUrl } = await listenOnFreePort(app));
 });
 
 afterAll(() => {

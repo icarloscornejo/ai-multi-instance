@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseConversationEvent, type ConversationEvent } from "./conversationContract";
 import { addEvent, toItems, type ConversationItem } from "./conversationReducer";
+import { eachRow } from "../../test-support/eachRow";
 
 // Through the contract's validator, as a provider's parser would hand them over.
 function event(eventId: string, fields: Record<string, unknown>): ConversationEvent {
@@ -43,13 +44,13 @@ describe("messages", () => {
     expect(ids(view([say("f1", "ab", "final"), say("p1", "a", "partial")]))).toEqual(["f1"]);
   });
 
-  it.each(["partial", "final"] as const)("never goes back to a superseded %s", (phase) => {
+  it("never goes back to a superseded <row> (every row)", () => eachRow(["partial", "final"] as const, (phase) => {
     const versions: ConversationEvent[] = [say("e1", "a", phase), say("e2", "ab", phase), say("e3", "abc", phase)];
     const latest: ConversationEvent[] = view(versions);
     expect(ids(latest)).toEqual(["e3"]);
     expect(view([versions[0]], latest)).toEqual(latest);
     expect(view([versions[1]], latest)).toEqual(latest);
-  });
+  }));
 
   it("keeps the same item of two turns apart", () => {
     expect(ids(view([say("a", "one", "final", { turnId: "t1" }), say("b", "two", "final", { turnId: "t2" })]))).toEqual(["a", "b"]);

@@ -16,6 +16,7 @@ import {
   versionFromPath,
   type ScreenMode,
 } from "./restartCommand";
+import { eachRow } from "../../test-support/eachRow";
 
 const SESSION_ID = "0198aaaa-bbbb-4ccc-8ddd-eeeeffff0001";
 const FAKE_TOKEN: string = String("faketoken_for_tests_0123456789abcdef");
@@ -64,12 +65,12 @@ describe("tokenizeCommandLine", () => {
     expect(tokenizeCommandLine("claude -n Fix - login --model x", "Fix - login")).toEqual(["claude", "-n", "Fix - login", "--model", "x"]);
   });
 
-  it.each(["claude-me", "claude-in", "claude-oto", "claude-tm"])("parses the launcher %s in bash, node and bare forms", (launcher) => {
+  it("parses the launcher <row> in bash, node and bare forms (every row)", () => eachRow(["claude-me", "claude-in", "claude-oto", "claude-tm"], (launcher) => {
     for (const prefix of ["/bin/bash /Users/example/bin/", "node /Users/example/bin/", "/Users/example/bin/", ""]) {
       const flat = `${prefix}${launcher} --model opusplan`;
       expect(tokenizeCommandLine(flat)).toEqual(flat.split(" "));
     }
-  });
+  }));
 
   it("parses plain claude in bare form", () => {
     expect(tokenizeCommandLine("claude --model opusplan --effort low")).toEqual(["claude", "--model", "opusplan", "--effort", "low"]);
@@ -80,15 +81,15 @@ describe("tokenizeCommandLine", () => {
     expect(tokenizeCommandLine(flat)).toEqual(flat.split(" "));
   });
 
-  it.each([
+  it("returns null for <row> (every row)", () => eachRow([
     ["a stray positional word", "/bin/bash /Users/example/bin/claude-me stray"],
     ["an initial prompt after the launcher", "claude fix the failing test"],
     ["a word after a non-value flag", "claude --verbose hello"],
     ["a word after another non-value flag", "/bin/bash /Users/example/bin/claude-me --dangerously-skip-permissions continue"],
     ["a double space inside a value", `claude --settings {"a":"x  y"} --model x`],
-  ])("returns null for %s", (_name, flat) => {
+  ], (_name, flat) => {
     expect(tokenizeCommandLine(flat)).toBeNull();
-  });
+  }));
 
   it("parses a command that already carries --resume, so the id can be replaced", () => {
     const flat = `/bin/bash /Users/example/bin/claude-me --resume abcdef12 --model x --settings ${SETTINGS} -n Label`;
@@ -108,16 +109,16 @@ describe("tokenizeCommandLine", () => {
     ]);
   });
 
-  it.each([
+  it("tokenizes the resume form <row> (every row)", () => eachRow([
     ["--resume=abcdef12", ["claude", "--resume=abcdef12"]],
     ["-r abcdef12", ["claude", "-r", "abcdef12"]],
     ["--continue", ["claude", "--continue"]],
     ["-c", ["claude", "-c"]],
     ["--session-id abcdef12", ["claude", "--session-id", "abcdef12"]],
     ["--session-id=abcdef12", ["claude", "--session-id=abcdef12"]],
-  ])("tokenizes the resume form %s", (flagText, expected) => {
+  ], (flagText, expected) => {
     expect(tokenizeCommandLine(`claude ${flagText}`)).toEqual(expected);
-  });
+  }));
 
   it("never lets a bare resume flag swallow the next flag", () => {
     expect(tokenizeCommandLine("claude --resume --dangerously-skip-permissions")).toEqual(["claude", "--resume", "--dangerously-skip-permissions"]);
@@ -131,7 +132,7 @@ describe("tokenizeCommandLine", () => {
 });
 
 describe("stripResumeFlags", () => {
-  it.each([
+  it("removes <row> (every row)", () => eachRow([
     ["--resume X", ["claude", "--resume", "abcdef12", "--model", "x"], ["claude", "--model", "x"]],
     ["--resume=X", ["claude", "--resume=abcdef12", "--model", "x"], ["claude", "--model", "x"]],
     ["-r X", ["claude", "-r", "abcdef12", "--model", "x"], ["claude", "--model", "x"]],
@@ -143,9 +144,9 @@ describe("stripResumeFlags", () => {
     ["bare -r before a flag", ["claude", "-r", "--verbose"], ["claude", "--verbose"]],
     ["bare --session-id before a flag", ["claude", "--session-id", "--verbose"], ["claude", "--verbose"]],
     ["bare --resume at the end", ["claude", "--model", "x", "--resume"], ["claude", "--model", "x"]],
-  ])("removes %s", (_name, tokens, expected) => {
+  ], (_name, tokens, expected) => {
     expect(stripResumeFlags(tokens)).toEqual(expected);
-  });
+  }));
 
   it("leaves a command without resume flags untouched and does not mutate the input", () => {
     const tokens = ["claude", "--model", "x"];
@@ -316,9 +317,9 @@ describe("inputImageCount", () => {
 describe("conversationTail", () => {
   const above = ["one", "", "two", "\u001b[32mthree\u001b[0m"];
 
-  it.each([[[]], [STATUSLINE]])("drops the input box, footer and statusline %#", (extraFooter) => {
+  it("drops the input box, footer and statusline <row> (every row)", () => eachRow([[[]], [STATUSLINE]], (extraFooter) => {
     expect(conversationTail(screen("default", { above, extraFooter }), 2)).toEqual(["two", "three"]);
-  });
+  }));
 
   it("finds the box when the rules carry color codes", () => {
     const colored = `\u001b[2m${RULE}\u001b[0m`;
@@ -337,9 +338,9 @@ describe("conversationTail", () => {
 });
 
 describe("screen helpers", () => {
-  it.each(["default", "accept-edits", "plan", "bypass", "auto"] as ScreenMode[])("currentMode reads %s from the footer", (mode) => {
+  it("currentMode reads <row> from the footer (every row)", () => eachRow(["default", "accept-edits", "plan", "bypass", "auto"] as ScreenMode[], (mode) => {
     expect(currentMode(screen(mode))).toBe(mode);
-  });
+  }));
 
   it("reads the default mode from the manual-mode footer newer Claude versions draw instead of the shortcuts hint", () => {
     const text = ["● Done.", "─".repeat(72), "❯ ", "─".repeat(72), "  Opus 5.5 (High) | 0/1m (0%)", "  ⏸ manual mode on"].join("\n");
@@ -490,19 +491,19 @@ describe("claudeScreen", () => {
   ].join("\n");
   const INPUT_BOX: string = ["⏺ Done.", RULE, "❯ ", RULE, "  ⏸ manual mode on"].join("\n");
 
-  it.each([
+  it("sees <row> (every row)", () => eachRow([
     ["a permission dialog", PERMISSION_DIALOG],
     ["a question dialog whose footer wrapped", QUESTION_DIALOG],
-  ])("sees %s", (_name, pane) => {
+  ], (_name, pane) => {
     expect(claudeScreen(pane)).toBe("dialog");
-  });
+  }));
 
-  it.each([
+  it("sees the input box for <row> (every row)", () => eachRow([
     ["an empty input box", INPUT_BOX],
     ["a past prompt that starts with a number above the box", ["❯ 1. fix it", "⏺ Press esc to cancel", INPUT_BOX].join("\n")],
-  ])("sees the input box for %s", (_name, pane) => {
+  ], (_name, pane) => {
     expect(claudeScreen(pane)).toBe("input");
-  });
+  }));
 
   it("sees a long question whose selected option is far above the footer", () => {
     const options: string[] = Array.from({ length: 20 }, (_value, index) => `    description line ${index}`);

@@ -56,6 +56,7 @@ import { apiRouter } from "./routes";
 import { loadState, updateState } from "./store";
 import { initializeInstanceSession } from "./terminal";
 import { killSession, pasteToSession } from "./tmux";
+import { listenOnFreePort } from "../../test-support/listen";
 
 const COOKIE = { cookie: "ccdash_auth=valid" };
 let root: string;
@@ -74,9 +75,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use("/", apiRouter);
-  server = app.listen(0);
-  await new Promise((resolve) => server.once("listening", resolve));
-  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  ({ server, baseUrl } = await listenOnFreePort(app));
 });
 
 afterAll(() => {

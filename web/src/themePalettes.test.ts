@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { eachRow } from "../../test-support/eachRow";
 
 const css: string = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 
@@ -71,7 +72,7 @@ describe("Light and Dark", () => {
     ["light", /:root\.light \{([^}]*)\}/],
   ];
 
-  it.each(blocks)("keeps every state color AA in %s", (_name, pattern) => {
+  it("keeps every state color AA in <row> (every row)", () => eachRow(blocks, (_name, pattern) => {
     const block: string = css.match(pattern)![1];
     for (const text of ["txt-secondary", "diff-added", "diff-removed", "status-warn", "status-info"]) {
       for (const surface of ["app", "surface", "raised", "raised-2"]) {
@@ -80,7 +81,7 @@ describe("Light and Dark", () => {
         expect(contrast(token(block, text), token(block, surface)), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
       }
     }
-  });
+  }));
 
   it("never get a gradient: the surface and card classes only exist under a palette", () => {
     const selectors: string[] = css.split("\n").filter((line) => /\.gradient-(surface|card)/.test(line) && /[{,]\s*$/.test(line));

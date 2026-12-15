@@ -193,6 +193,12 @@ export async function mockApi(page: Page, scenario: Scenario, options: MockOptio
         return json(route, scenario === "setup" ? { locations: [], enabledProviders: CONFIG.enabledProviders, configured: false } : CONFIG);
       } else if (key === "GET /api/instances") {
         return json(route, instances);
+      } else if (key === "POST /api/instances") {
+        const body = request.postDataJSON() as { label?: string };
+        const created: Instance = { ...INSTANCES[0], id: `created-${instances.length + 1}`, label: body.label ?? "created" };
+        instances = [...instances, created];
+        // The server answers a launch as lines of JSON that end with `done`.
+        return route.fulfill({ status: 200, contentType: "application/x-ndjson", body: `${JSON.stringify({ type: "done", instance: created })}\n` });
       } else if (key === "POST /api/update/check") {
         return json(
           route,

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { eachRow } from "../../test-support/eachRow";
 
 // Read as plain text: vitest blanks `.css?raw` imports.
 const css: string = readFileSync(new URL("./index.css", import.meta.url), "utf8");
@@ -27,9 +28,9 @@ describe("V4 design tokens in index.css", () => {
     expect(css).not.toMatch(/@theme \{/);
   });
 
-  it.each(Object.entries(ALIAS_TARGETS))("maps --color-%s onto --color-%s", (alias, target) => {
+  it("maps --color-<row> onto --color-<row> (every row)", () => eachRow(Object.entries(ALIAS_TARGETS), (alias, target) => {
     expect(css).toContain(`--color-${alias}: var(--color-${target});`);
-  });
+  }));
 
   it("keeps soft, terminal and both shadows under their V4 names", () => {
     for (const name of ["soft", "terminal", "terminal-text", "terminal-muted"]) {

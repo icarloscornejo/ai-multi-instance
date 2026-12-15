@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CONVERSATION_CAPABILITY_NAMES, type ConversationCapabilities } from "../../server/src/conversationContract";
 import type { ConversationState } from "./conversationStore";
 import { canCompose, conversationView, sendBlocked, sendResult, sendsOnEnter, stopResult, type ConversationView } from "./conversationView";
+import { eachRow } from "../../test-support/eachRow";
 
 const capabilities = (over: Partial<ConversationCapabilities> = {}): ConversationCapabilities => ({
   ...(Object.fromEntries(CONVERSATION_CAPABILITY_NAMES.map((name) => [name, { support: "supported" }])) as ConversationCapabilities),
@@ -59,15 +60,15 @@ describe("conversationView", () => {
     expect(view({ events: [], incomplete: true })).toEqual({ thread: true });
   });
 
-  it.each([
+  it("tells a <row> source apart, with the terminal only (every row)", () => eachRow([
     ["unavailable", "Conversation is not available for this session"],
     ["unknown", "Waiting for conversation"],
-  ] as const)("tells a %s source apart, with the terminal only", (support, title) => {
+  ] as const, (support, title) => {
     expect(view({ capabilities: capabilities({ read: { support, reason: "why" } }) })).toEqual({
       thread: false,
       notice: { title, detail: "why", terminal: true },
     });
-  });
+  }));
 
   it("says when stale content was last current, however it is stale", () => {
     const stale = { stale: true, freshAt: "2000-01-01T10:00:00.000Z" };
@@ -105,15 +106,15 @@ describe("conversationView", () => {
     });
   });
 
-  it.each([
+  it("replaces the notice of a <row> wait with one that leads to the terminal (every row)", () => eachRow([
     ["pending", "Waiting for your answer", "Answer it in the terminal.", true],
     ["possible", "The agent may be waiting for you", "MI cannot confirm it. Check the terminal.", false],
-  ] as const)("replaces the notice of a %s wait with one that leads to the terminal", (wait, title, detail, warn) => {
+  ] as const, (wait, title, detail, warn) => {
     expect(conversationView(loaded, () => "10:00", wait)).toEqual({
       thread: true,
       notice: { title, detail, terminal: true, focusTerminal: true, ...(warn && { warn }) },
     });
-  });
+  }));
 
   it("keeps Retry of the notice the wait replaces", () => {
     expect(conversationView({ ...loaded, error: failed }, () => "10:00", "pending").notice).toMatchObject({ retry: true });
@@ -130,15 +131,15 @@ describe("sending", () => {
     expect(canCompose(nothing)).toBe(false);
   });
 
-  it.each([
+  it("is off while <row> (every row)", () => eachRow([
     ["the content is stale", { stale: true }, undefined],
     ["the socket is down", { connection: "reconnecting" }, undefined],
     ["a turn is running", { status: "running" }, undefined],
     ["the state is not known", { status: "unknown" }, undefined],
     ["a request may be waiting", {}, "possible"],
-  ] as const)("is off while %s", (_name, over, wait) => {
+  ] as const, (_name, over, wait) => {
     expect(sendBlocked({ ...loaded, ...over }, wait)).toEqual(expect.any(String));
-  });
+  }));
 
   it("is on with an idle agent, no wait and live content", () => {
     expect(sendBlocked(loaded, undefined)).toBeUndefined();
@@ -163,13 +164,13 @@ describe("sending", () => {
   });
 
   // Never "not sent" unless the server said so: sending again would type it twice.
-  it.each([
+  it("says to check the terminal after <row> (every row)", () => eachRow([
     ["an uncertain receipt", receipt("uncertain", { code: "paste-failed", message: "Check.", retryable: false })],
     ["no answer at all", undefined],
     ["an answer that is not a receipt", { error: "Payload too large" }],
-  ])("says to check the terminal after %s", (_name, answer) => {
+  ], (_name, answer) => {
     expect(sendResult(answer)).toMatchObject({ sent: false, title: "It may have been sent" });
-  });
+  }));
 
   it("calls a stop confirmed only when the server says so", () => {
     expect(stopResult(receipt("confirmed"))).toBeUndefined();
@@ -201,7 +202,7 @@ describe("sendsOnEnter", () => {
     expect(sendsOnEnter(press(), false)).toBe(true);
   });
 
-  it.each([
+  it("is not with <row> (every row)", () => eachRow([
     ["Shift", { shiftKey: true }],
     ["Ctrl", { ctrlKey: true }],
     ["Cmd", { metaKey: true }],
@@ -209,9 +210,9 @@ describe("sendsOnEnter", () => {
     ["an IME composition", { isComposing: true }],
     ["the Enter that ends a composition in Safari", { keyCode: 229 }],
     ["another key", { key: "a" }],
-  ])("is not with %s", (_name, over) => {
+  ], (_name, over) => {
     expect(sendsOnEnter(press(over), false)).toBe(false);
-  });
+  }));
 
   it("is never on a touch screen, where Send sends", () => {
     expect(sendsOnEnter(press(), true)).toBe(false);

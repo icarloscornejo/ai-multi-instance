@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildLoaderInvocation, buildReadyChannelName, buildShellOnlyReadyCommand, wrapWithFreshFallback } from "./launch";
 import type { InstanceRecord } from "./types";
@@ -63,8 +66,16 @@ describe("wrapWithFreshFallback", () => {
   });
 
   it("does not fall back when a failing command ran for longer than the window", () => {
-    expect(run(wrapWithFreshFallback("sleep 4; false", "echo fresh")).trim()).toBe("");
-  }, 15_000);
+    // A `date` that reports 100 s, then 110 s: the command "ran" 10 s without sleeping.
+    const shim = mkdtempSync(path.join(os.tmpdir(), "ai-mi-launch-date-"));
+    writeFileSync(path.join(shim, "date"), '#!/bin/sh\nif [ -f "$0.called" ]; then echo 110; else touch "$0.called"; echo 100; fi\n', { mode: 0o755 });
+    try {
+      const script = wrapWithFreshFallback("false", "echo fresh");
+      expect(execFileSync("sh", ["-c", script], { encoding: "utf8", env: { ...process.env, PATH: `${shim}:${process.env.PATH}` } }).trim()).toBe("");
+    } finally {
+      rmSync(shim, { recursive: true, force: true });
+    }
+  });
 
   it("runs nothing at all when a cd in front of the grouped wrapper fails", () => {
     expect(run(`cd -- /no/such/dir/for/this/test 2>/dev/null && { ${wrapWithFreshFallback("echo resume", "echo fresh")}; }; true`).trim()).toBe("");

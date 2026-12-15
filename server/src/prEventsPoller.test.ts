@@ -784,7 +784,7 @@ describe("deliverSweep", () => {
   it("pastes once when two ticks overlap", async () => {
     const h = ready();
     h.paste.mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => setImmediate(resolve));
       return { submitted: true };
     });
 

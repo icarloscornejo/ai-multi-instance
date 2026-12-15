@@ -16,9 +16,9 @@ describe("prEventsStatusDot", () => {
 const STATUSES = ["ok", "off", "paused", "no-token", "no-pr", "unsupported", "error"] as const;
 
 describe("prEventsStatusLabel", () => {
-  it.each(STATUSES)("gives %s a non-empty label", (status) => {
+  it("gives <row> a non-empty label (every row)", () => eachRow(STATUSES, (status) => {
     expect(prEventsStatusLabel(status).label.trim()).not.toBe("");
-  });
+  }));
 
   it("gives every status a different label", () => {
     const labels: string[] = STATUSES.map((status) => prEventsStatusLabel(status).label);
@@ -71,6 +71,7 @@ import {
   prEventsHeading as headingFor,
   prEventsStatusLabel as statusLabelFor,
 } from "./prEvents";
+import { eachRow } from "../../test-support/eachRow";
 
 describe("provider aware wording", () => {
   const host = "gitlab.example.com";

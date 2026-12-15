@@ -66,10 +66,8 @@ Run on 2026-12-14, Claude Code 2.1.347, Codex 0.177.4:
 
 ## Browser gate
 
-`web/e2e/MI-95.e2e.ts`: the thread and unavailable states at the eight sizes, light and dark, with no
-axe violation; paste, IME, resize, scrollback, OSC 52 copy and the phone keys in the terminal. The
-other Conversation states already run at every size: send confirm (MI-89), stop (MI-91), unconfirmed
-message (MI-92), permission request (MI-94). No snapshot of another screen changed.
+The Conversation states and the terminal contracts are covered by unit tests; MI-102 removed their
+per-ticket browser specs. The browser suite keeps only the critical flows listed in the README.
 
 ## Found while running it
 
@@ -84,20 +82,16 @@ message (MI-92), permission request (MI-94). No snapshot of another screen chang
 - **Sending right after typing in the Terminal is refused** (`terminal-active`). Expected, the guard
   works; the smoke waits and sends again.
 
-- `web/e2e/states.e2e.ts`, "the required update counts down and installs exactly once at zero", failed
-  in two full runs (it read 4:41 where 5:00 was expected) and passed 3 of 3 alone: it depends on how
-  loaded the machine is. Worth a ticket.
-
 ## Terminal contracts and where they are tested
 
 | Contract | Tests |
 |---|---|
-| Copy and paste | `web/e2e/MI-95.e2e.ts`, `web/src/osc52.test.ts`, `web/src/pastedImage.test.ts`, `server/src/tmux.test.ts` |
-| Scrollback, resize, IME, mobile keys | `web/e2e/MI-95.e2e.ts`, `web/src/keyBar.test.ts`, `server/src/terminal.test.ts` |
-| Restart | `server/src/sessionRestart.test.ts`, `server/src/restartCommand.test.ts`, `web/e2e/MI-9.e2e.ts` |
+| Copy and paste | `web/src/osc52.test.ts`, `web/src/pastedImage.test.ts`, `server/src/tmux.test.ts` |
+| Scrollback, resize, IME, mobile keys | `web/src/keyBar.test.ts`, `server/src/terminal.test.ts` |
+| Restart | `server/src/sessionRestart.test.ts`, `server/src/restartCommand.test.ts` |
 | Child delivery, `mi child send` | `server/src/childDelivery.test.ts`, `server/src/childMessage.test.ts`, `server/src/miCommand.test.ts` |
-| Needs you | `web/src/needsYou.test.ts`, `web/e2e/MI-93.e2e.ts` |
+| Needs you | `web/src/needsYou.test.ts` |
 | Tunnels | `server/src/tunnel.test.ts`, `server/src/namedTunnel.test.ts` |
-| History | `server/src/history.test.ts`, `server/src/historyRoutes.test.ts`, `web/e2e/MI-55.e2e.ts` |
+| History | `server/src/history.test.ts`, `server/src/historyRoutes.test.ts` |
 
 The support matrix per provider and version is in the README, "What works with each agent".

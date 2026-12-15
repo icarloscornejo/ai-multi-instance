@@ -3,18 +3,19 @@ import { describe, expect, it } from "vitest";
 import { ConnectionLostScreen } from "./ConnectionLostScreen";
 import { EmptyState } from "./EmptyState";
 import { ServerErrorScreen } from "./ServerErrorScreen";
+import { eachRow } from "../../../test-support/eachRow";
 
 describe("retry screens", () => {
-  it.each([
+  it("<row> shows the V4 glyph, copy and Retry now (every row)", () => eachRow([
     ["connection lost", <ConnectionLostScreen />, "↻", "The connection to the local server was lost. Your sessions are unaffected."],
     ["server error", <ServerErrorScreen />, "!", "The local server could not load your instances."],
-  ])("%s shows the V4 glyph, copy and Retry now", (_name, screen, glyph, copy) => {
+  ], (_name, screen, glyph, copy) => {
     const markup: string = renderToStaticMarkup(screen);
     expect(markup).toContain(`>${glyph}</div>`);
     expect(markup).toContain(`${copy} Retrying automatically…`);
     expect(markup).toContain(">Retry now</button>");
     expect(markup).not.toContain("text-diff-removed");
-  });
+  }));
 });
 
 describe("EmptyState", () => {

@@ -8,6 +8,7 @@ import { conversationCounters } from "./conversationCounters";
 import { eventsOfRecord, HISTORY_PARSERS } from "./conversationHistory";
 import { addEvent, toItems, type ConversationItem } from "./conversationReducer";
 import type { TranscriptRecord } from "./transcriptReader";
+import { eachRow } from "../../test-support/eachRow";
 
 const FIXTURES: string = path.resolve(import.meta.dirname, "fixtures");
 const KEY = "conversation-1";
@@ -119,7 +120,7 @@ describe("codex tool calls", () => {
     ]);
   });
 
-  it.each([
+  it("given the output <row> then the status is <row> (every row)", () => eachRow([
     ["Script completed\nWall time 0.1 seconds", "success"],
     ["Script failed\n", "error"],
     ["Exit code: 0\n", "success"],
@@ -128,9 +129,9 @@ describe("codex tool calls", () => {
     ['{"output":"done","metadata":{"exit_code":3}}', "error"],
     ["Script running with cell ID 4", "unknown"],
     ["anything else", "unknown"],
-  ])("given the output %j then the status is %s", (text, status) => {
+  ], (text, status) => {
     expect(resultOf([call("a"), output("a", text)]).status).toBe(status);
-  });
+  }));
 
   // The script says it completed, and the failed command names no call: it gets its own row.
   it("given a command that failed inside a completed script then it shows as its own error row", () => {
@@ -181,7 +182,7 @@ describe("codex contract invariants", () => {
     readdirSync(path.join(FIXTURES, directory)).map((name) => `${directory}/${name}`)
   );
 
-  it.each(files)("given %s then every event passes the contract with stable unique ids", (name) => {
+  it("given <row> then every event passes the contract with stable unique ids (every row)", () => eachRow(files, (name) => {
     const input = fixture(name);
     const events = parse(input);
     expect(events.length).toBeGreaterThan(0);
@@ -192,7 +193,7 @@ describe("codex contract invariants", () => {
     expect([...input].reverse().map((record) => parse([record])).reverse().flat()).toEqual(events);
     // The history serves them all but the statuses, which come from the runtime.
     expect(served(input)).toEqual(events.filter((event) => event.kind !== "status"));
-  });
+  }));
 
   it("given record types it does not know then they are ignored", () => {
     const unknown = [
@@ -215,10 +216,10 @@ describe("codex contract invariants", () => {
     for (const event of events) expect(parseConversationEvent(event).ok).toBe(true);
   });
 
-  it.each(["codex/rollout-manual.jsonl", "codex/rollout-resume.jsonl"])("given the redacted sample %s then it holds nothing private", (name) => {
+  it("given the redacted sample <row> then it holds nothing private (every row)", () => eachRow(["codex/rollout-manual.jsonl", "codex/rollout-resume.jsonl"], (name) => {
     const text: string = readFileSync(path.join(FIXTURES, name), "utf8");
     expect(text).not.toMatch(/\/(Users|home|private)\/|\/var\/folders\/|[\w.+-]+@[\w-]+\.\w+|[A-Za-z0-9+/=_-]{64,}/);
     expect(text).not.toContain(userInfo().username);
     for (const [, date] of text.matchAll(/"(\d{4}-\d{2}-\d{2})T/g)) expect(date).toBe("2000-01-01");
-  });
+  }));
 });

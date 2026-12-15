@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { parseConversationEvent } from "../../../server/src/conversationContract";
 import type { ConversationEvent } from "../types";
 import { Thread, keyTurns, toTurns } from "./ConversationThread";
+import { eachRow } from "../../../test-support/eachRow";
 
 let serial = 0;
 // Through the contract's validator, as they arrive from the server.
@@ -29,11 +30,11 @@ const count = (html: string, part: string): number => html.split(part).length - 
 const rows = (html: string): string[] => html.match(/<details.*?<\/details>/gs) ?? [];
 
 describe("a question in the history", () => {
-  it.each(["question", "approval"])("is read-only: %s", (kind) => {
+  it("is read-only: <row> (every row)", () => eachRow(["question", "approval"], (kind) => {
     const html = render([event({ kind, requestId: "r1", prompt: "Which one?", summary: "Which one?", options: [{ id: "1", label: "Red" }] })]);
     expect(html).toContain("Which one?");
     expect(html).not.toMatch(/<(button|input|select|textarea)/);
-  });
+  }));
 });
 
 // What each provider's transcript looks like once normalized: only the values differ.
@@ -65,7 +66,7 @@ const PROVIDERS = [
 ];
 
 describe("Thread", () => {
-  it.each(PROVIDERS)("tells user, agent, tool and error apart for $agent", ({ agent, events }) => {
+  it("tells user, agent, tool and error apart for $agent (every row)", () => eachRow(PROVIDERS, ({ agent, events }) => {
     const html: string = render(events, agent);
     expect(count(html, '<article aria-label="You"')).toBe(1);
     expect(count(html, `<article aria-label="${agent}"`)).toBe(1);
@@ -78,7 +79,7 @@ describe("Thread", () => {
     expect(failed).toContain("Failed");
     expect(html).toContain(">Error<");
     expect(html).toContain("The request was rejected.");
-  });
+  }));
 
   it("shows no status word while a tool runs, and an orphan result as its own row", () => {
     const running: string = render([call("a", "Read")]);
@@ -165,15 +166,15 @@ describe("tool rows", () => {
   const DIFF = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n keep\n-- old flag\n+new flag\n+more";
   const numbered = (size: number, prefix = "line"): string => Array.from({ length: size }, (_, index) => `${prefix} ${index + 1}.`).join("\n");
 
-  it.each([
+  it("labels a <row> call (every row)", () => eachRow([
     ["read", "Read"],
     ["search", "Search"],
     ["edit", "Edit"],
     ["command", "Command"],
     ["unknown", "mcp_thing"],
-  ])("labels a %s call", (tool, label) => {
+  ], (tool, label) => {
     expect(open([call("a", "mcp_thing", { tool })])).toContain(`>${label}<`);
-  });
+  }));
 
   it("shows the exit code only when the source gives one", () => {
     expect(open([call("a", "Bash"), outcome({ status: "error", exitCode: 2 })])).toContain(">exit 2<");
@@ -238,14 +239,11 @@ describe("tool rows", () => {
     expect(row).not.toMatch(/\+\d|−\d|Copy diff/);
   });
 
-  it.each([{ binary: true, diff: "raw bytes here" }, { diff: "Binary files a/x.png and b/x.png differ" }, { diff: "raw\u0000bytes here" }])(
-    "shows a notice instead of binary content",
-    (change) => {
+  it("shows a notice instead of binary content (every row)", () => eachRow([{ binary: true, diff: "raw bytes here" }, { diff: "Binary files a/x.png and b/x.png differ" }, { diff: "raw\u0000bytes here" }], (change) => {
       const row: string = changed(change);
       expect(row).toContain("Binary file, not shown");
       expect(row).not.toMatch(/bytes here|differ|Copy diff/);
-    },
-  );
+    }));
 
   it("shares one diff budget between the files of a row", () => {
     const changes = ["a", "b"].map((name) => ({ path: `${name}.ts`, change: "add", diff: numbered(300, `+${name}`) }));

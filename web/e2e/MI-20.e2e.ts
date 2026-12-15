@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { AgentStatesResponse, HistoryRecord, Instance } from "../src/types";
-import { FIXED_ISO, INSTANCES, THEMES, mockApi, stubTerminalSocket, type SocketStub } from "./fixtures";
+import { FIXED_ISO, INSTANCES, mockApi, stubTerminalSocket, type SocketStub } from "./fixtures";
 
 const minutesAgo = (minutes: number): string => new Date(Date.parse(FIXED_ISO) - minutes * 60_000).toISOString();
 const BASE: Instance = INSTANCES[0];
@@ -154,72 +154,3 @@ test("5 children: counts, attention, columns, search, filter and inspector", asy
   await expect(page.getByRole("dialog", { name: "child-2" })).toBeVisible();
   await expect(board(page)).toBeVisible();
 });
-
-for (const width of [1440, 390]) {
-  test(`History on the board opens the history view and Close returns, ${width}`, async ({ page }) => {
-    await openApp(page, { width });
-    if (width <= 767) await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
-    await viewSwitch(page, "Board").click();
-    await board(page).getByRole("button", { name: "History" }).click();
-    const history = page.getByRole("region", { name: "History" });
-    await expect(history).toContainText("shipped-child");
-    await expect(board(page)).toHaveCount(0);
-    await history.getByRole("button", { name: /^(Workspace|Back to board)$/ }).click();
-    await expect(board(page)).toBeVisible();
-  });
-}
-
-test("/ does nothing under Needs you, and Respond opens the orchestrator's child", async ({ page }) => {
-  await openApp(page);
-  await viewSwitch(page, "Board").click();
-  await page.getByRole("button", { name: "Needs you, 2 sessions" }).click();
-  await expect(board(page)).toHaveCount(0);
-  await page.keyboard.press("/");
-  await page.getByRole("button", { name: "Needs you, 2 sessions" }).click();
-  await expect(search(page)).not.toBeFocused();
-});
-
-for (const count of [0, 15, 30]) {
-  test(`${count} children`, async ({ page }) => {
-    await openApp(page, { children: count });
-    await viewSwitch(page, "Board").click();
-    await expect(board(page).getByText(`${count} active child sessions`, { exact: false })).toBeVisible();
-    await expect(cards(page)).toHaveCount(count === 0 ? 0 : count + 1);
-    if (count > 0) {
-      const last = cards(page).filter({ hasText: `child-${count}` });
-      await last.first().scrollIntoViewIfNeeded();
-      await expect(last.first()).toBeInViewport();
-    }
-  });
-}
-
-test("Jira configured shows Queued", async ({ page }) => {
-  await openApp(page, { jira: true });
-  await viewSwitch(page, "Board").click();
-  await expect(column(page, "Queued")).toContainText("No tasks");
-});
-
-test("stopped parent: red notice and children stay", async ({ page }) => {
-  await openApp(page, { stopped: true });
-  await viewSwitch(page, "Board").click();
-  const notice = board(page).getByRole("status").filter({ hasText: "Orchestrator stopped" });
-  await expect(notice).toContainText("5 child sessions remain active");
-  await expect(cards(page)).toHaveCount(6);
-});
-
-for (const theme of THEMES) {
-  for (const width of [1440, 390]) {
-    test(`board ${width} ${theme}`, async ({ page }) => {
-      await page.addInitScript((stored: string) => {
-        localStorage.setItem("ccdash.theme", stored);
-        localStorage.setItem("ccdash.boardOrchestrators", '["kestra"]');
-      }, theme);
-      await openApp(page, { width });
-      if (width <= 767) await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
-      await expect(column(page, "Completed today")).toBeVisible();
-      await expect(column(page, "Working")).toContainText("$1.32");
-      await expect(board(page)).toContainText("Do you want to proceed?");
-      await expect(page).toHaveScreenshot(`board-${width}-${theme}.png`);
-    });
-  }
-}

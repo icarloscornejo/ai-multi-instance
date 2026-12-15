@@ -19,6 +19,7 @@ import {
   type RestartResult,
 } from "./sessionRestart";
 import type { InstanceRecord } from "./types";
+import { eachRow, eachRowAsync } from "../../test-support/eachRow";
 
 // ---------------------------------------------------------------------------------------------
 // A fake world: one tmux session with an original pane and an active split of another cwd, a
@@ -385,15 +386,15 @@ describe("restartClaudeSession: refusing to restart", () => {
     expect(h.nothingSent()).toBe(true);
   });
 
-  it.each([
+  it("given_state_<row>_when_restart_requested_then_refused_and_no_keys_sent (every row)", async () => await eachRowAsync([
     ["working", workingState("working"), "busy"],
     ["waiting", workingState("waiting"), "busy"],
     ["missing", null, "no-state"],
     ["recorded for another pid", { ...workingState("working"), state: "idle", paneJobPid: 999 } as ParsedAgentStateFile, "no-state"],
-  ] as const)("given_state_%s_when_restart_requested_then_refused_and_no_keys_sent", async (_name, state, code) => {
+  ] as const, async (_name, state, code) => {
     const { h } = await refused({ state }, code);
     expect(h.nothingSent()).toBe(true);
-  });
+  }));
 
   it("given_a_busy_screen_with_an_idle_state_when_restart_requested_then_refused_and_no_keys_sent", async () => {
     const preScreen = screen("default", { above: ["● Reading files", "✻ Pondering… (12s · esc to interrupt)"] });
@@ -625,10 +626,10 @@ describe("restartClaudeSession: session id precedence", () => {
     expect(h.noRelaunch()).toBe(true);
   });
 
-  it.each(["short", "--evil-flag-xx", "has space in id"])("given_the_invalid_state_file_id_%s_when_resolving_then_it_is_ignored", async (badId) => {
+  it("given_the_invalid_state_file_id_<row>_when_resolving_then_it_is_ignored (every row)", async () => await eachRowAsync(["short", "--evil-flag-xx", "has space in id"], async (badId) => {
     const { result } = await succeeds({ stateSessionId: badId, snapshotId: SNAPSHOT_ID });
     expect(result.sessionId).toBe(SNAPSHOT_ID);
-  });
+  }));
 });
 
 describe("restartClaudeSession: command sources and the exit hint", () => {
@@ -997,18 +998,18 @@ describe("restartClaudeSession: the command never leaks", () => {
     expect(h.logs.every((line) => line.length < 200)).toBe(true);
   });
 
-  it.each([
+  it("given_a_tmux_or_ps_error_carrying_argv_from_<row>_then_no_error_log_or_result_repeats_it (every row)", async () => await eachRowAsync([
     ["set-environment", { failSetEnvironment: secretError() }],
     ["the loader text", { failLoaderText: secretError() }],
     ["the loader enter", { failLoaderEnter: secretError() }],
     ["the environment read", { deps: { readAgentEnvironment: async () => Promise.reject(secretError()) } }],
     ["the screen capture", { deps: { capturePane: async () => Promise.reject(secretError()) } }],
     ["the process probe", { deps: { probePane: async () => Promise.reject(secretError()) } }],
-  ] as [string, World][])("given_a_tmux_or_ps_error_carrying_argv_from_%s_then_no_error_log_or_result_repeats_it", async (_name, world) => {
+  ] as [string, World][], async (_name, world) => {
     const { h, result, error } = await outcome(world);
 
     expectNoToken(h, result, error);
-  });
+  }));
 });
 
 describe("restartClaudeSession: sessions with no conversation yet", () => {
@@ -1244,7 +1245,8 @@ describe("handleRestartRequest and restartErrorStatus", () => {
       waitEnded = true;
       return finished;
     });
-    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+    // A few turns of the event loop: the 5 ms poll has had its chance and must not have ended.
+    for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
     expect(waitEnded).toBe(false);
 
     finishRestart(okResult);
@@ -1294,7 +1296,7 @@ describe("handleRestartRequest and restartErrorStatus", () => {
     expect(response.status).toBe(200);
   });
 
-  it.each([
+  it("maps the error code <row> to status <row> (every row)", () => eachRow([
     ["not-found", 404],
     ["busy", 409],
     ["input-not-empty", 409],
@@ -1308,9 +1310,9 @@ describe("handleRestartRequest and restartErrorStatus", () => {
     ["exit-timeout", 502],
     ["relaunch-timeout", 502],
     ["relaunch-failed", 502],
-  ] as [RestartErrorCode, number][])("maps the error code %s to status %i", (code, status) => {
+  ] as [RestartErrorCode, number][], (code, status) => {
     expect(restartErrorStatus(code)).toBe(status);
-  });
+  }));
 
   it("builds a RestartError that carries its code and extras", () => {
     const error = new RestartError("missing", "nothing to relaunch", { missing: ["command", "sessionId"], relaunchSent: false });
@@ -1369,18 +1371,21 @@ describe("restartClaudeSession: a stopped orchestrator", () => {
   });
 
   it("relaunches a codex orchestrator and verifies it as codex", async () => {
-    await succeeds(stopped({ provider: "codex", instance: { ...BOSS, provider: "codex" } }));
+    const { h, result } = await succeeds(stopped({ provider: "codex", instance: { ...BOSS, provider: "codex" } }));
+
+    expect(result.ok).toBe(true);
+    expect(h.nothingSent()).toBe(false);
   });
 
-  it.each([
+  it("refuses <row> and sends nothing (every row)", async () => await eachRowAsync([
     ["a booting session", { deps: { isReady: () => false } }, "busy"],
     ["another command in the foreground", { deps: { probePane: async () => ({ kind: "none", shellOwnsForeground: false }) as PaneAgent } }, "busy"],
     ["a client typing", { clientActivity: 1 }, "client-active"],
-  ] as const)("refuses %s and sends nothing", async (_name, world, code) => {
+  ] as const, async (_name, world, code) => {
     const { h } = await refused(stopped(world as World), code);
 
     expect(h.nothingSent()).toBe(true);
-  });
+  }));
 
   it("refuses when the pane changes before the lock", async () => {
     let probes = 0;

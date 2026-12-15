@@ -6,6 +6,7 @@ import type { IdentityResolution } from "./conversationIdentity";
 import { createReceiptStore, type SendReceipt } from "./conversationReceipts";
 import { createConversationSender, type ConversationSenderDeps } from "./conversationSend";
 import type { InstanceRecord } from "./types";
+import { eachRowAsync } from "../../test-support/eachRow";
 
 const INSTANCE = { id: "inst", provider: "claude", tmuxSession: "ccdash-stop" } as InstanceRecord;
 const TURN = "2026-12-14T09:59:00Z";
@@ -85,15 +86,15 @@ describe("stopping the running turn", () => {
     expect(paste).not.toHaveBeenCalled();
   });
 
-  it.each([
+  it("reads a running turn from <row> (every row)", async () => await eachRowAsync([
     ["the spinner line above the box", screen(["✻ Beaming… (5s · esc to interrupt)"])],
     ["a footer cut by a narrow pane", screen(["⏺ Working"], "  ⏸ manual mode on · 1 shell · esc to i…")],
     ["an older interrupt above the new prompt", screen(["∷ Interrupted · What should Claude do instead?", "❯ again", "✻ Beaming… (1s · esc to interrupt)"])],
-  ])("reads a running turn from %s", async (_name, before) => {
+  ], async (_name, before) => {
     const { sender, pressKey } = setup({}, { before });
     expect(outcome(await sender.stop(INSTANCE, request()))).toEqual(["confirmed", undefined]);
     expect(pressKey).toHaveBeenCalledTimes(1);
-  });
+  }));
 
   it("confirms a stop made while a tool was running", async () => {
     const after = screen(["  ⎿  $ python3 -c 'import time; time.sleep(45)'", "  ⎿  Interrupted · What should Claude do instead?"]);
@@ -101,7 +102,7 @@ describe("stopping the running turn", () => {
     expect(outcome(await sender.stop(INSTANCE, request()))).toEqual(["confirmed", undefined]);
   });
 
-  it.each<[string, Partial<ConversationSenderDeps>, Record<string, unknown>, string]>([
+  it("types nothing with <row> (every row)", async () => await eachRowAsync([
     ["a body without a turn", {}, { turnStartedAt: undefined }, "invalid-payload"],
     ["a restart under way", { isRestarting: () => true }, {}, "stop-not-running"],
     ["an unresolved session", { resolve: async () => ({ status: "no-agent" }) as IdentityResolution }, {}, "stop-not-running"],
@@ -122,11 +123,11 @@ describe("stopping the running turn", () => {
     ["a screen that is not the input box", { capture: async () => "$ esc to interrupt" }, {}, "stop-not-running"],
     ["a turn already interrupted in the terminal", { capture: async () => screen(["∷ Interrupted · What should Claude do instead?"], "  esc to interrupt") }, {}, "stop-not-running"],
     ["a check that throws", { capture: async () => Promise.reject(new Error("tmux")) }, {}, "internal"],
-  ])("types nothing with %s", async (_name, changes, body, code) => {
+  ], async (_name, changes, body, code) => {
     const { sender, pressKey } = setup(changes);
     expect(outcome(await sender.stop(INSTANCE, request(body)))).toEqual(["failed", code]);
     expect(pressKey).not.toHaveBeenCalled();
-  });
+  }));
 
   it("presses once for two clicks at the same time and for a later one", async () => {
     const { sender, pressKey } = setup({}, { after: BUSY });
@@ -140,14 +141,14 @@ describe("stopping the running turn", () => {
     expect(pressKey).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
+  it("is unconfirmed when <row> (every row)", async () => await eachRowAsync([
     ["the hint goes away without the CLI saying it was interrupted", screen(["⏺ Done"])],
     ["the answer only quotes the interrupt line further up", screen(["⏺ It printed Interrupted · What should Claude do", "one", "two"])],
     ["the turn goes on", BUSY],
-  ])("is unconfirmed when %s", async (_name, after) => {
+  ], async (_name, after) => {
     const { sender } = setup({}, { after });
     expect(outcome(await sender.stop(INSTANCE, request()))).toEqual(["uncertain", "stop-unconfirmed"]);
-  });
+  }));
 
   it("is uncertain when the key could not be sent, and does not try again", async () => {
     const pressKey = vi.fn<ConversationSenderDeps["pressKey"]>(async () => Promise.reject(new Error("tmux")));
