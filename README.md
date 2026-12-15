@@ -117,6 +117,23 @@ printf '{"password":"%s"}' "$PASSWORD" |
 
 then add `-b mi.cookies` to the command above, and delete `mi.cookies` after.
 
+### What works with each agent
+
+What counts is the agent running in the pane, so a custom command that starts
+Claude Code gets its column, and a plain shell shows "no agent".
+
+| In the Conversation tab | Claude Code | Codex | Cursor Agent and others |
+|---|---|---|---|
+| Read the conversation | yes | yes, but not with 0.177.4 (below) | no, use the Terminal |
+| Send a message and stop the turn | 2.1.346 or later, off by default | no | no |
+| Attach images and run slash commands | 2.1.347 or later, needs sending on | no | no |
+| Answer permissions and questions | 2.1.346 or later, off by default, sessions started after MI had it | no | no |
+
+Reading has no version check. The versions it was tried on are in the
+[transcript inventory](docs/mi-3.0/transcript-inventory.md). Codex 0.177.4
+writes its session from a background daemon, and the tab says MI cannot tell
+which transcript belongs to the session: use the Terminal.
+
 ### Answering permissions and questions from the Conversation tab
 
 Off by default. Turn it on with the same command and
@@ -138,7 +155,7 @@ says the agent is waiting.
 
 Off by default. Turn it on with the same command and
 `{"providers":{"claude":{"write":true}}}`. It works for Claude Code 2.1.346 or
-later; Codex and Cursor stay read only.
+later; Codex stays read only.
 
 MI types the message into the agent's own pane, only while the agent is idle,
 and you confirm each send: it cannot see whether the terminal holds a draft or
