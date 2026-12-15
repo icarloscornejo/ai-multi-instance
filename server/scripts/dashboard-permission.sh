@@ -47,7 +47,7 @@ printf '%s' "$input" | jq -c \
   --argjson createdAt "$created_at" \
   --argjson expiresAt "$expires_at" \
   '{requestId: $requestId, instanceId: $instanceId, sessionId: .session_id, paneJobPid: $paneJobPid,
-    hookPid: $hookPid, createdAt: $createdAt, expiresAt: $expiresAt, toolName: .tool_name,
+    hookPid: $hookPid, createdAt: $createdAt, expiresAt: $expiresAt, cwd: .cwd, toolName: .tool_name,
     toolInput: .tool_input, suggestions: .permission_suggestions}' > "$base.request.tmp" \
   && mv "$base.request.tmp" "$base.request.json" || exit 0
 

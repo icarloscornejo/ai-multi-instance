@@ -124,7 +124,8 @@ Off by default. Turn it on with the same command and
 sessions started (or restarted) after MI had this. While Claude waits, the tab
 shows the request the terminal is showing: allow once or deny, the "allow for
 this session" options Claude itself suggests (with a confirmation), or the
-answers to its questions. The terminal dialog stays usable all along, and
+answers to its questions. A request answered elsewhere, or out of time, stays
+on screen as closed until you dismiss it. The terminal dialog stays usable all along, and
 nothing is ever approved by a timeout or a disconnect: after 5 minutes only the
 terminal can answer.
 

@@ -42,6 +42,7 @@ afterEach(async () => {
 const PAYLOAD = {
   hook_event_name: "PermissionRequest",
   session_id: "sess-1",
+  cwd: "/work/repo",
   tool_name: "Bash",
   tool_input: { command: "npm test" },
   permission_suggestions: [{ type: "addDirectories", directories: ["/tmp/x"], destination: "session" }],
@@ -93,6 +94,7 @@ describe("permission hook", () => {
       toolName: "Bash",
       toolInput: { command: "npm test" },
       suggestions: PAYLOAD.permission_suggestions,
+      cwd: "/work/repo",
     });
     expect(request.requestId).toMatch(/^[0-9a-f]{32}$/);
     expect((request.expiresAt as number) - (request.createdAt as number)).toBe(20);

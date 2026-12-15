@@ -4,7 +4,7 @@ import { conversationOutbox, useOutbox, type Outgoing } from "../conversationOut
 import { conversationStore, sensitiveActionsAllowed, useConversation, type ConversationState } from "../conversationStore";
 import { canCompose, clockTime, conversationView, type ConversationNotice } from "../conversationView";
 import { ConversationComposer, SendRefusal, type Refusal } from "./ConversationComposer";
-import { ConversationRequest, usePendingRequest } from "./ConversationRequest";
+import { CLOSED_TITLE, ClosedRequest, ConversationRequest, usePendingRequest } from "./ConversationRequest";
 import { useThreadScroll } from "../hooks/useThreadScroll";
 import type { ConversationIdentity, WaitEvidence } from "../types";
 import { Thread } from "./ConversationThread";
@@ -142,18 +142,26 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
   const { sent } = useOutbox(conversationKey);
   // Before paint, so a message and the event that replaces it are never both on screen.
   useLayoutEffect(() => conversationOutbox.reconcile(conversationKey, state.events), [conversationKey, state.events, sent]);
-  const answerable: boolean = state.capabilities?.approvals.support === "supported" && wait !== undefined;
-  const found = usePendingRequest(instanceId, answerable);
+  const pending = usePendingRequest(instanceId, state.capabilities?.approvals.support === "supported", wait !== undefined);
   // Never one of the conversation that was here before.
-  const request = found?.conversationKey === state.identity?.conversationKey ? found : undefined;
+  const card = pending.card?.request.conversationKey === state.identity?.conversationKey ? pending.card : undefined;
+  // Only an open card stands for the wait: behind a closed one the notice comes back.
+  const request = card?.phase === "pending" || card?.phase === "sent" ? card.request : undefined;
+  const closed = card?.phase === "resolved" || card?.phase === "expired" ? { request: card.request, phase: card.phase } : undefined;
   const view = conversationView(state, clockTime, request === undefined ? wait : undefined, sent.length > 0);
   const { thread } = view;
   // The card says it better than the wait or read-only notice, and has its own Open Terminal. One
   // about the connection stays.
   const notice = request === undefined || state.stale || view.notice?.retry ? view.notice : undefined;
   // With its instance: the panel is not remounted for another one.
-  const [refused, setRefused] = useState<{ instanceId: string; result: Refusal }>();
-  const refusal: Refusal | undefined = refused?.instanceId === instanceId ? refused.result : undefined;
+  const [refused, setRefused] = useState<{ instanceId: string; result: Refusal; requestId?: string }>();
+  // A refused answer says nothing more once its card has ended.
+  const ended: boolean = closed !== undefined && refused?.requestId === closed.request.requestId;
+  // Dropped, not only hidden: it would be back once the card is dismissed.
+  useEffect(() => {
+    if (ended) setRefused(undefined);
+  }, [ended]);
+  const refusal: Refusal | undefined = refused?.instanceId === instanceId && !ended ? refused.result : undefined;
   const { scroller, content, atEnd, onScroll, toEnd, follow } = useThreadScroll(instanceId, state.generation, () => {
     if (!state.pageFailed) void store.loadOlder();
   });
@@ -207,11 +215,34 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
           key={request.requestId}
           instanceId={instanceId}
           request={request}
+          sent={card?.phase === "sent"}
           disabled={!sensitiveActionsAllowed(state)}
           onOpenTerminal={onOpenTerminal}
-          onResult={(result) => setRefused(result && { instanceId, result })}
+          onSend={() => {
+            setRefused(undefined);
+            pending.sending();
+          }}
+          onResult={(outcome, result) => {
+            pending.answered(request.requestId, outcome);
+            setRefused(result && { instanceId, result, requestId: request.requestId });
+          }}
         />
       )}
+      {closed !== undefined && (
+        <ClosedRequest
+          key={closed.request.requestId}
+          {...closed}
+          onOpenTerminal={onOpenTerminal}
+          onDismiss={(button) => {
+            keepFocus(button, "tabpanel");
+            pending.dismiss();
+          }}
+        />
+      )}
+      {/* The card changes without the person doing anything: say so. */}
+      <p aria-live="polite" className="sr-only">
+        {closed && `Request: ${CLOSED_TITLE[closed.phase]}`}
+      </p>
       <SendRefusal refusal={refusal} onOpenTerminal={onOpenTerminal} />
       {canCompose(state) && (
         <ConversationComposer

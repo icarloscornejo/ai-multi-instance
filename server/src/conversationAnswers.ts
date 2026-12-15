@@ -78,6 +78,7 @@ interface StoredRequest {
   hookPid: number;
   createdAt: number;
   expiresAt: number;
+  cwd?: unknown;
   toolName: string;
   toolInput: Record<string, unknown>;
   suggestions?: unknown;
@@ -112,15 +113,13 @@ function questionsOf({ toolName, toolInput }: StoredRequest): RequestQuestion[] 
   const questions: RequestQuestion[] = [];
   for (const entry of list) {
     if (!isObject(entry) || typeof entry.question !== "string" || !Array.isArray(entry.options)) return [];
-    questions.push({
-      question: entry.question,
-      header: text(entry.header),
-      multiSelect: entry.multiSelect === true,
-      options: entry.options.filter(isObject).map((option) => ({
-        label: text(option.label),
-        ...(typeof option.description === "string" && { description: option.description }),
-      })),
-    });
+    const options = entry.options.filter(isObject).map((option) => ({
+      label: text(option.label),
+      ...(typeof option.description === "string" && { description: option.description }),
+    }));
+    // A choice that cannot be read cannot be made from the page.
+    if (options.length === 0 || options.some(({ label }) => label === "")) return [];
+    questions.push({ question: entry.question, header: text(entry.header), multiSelect: entry.multiSelect === true, options });
   }
   return questions;
 }
@@ -180,12 +179,13 @@ const detailOf = ({ toolName, toolInput }: StoredRequest): string =>
     ? toolInput.command
     : JSON.stringify(toolInput, null, 2);
 
-function viewOf(request: StoredRequest, conversationKey: string): PendingRequest {
+function viewOf(request: StoredRequest, conversationKey: string, folder: string): PendingRequest {
   const questions: RequestQuestion[] | undefined = questionsOf(request);
   const base = {
     requestId: request.requestId,
     conversationKey,
     toolName: request.toolName,
+    cwd: text(request.cwd) || folder,
     expiresAt: new Date(request.expiresAt * 1000).toISOString(),
   };
   if (questions !== undefined) return { ...base, kind: "question", detail: "", allowable: false, always: [], questions };
@@ -219,7 +219,8 @@ function answersOf(questions: RequestQuestion[], answers: unknown): Record<strin
 // What the hook prints for this choice, or null for a choice this request does not offer.
 function decisionOf(request: StoredRequest, choice: unknown): object | null {
   if (!isObject(choice)) return null;
-  const view: PendingRequest = viewOf(request, "");
+  // Only what the request offers matters here, not where it says it is.
+  const view: PendingRequest = viewOf(request, "", "");
   if (view.kind === "question") {
     const answers = choice.type === "answers" ? answersOf(view.questions ?? [], choice.answers) : null;
     return answers && { behavior: "allow", updatedInput: { ...request.toolInput, answers } };
@@ -302,7 +303,7 @@ export function createConversationAnswers(deps: ConversationAnswersDeps = defaul
   return {
     async list(instance: InstanceRecord): Promise<PendingRequest[]> {
       const found = await live(instance);
-      return found === undefined ? [] : [viewOf(found.request, found.conversationKey)];
+      return found === undefined ? [] : [viewOf(found.request, found.conversationKey, instance.locationPath)];
     },
 
     // `instance` is undefined when the route found none. Never throws.

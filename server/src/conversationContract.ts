@@ -265,6 +265,8 @@ export interface PendingRequest {
   allowable: boolean;
   always: { index: number; effect: string }[];
   questions?: RequestQuestion[];
+  // The folder the agent asks from.
+  cwd: string;
   expiresAt: string;
 }
 

@@ -8,7 +8,7 @@ import { conversationFlags } from "./conversationFlags";
 import type { IdentityResolution } from "./conversationIdentity";
 import type { InstanceRecord } from "./types";
 
-const INSTANCE = { id: "deadbeef", provider: "claude", tmuxSession: "ccdash-deadbeef" } as InstanceRecord;
+const INSTANCE = { id: "deadbeef", provider: "claude", tmuxSession: "ccdash-deadbeef", locationPath: "/work/instance" } as InstanceRecord;
 const NOW = 1_800_000_000_000;
 const NOW_SECONDS = NOW / 1000;
 
@@ -108,6 +108,7 @@ describe("the live request", () => {
         detail: "npm test",
         allowable: true,
         always: [],
+        cwd: "/work/instance",
         expiresAt: new Date((NOW_SECONDS + 100) * 1000).toISOString(),
       },
     ]);
@@ -236,6 +237,24 @@ describe("the live request", () => {
     });
     expect(await outcome(subject, body(requestId, ALLOW))).toEqual(["failed", "no-request"]);
     expect(await fs.readdir(directory)).toEqual([]);
+  });
+
+  it.each<[string, unknown, string]>([
+    ["the folder Claude runs it in", "/work/repo/web", "/work/repo/web"],
+    ["the instance's folder when the hook sent none", null, "/work/instance"],
+  ])("says where it applies: %s", async (_name, cwd, shown) => {
+    await publish({ cwd });
+    expect((await answers().list(INSTANCE))[0].cwd).toBe(shown);
+  });
+
+  it.each<[string, object[]]>([
+    ["no options", []],
+    ["an option with no label", [{ description: "?" }]],
+  ])("is nothing for a question with %s", async (_name, options) => {
+    const question = "Which one?";
+    await publish({ toolName: "AskUserQuestion", toolInput: { questions: [{ question, options }] } });
+    screen = dialog(question);
+    expect(await answers().list(INSTANCE)).toEqual([]);
   });
 
   it("does not allow what is too long to be read in full", async () => {

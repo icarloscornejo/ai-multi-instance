@@ -34,7 +34,7 @@ const snapshot = (instanceId: string): string =>
     after: { conversationKey: `k-${instanceId}`, epoch: "p1", seq: 1 },
   });
 
-const base = { requestId: "a".repeat(32), conversationKey: "k-e2e-1", expiresAt: FIXED_ISO };
+const base = { requestId: "a".repeat(32), conversationKey: "k-e2e-1", expiresAt: FIXED_ISO, cwd: "/Users/dev/code/api-gateway" };
 
 const PERMISSION = {
   ...base,

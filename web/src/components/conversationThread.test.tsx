@@ -28,6 +28,14 @@ const render = (events: ConversationEvent[], agent = "Claude"): string => render
 const count = (html: string, part: string): number => html.split(part).length - 1;
 const rows = (html: string): string[] => html.match(/<details.*?<\/details>/gs) ?? [];
 
+describe("a question in the history", () => {
+  it.each(["question", "approval"])("is read-only: %s", (kind) => {
+    const html = render([event({ kind, requestId: "r1", prompt: "Which one?", summary: "Which one?", options: [{ id: "1", label: "Red" }] })]);
+    expect(html).toContain("Which one?");
+    expect(html).not.toMatch(/<(button|input|select|textarea)/);
+  });
+});
+
 // What each provider's transcript looks like once normalized: only the values differ.
 const PROVIDERS = [
   {
