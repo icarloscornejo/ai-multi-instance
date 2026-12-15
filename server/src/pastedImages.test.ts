@@ -114,7 +114,7 @@ describe("resolvePastedImage", () => {
     await fs.symlink(savedPath, path.join(directory, link));
 
     expect(await resolvePastedImage(name, directory)).toBe(savedPath);
-    for (const refused of [`../${path.basename(directory)}/${name}`, savedPath, link, name.replace(/^./, "f"), "a.png"]) {
+    for (const refused of [`../${path.basename(directory)}/${name}`, savedPath, link, name.replace(/^./, (first) => (first === "f" ? "e" : "f")), "a.png"]) {
       expect(await resolvePastedImage(refused, directory)).toBeUndefined();
     }
   });
