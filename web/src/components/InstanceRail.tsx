@@ -551,7 +551,7 @@ export function InstanceRail({
     setEditingInstanceId(null);
   };
 
-  const { groups, normal } = groupInstances(instances);
+  const { groups, conductors, normal } = groupInstances(instances);
   const normalIds: string[] = normal.map((instance) => instance.id);
   const [collapsedIds, setCollapsedIds] = useState<string[]>(getHostCollapsedOrchestrators);
 
@@ -674,6 +674,34 @@ export function InstanceRail({
     );
   });
 
+  // A conductor (drvr) has no session of its own: its name is a header over what it started.
+  const conductorRows = conductors.map(({ name, children }) => (
+    <Fragment key={`conductor:${name}`}>
+      <div className="flex h-[30px] w-full shrink-0 items-center gap-[8px] px-[9px] text-[13px] text-txt-bright">
+        <span className="min-w-0 flex-1 truncate font-[650]">{name}</span>
+        <span title={`${children.length} child sessions`} className="shrink-0 text-[11px] font-[650] tabular-nums text-txt-secondary">
+          {children.length}
+        </span>
+      </div>
+      {sortByWaiting(children, agentStates).map((child) => (
+        <GroupRow
+          key={child.id}
+          {...groupRowProps(child)}
+          isChild
+          name={child.tag?.label ?? child.label}
+          fullName={renameTitle(child.tag === undefined ? child.label : `${child.tag.label} · ${child.label}`)}
+          trailing={
+            <>
+              {prBadge(child)}
+              <RailStatus kind={agentStates[child.id]} isChild />
+            </>
+          }
+          closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}
+        />
+      ))}
+    </Fragment>
+  ));
+
   return (
     <aside
       ref={asideRef}
@@ -723,10 +751,11 @@ export function InstanceRail({
             Workspace
           </button>
         )}
-        {groups.length > 0 && (
+        {(groups.length > 0 || conductors.length > 0) && (
           <>
             <RailLabel>Orchestrators</RailLabel>
             {orchestratorRows}
+            {conductorRows}
           </>
         )}
         <RailLabel>Instances</RailLabel>

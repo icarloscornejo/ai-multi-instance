@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isAgentReady } from "./agentReadiness";
 import { parseAgentStateFile, probePaneAgent, readAgentStateFile, resolveAgentStates } from "./agentState";
+import { isConductorParent, withConductorParents } from "./orchestrator";
 import { isRestartInProgress } from "./sessionRestart";
 import { withSessionLock } from "./sessionLock";
 import { loadState } from "./store";
@@ -195,7 +196,8 @@ async function pasteIfIdle(child: InstanceRecord, parent: InstanceRecord, text: 
       }
       return { pastedAtMs };
     });
-  return parent.tmuxSession === child.tmuxSession ? attempt() : withSessionLock(parent.tmuxSession, attempt);
+  // A conductor has no session of its own to lock.
+  return isConductorParent(parent) || parent.tmuxSession === child.tmuxSession ? attempt() : withSessionLock(parent.tmuxSession, attempt);
 }
 
 // Everything due for one child: settle old messages, then at most one paste.
@@ -253,7 +255,8 @@ export async function deliverQueuedMessages(): Promise<void> {
   if (!mayHaveQueued) return;
   try {
     const records: ChildMessageRecord[] = await transact((all) => ({ result: all, save: false }));
-    const instances: InstanceRecord[] = (await loadState()).instances;
+    // The stand-ins of conductors are parents too: without them every message would be dropped.
+    const instances: InstanceRecord[] = withConductorParents(await loadState());
     const childIds = new Set(records.filter((record) => record.status === "queued").map((record) => record.childId));
     await Promise.all(
       [...childIds].map(async (childId) => {

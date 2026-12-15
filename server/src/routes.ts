@@ -33,8 +33,11 @@ import {
   parseOrchestratorConfig,
   publicInstance,
   conductorGate,
+  findParent,
+  isConductorParent,
   requireOrchestratorToken,
   reserveChildSlot,
+  withConductorParents,
   singleFlightClose,
   type CloseAnswer,
   type CloseResult,
@@ -44,7 +47,7 @@ import { DEFAULT_RETENTION_DAYS, historyStore, localCutoff, parseLocalDay, RESUL
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
 import { pathExists } from "./paths";
 import { PASTED_IMAGE_DIRECTORY, PASTED_IMAGE_EXTENSIONS, savePastedImage, sniffImageType } from "./pastedImages";
-import { loadState, updateState } from "./store";
+import { CONDUCTOR_NAME_PATTERN, loadState, updateState } from "./store";
 import { capturePane, getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, signalChannel } from "./tmux";
 import { conversationTail } from "./restartCommand";
 import { conversationCounters } from "./conversationCounters";
@@ -93,6 +96,7 @@ import { clientAddressOf, isLocalRequest, isLocalRequestHost } from "./requestHo
 import { applyUpdate, checkForUpdate, getUpdateStatus, resetToRemote } from "./updater";
 import type {
   BranchAction,
+  ConductorToken,
   CreateInstancePayload,
   DashboardState,
   InstanceRecord,
@@ -824,7 +828,7 @@ apiRouter.post(
 );
 
 // Only requests that passed a token check (locals.orchestrator) skip the password.
-apiRouter.use(["/orchestrator/children", "/orchestrator/locations", "/orchestrator/conductor-token"], requireOrchestratorToken);
+apiRouter.use(["/orchestrator/children", "/orchestrator/locations"], requireOrchestratorToken);
 apiRouter.use((request: Request, response: Response, next: NextFunction): void => {
   if (response.locals.orchestrator !== undefined) {
     next();
@@ -1008,7 +1012,7 @@ apiRouter.post(
     const caller = response.locals.orchestrator as InstanceRecord;
     const added: boolean | null = await updateState<boolean | null>(async (draft) => {
       // The orchestrator can be deleted while the folder is being checked.
-      if (!draft.instances.some((instance) => instance.id === caller.id)) return { result: null };
+      if (findParent(draft, caller.id) === undefined) return { result: null };
       if (draft.config.locations.includes(location)) return { result: false };
       draft.config.locations.push(location);
       return { result: true, nextState: draft };
@@ -1322,8 +1326,12 @@ apiRouter.get(
       request.query.fresh === "1" ? (instance) => probePaneAgent(instance, { bypassCache: true }) : probePaneAgent;
     // A conductor sees its children only. The parent goes in too: a child's needSince reads its config.
     const caller = response.locals.orchestrator as InstanceRecord | undefined;
+    // Conductor stand-ins go in too (they have no state file, so nothing is probed for them): a
+    // child's stalled state reads its parent's config.
     const instances: InstanceRecord[] =
-      caller === undefined ? state.instances : state.instances.filter((instance) => instance.id === caller.id || instance.parentId === caller.id);
+      caller === undefined
+        ? withConductorParents(state)
+        : [caller, ...state.instances.filter((instance) => instance.id !== caller.id && instance.parentId === caller.id)];
     const states = await resolveAgentStates(instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent, ...childLooks });
     if (caller !== undefined) delete states[caller.id];
     response.json(states);
@@ -1582,8 +1590,9 @@ apiRouter.post(
     // pass the cap. Released after the instance is saved, or in the finally below.
     let releaseSlot: () => void = () => undefined;
     if (child !== undefined) {
-      const latest: InstanceRecord[] = (await loadState()).instances;
-      const parent: InstanceRecord | undefined = latest.find((candidate) => candidate.id === child.parentId && candidate.orchestrator !== undefined);
+      const latestState: DashboardState = await loadState();
+      const latest: InstanceRecord[] = latestState.instances;
+      const parent: InstanceRecord | undefined = findParent(latestState, child.parentId);
       if (parent === undefined) {
         response.status(404).json({ error: "The orchestrator no longer exists." });
         return;
@@ -1803,13 +1812,10 @@ apiRouter.post(
                   );
                 }
                 // The orchestrator may have been deleted while this child was starting.
-                if (
-                  instance.parentId !== undefined &&
-                  !draft.instances.some((existing) => existing.id === instance.parentId && existing.orchestrator !== undefined)
-                ) {
+                if (instance.parentId !== undefined && findParent(draft, instance.parentId) === undefined) {
                   throw new InstanceCommitConflictError("The orchestrator no longer exists");
                 }
-                createdRetentionDays = retentionDaysFor(instance, draft.instances.find((existing) => existing.id === instance.parentId));
+                createdRetentionDays = retentionDaysFor(instance, findParent(draft, instance.parentId));
                 draft.instances.push(instance);
                 return { result: undefined, nextState: draft };
               });
@@ -1850,7 +1856,7 @@ apiRouter.post(
       // Queued before the caller learns the id, so nothing it sends can get ahead of this one.
       if (child?.message !== undefined) {
         try {
-          const parent = (await loadState()).instances.find((candidate) => candidate.id === child.parentId);
+          const parent = findParent(await loadState(), child.parentId);
           if (parent === undefined) throw new Error("The orchestrator no longer exists");
           await enqueueChildMessage(instance, parent, child.message);
         } catch (error) {
@@ -2111,7 +2117,7 @@ apiRouter.post(
         const state: DashboardState = await loadState();
         const restarted = state.instances.find((candidate) => candidate.id === request.params.id);
         if (restarted !== undefined) {
-          safeLog({ type: "restarted", sessionId: restarted.id, label: restarted.label, retentionDays: retentionDaysFor(restarted, state.instances.find((candidate) => candidate.id === restarted.parentId)) });
+          safeLog({ type: "restarted", sessionId: restarted.id, label: restarted.label, retentionDays: retentionDaysFor(restarted, findParent(state, restarted.parentId)) });
         }
       } catch (error) {
         console.error("[server] could not log activity:", (error as Error).message);
@@ -2395,7 +2401,7 @@ async function closeInstance(instanceId: string, requireParentId?: string, resul
         return { result: { removedByThisRequest: false, shared: false } };
       }
       // Read from this draft, not from before the lock: a rename or the parent's deletion may have won the race.
-      const parent: InstanceRecord | undefined = draft.instances.find((candidate) => candidate.id === current.parentId);
+      const parent: InstanceRecord | undefined = findParent(draft, current.parentId);
       const detachedChildren: ClosedFacts["detachedChildren"] = [];
       draft.instances = draft.instances.filter((candidate) => candidate.id !== instanceId);
       // The children of a deleted orchestrator become normal instances in the same save: a
@@ -2643,7 +2649,7 @@ apiRouter.post(
       const closeChild = (): Promise<CloseOutcome> => closeInstance(childId, parent.id, result);
       const child = (await loadState()).instances.find((candidate) => candidate.id === childId);
       const outcome: CloseOutcome =
-        child === undefined || child.tmuxSession === parent.tmuxSession ? await closeChild() : await withSessionLock(parent.tmuxSession, closeChild);
+        child === undefined || isConductorParent(parent) || child.tmuxSession === parent.tmuxSession ? await closeChild() : await withSessionLock(parent.tmuxSession, closeChild);
       if (outcome.kind === "not-found") return { status: 404, body: { error: "Child not found." } };
       if (outcome.kind === "kill-failed") return { status: 409, body: { error: outcome.error } };
       return {
@@ -2682,7 +2688,7 @@ apiRouter.post(
         const current = draft.instances.find(isChild);
         if (current === undefined) return { result: null };
         // Label and retention are read here, before the link goes: a rename may have won the race.
-        const entry: NewActivity = { type: "detached", sessionId: childId, label: current.label, retentionDays: retentionDaysFor(current, draft.instances.find((candidate) => candidate.id === current.parentId)) };
+        const entry: NewActivity = { type: "detached", sessionId: childId, label: current.label, retentionDays: retentionDaysFor(current, findParent(draft, current.parentId)) };
         delete current.parentId;
         return { result: entry, nextState: draft };
       })
@@ -2696,47 +2702,62 @@ apiRouter.post(
   })
 );
 
-// ---- Conductor token (orchestrator token only: conductorGate refuses a conductor token here) --
+// ---- Conductor tokens: the password session only (a token of any kind never opens these) ------
 
-// Writes the caller's conductor hash (undefined removes it). Null when the orchestrator was
-// deleted meanwhile, otherwise whether there was a token before.
-function setConductorHash(callerId: string, conductorTokenHash: string | undefined): Promise<boolean | null> {
-  return updateState<boolean | null>(async (draft) => {
-    const caller = draft.instances.find((instance) => instance.id === callerId);
-    if (caller === undefined) return { result: null };
-    const hadToken: boolean = caller.conductorTokenHash !== undefined;
-    if (conductorTokenHash === undefined) delete caller.conductorTokenHash;
-    else caller.conductorTokenHash = conductorTokenHash;
-    return { result: hadToken, nextState: draft };
-  });
-}
+const conductorTokenGuards = [refuseToken, requireLocalHost];
+
+apiRouter.get(
+  "/conductor-tokens",
+  ...conductorTokenGuards,
+  wrapAsync(async (_request, response) => {
+    // Never the hash.
+    response.json(((await loadState()).conductors ?? []).map(({ name, createdAt }) => ({ name, createdAt })));
+  })
+);
 
 apiRouter.post(
-  "/orchestrator/conductor-token",
+  "/conductor-tokens",
+  ...conductorTokenGuards,
   wrapAsync(async (request, response) => {
-    if (bodyObject(request)?.scope !== "conductor") {
-      response.status(400).json({ error: 'Send {"scope": "conductor"}.' });
+    const name: unknown = bodyObject(request)?.name;
+    if (typeof name !== "string" || !CONDUCTOR_NAME_PATTERN.test(name)) {
+      response.status(400).json({ error: "Send a name of 1 to 40 letters, digits, dots, dashes or underscores." });
       return;
     }
     // The only time the token exists outside its holder: never log this answer.
     const { token, tokenHash } = createOrchestratorToken();
-    if ((await setConductorHash((response.locals.orchestrator as InstanceRecord).id, tokenHash)) === null) {
-      response.status(401).json({ error: "Invalid orchestrator token." });
+    const created: boolean = await updateState<boolean>(async (draft) => {
+      const conductors: ConductorToken[] = draft.conductors ?? [];
+      if (conductors.some((entry) => entry.name === name)) return { result: false };
+      draft.conductors = [...conductors, { name, hash: tokenHash, createdAt: new Date().toISOString() }];
+      return { result: true, nextState: draft };
+    });
+    if (!created) {
+      response.status(409).json({ error: `A conductor token named ${name} already exists. Revoke it first.` });
       return;
     }
-    response.set("Cache-Control", "no-store").json({ token, scope: "conductor" });
+    response.status(201).set("Cache-Control", "no-store").json({ name, token });
   })
 );
 
+// Revoking stops the token for good, so a hash an instance still holds for it goes too. Children
+// keep their parentId: a later token with the same name takes them over (rotation).
 apiRouter.delete(
-  "/orchestrator/conductor-token",
-  wrapAsync(async (_request, response) => {
-    const revoked: boolean | null = await setConductorHash((response.locals.orchestrator as InstanceRecord).id, undefined);
-    if (revoked === null) {
-      response.status(401).json({ error: "Invalid orchestrator token." });
-      return;
-    }
-    response.json({ revoked });
+  "/conductor-tokens/:name",
+  ...conductorTokenGuards,
+  wrapAsync(async (request, response) => {
+    const revoked: boolean = await updateState<boolean>(async (draft) => {
+      const entry: ConductorToken | undefined = draft.conductors?.find((candidate) => candidate.name === request.params.name);
+      if (entry === undefined) return { result: false };
+      draft.conductors = (draft.conductors ?? []).filter((candidate) => candidate !== entry);
+      for (const instance of draft.instances) {
+        if (instance.tokenHash === entry.hash) delete instance.tokenHash;
+        if (instance.conductorTokenHash === entry.hash) delete instance.conductorTokenHash;
+      }
+      return { result: true, nextState: draft };
+    });
+    if (revoked) response.json({ revoked });
+    else response.status(404).json({ error: "Conductor token not found." });
   })
 );
 

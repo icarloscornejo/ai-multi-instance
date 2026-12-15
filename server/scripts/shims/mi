@@ -26,11 +26,15 @@ const GROUPS = {
     messages: { ...BOOLEAN_JSON },
   },
   location: { add: { ...BOOLEAN_JSON } },
-  token: { create: { scope: { type: "string" }, ...BOOLEAN_JSON }, revoke: { ...BOOLEAN_JSON } },
+  // Typed as `mi conductor token <verb>`; it is the dashboard owner's, so it logs in with the password.
+  "conductor-token": { create: { ...BOOLEAN_JSON }, list: { ...BOOLEAN_JSON }, revoke: { ...BOOLEAN_JSON } },
 };
 const DEFAULT_URL = "http://127.0.0.1:3001/api";
 // What the positional arguments of a subcommand are; the rest take none.
-const POSITIONALS = { close: ["child id"], detach: ["child id"], add: ["folder path"], send: ["child id", "text"], messages: ["child id"] };
+const POSITIONALS = {
+  close: ["child id"], detach: ["child id"], add: ["folder path"], send: ["child id", "text"], messages: ["child id"],
+  "conductor-token create": ["name"], "conductor-token revoke": ["name"],
+};
 
 const USAGE = `Usage:
   mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>]
@@ -42,8 +46,9 @@ const USAGE = `Usage:
   mi child send <id> <text> [--json]
   mi child messages <id> [--json]
   mi location add <path> [--json]
-  mi token create --scope conductor [--json]
-  mi token revoke [--json]
+  mi conductor token create <name> [--json]
+  mi conductor token list [--json]
+  mi conductor token revoke <name> [--json]
 
   <path>     existing folder with a git repository, added to MI's locations
   --branch   new branch for the child (made from --base, default main); also its name
@@ -54,9 +59,10 @@ const USAGE = `Usage:
              execs it; the flags MI adds (--model, --effort, ...) are passed to it
   --model, --effort  model and reasoning effort the agent starts with
   send       queues a message, typed into the child's agent when it is idle; put -- before a\n             text that starts with a dash\n  --text     result of the work, 1 to ${MAX_RESULT_TEXT} characters
-  token      a narrower token for a process outside this terminal; shown once, creating
-             again replaces it
-Needs MI_TOKEN (set in an orchestrator's terminal) or MI_CONDUCTOR_TOKEN. MI_URL defaults to
+  conductor token  a token for a process outside MI (drvr), kept by MI under its name with no instance
+             behind it; shown once. These commands are the dashboard owner's: set MI_PASSWORD (not
+             needed when MI has no password) and never use a bearer token
+Child and location commands need MI_TOKEN (set in an orchestrator's terminal) or MI_CONDUCTOR_TOKEN. MI_URL defaults to
 ${DEFAULT_URL}.${process.env.MI_GUIDE ? `\nGuide for agents: ${process.env.MI_GUIDE}` : ""}`;
 
 const NO_CONFIRMATION = "no confirmation from MI that the child was created. Do not retry blindly: run `mi child list` first.";
@@ -79,7 +85,7 @@ function requireHttpUrl(name, value) {
 }
 
 function parseCommand(argv) {
-  const [group, subcommand, ...rest] = argv;
+  const [group, subcommand, ...rest] = argv[0] === "conductor" && argv[1] === "token" ? ["conductor-token", ...argv.slice(2)] : argv;
   const options = Object.hasOwn(GROUPS, group ?? "") && Object.hasOwn(GROUPS[group], subcommand ?? "") ? GROUPS[group][subcommand] : undefined;
   if (options === undefined) {
     throw new UsageError(group === undefined ? "Missing command, try mi --help." : "Unknown command, try mi --help.");
@@ -90,7 +96,7 @@ function parseCommand(argv) {
   } catch (error) {
     throw new UsageError(error.message);
   }
-  const positionals = POSITIONALS[subcommand] ?? [];
+  const positionals = POSITIONALS[`${group} ${subcommand}`] ?? POSITIONALS[subcommand] ?? [];
   if (parsed.positionals.length !== positionals.length) {
     const wanted = positionals.length === 1 ? `exactly one ${positionals[0]}` : `a ${positionals.join(" and a ")}`;
     throw new UsageError(positionals.length === 0 ? `${subcommand} takes no positional arguments.` : `${subcommand} takes ${wanted}.`);
@@ -158,18 +164,27 @@ function describeFailure(status, rawBody) {
   return detail || fallback;
 }
 
-async function request(connection, method, route, body, { timeoutHint, stream = false } = {}) {
+// An admin connection is the dashboard owner's: the password session cookie and never a bearer
+// token, on the plain API paths. Any other lives under /orchestrator with the token.
+async function request(connection, method, route, body, { timeoutHint, stream = false, raw = false } = {}) {
   try {
-    // Every command lives under /orchestrator.
-    const response = await fetch(`${connection.url}/orchestrator${route}`, {
+    const response = await fetch(`${connection.url}${connection.admin ? "" : "/orchestrator"}${route}`, {
       method,
-      headers: { Authorization: `Bearer ${connection.token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      headers: {
+        ...(connection.admin ? (connection.cookie === undefined ? {} : { Cookie: connection.cookie }) : { Authorization: `Bearer ${connection.token}` }),
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       // A create can wait on a slow git fetch and the server ends its stream, so it has no timeout.
       signal: stream ? undefined : AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!response.ok) throw new RuntimeError(describeFailure(response.status, await response.text()));
-    return stream ? response : await response.json();
+    if (!response.ok) {
+      const rawBody = await response.text();
+      throw new RuntimeError(
+        connection.admin && response.status === 401 ? "not authorized: set MI_PASSWORD to the dashboard password." : describeFailure(response.status, rawBody)
+      );
+    }
+    return stream || raw ? response : await response.json();
   } catch (error) {
     if (error instanceof RuntimeError) throw error;
     if (error instanceof SyntaxError) throw new RuntimeError("MI answered with something that is not JSON. Is MI_URL the API address?");
@@ -234,6 +249,29 @@ function messageTable(messages) {
   ));
 }
 
+// The owner's commands: log in with MI_PASSWORD when there is one (a dashboard with no password
+// needs none) and send the session cookie, never a token.
+async function runConductorToken(url, verb, name, print) {
+  const connection = { url, admin: true };
+  const password = process.env.MI_PASSWORD;
+  if (password) {
+    const login = await request(connection, "POST", "/auth/login", { password }, { raw: true });
+    const cookie = login.headers.getSetCookie().map((entry) => entry.split(";")[0]).join("; ");
+    if (cookie !== "") connection.cookie = cookie;
+  }
+  if (verb === "create") {
+    const answer = await request(connection, "POST", "/conductor-tokens", { name });
+    // Only the token, so it can be redirected into a private file.
+    print(answer, answer.token);
+  } else if (verb === "list") {
+    const entries = await request(connection, "GET", "/conductor-tokens");
+    print(entries, entries.length === 0 ? "no conductor tokens" : table([["NAME", "CREATED"]].concat(entries.map((entry) => [entry.name, entry.createdAt]))));
+  } else {
+    const answer = await request(connection, "DELETE", `/conductor-tokens/${encodeURIComponent(name)}`);
+    print(answer, "revoked");
+  }
+}
+
 async function run(argv) {
   // A help word is only help when it is not the value of another flag (--message -h).
   const takesValue = new Set(Object.values(GROUPS).flatMap((group) => Object.values(group)).flatMap((options) => Object.keys(options).filter((name) => options[name].type === "string").map((name) => `--${name}`)));
@@ -245,30 +283,26 @@ async function run(argv) {
   }
   const { group, subcommand, flags, id, text } = parseCommand(argv);
   const command = `${group} ${subcommand}`;
-  if (command === "token create" && flags.scope !== "conductor") throw new UsageError("token create needs --scope conductor.");
   const body =
     command === "child create" ? buildCreateBody(flags)
     : command === "child close" ? buildCloseBody(flags)
     : command === "location add" ? buildLocationBody(id)
-    : command === "token create" ? { scope: flags.scope }
     : command === "child send" ? (requireText("<text>", text), { text })
     : undefined;
   const url = (process.env.MI_URL || DEFAULT_URL).replace(/\/+$/, "");
+  const print = (value, humanLine) => console.log(flags.json ? JSON.stringify(value) : humanLine);
+
+  if (group === "conductor-token") {
+    await runConductorToken(url, subcommand, id, print);
+    return;
+  }
   const token = process.env.MI_TOKEN || process.env.MI_CONDUCTOR_TOKEN;
   if (!token) {
     throw new RuntimeError(`MI_TOKEN or MI_CONDUCTOR_TOKEN not set. Run mi inside an orchestrator's terminal.${process.env.MI_GUIDE ? ` Guide: ${process.env.MI_GUIDE}` : ""}`);
   }
   const connection = { url, token };
-  const print = (value, humanLine) => console.log(flags.json ? JSON.stringify(value) : humanLine);
 
-  if (command === "token create") {
-    const answer = await request(connection, "POST", "/conductor-token", body);
-    // Only the token, so it can be redirected into a private file.
-    print(answer, answer.token);
-  } else if (command === "token revoke") {
-    const answer = await request(connection, "DELETE", "/conductor-token");
-    print(answer, answer.revoked ? "revoked" : "no conductor token");
-  } else if (subcommand === "add") {
+  if (subcommand === "add") {
     const answer = await request(connection, "POST", "/locations", body, { timeoutHint: "Running it again is safe." });
     print(answer, `${answer.added ? "added" : "already configured"} ${answer.location}`);
   } else if (subcommand === "create") {

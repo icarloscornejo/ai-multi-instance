@@ -67,7 +67,7 @@ const BARS: Record<Need["kind"], string> = {
 };
 
 function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) => void }) {
-  const { instance, parent, kind, since } = need;
+  const { instance, parent, parentName, kind, since } = need;
   const { data, lines } = useRowData(instance.id, kind);
   const reason: string = needReason(kind, data, lines);
   const staleSince: string | null | undefined = data?.snapshot && data.stale ? data.updatedAt : undefined;
@@ -82,7 +82,7 @@ function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) =>
         <div className="flex flex-wrap items-center gap-[9px]">
           <strong className="text-txt-bright">{instance.tag?.label ?? instance.label}</strong>
           <StatusLabel kind={kind} showDot />
-          <span className="text-[12px] text-txt-secondary">{parent?.label ?? "Standalone"}</span>
+          <span className="text-[12px] text-txt-secondary">{parent?.label ?? parentName ?? "Standalone"}</span>
         </div>
         {reason !== "" && <p className="mt-[5px] leading-[1.45] text-txt-primary [overflow-wrap:anywhere]">{reason}</p>}
         {staleSince && (

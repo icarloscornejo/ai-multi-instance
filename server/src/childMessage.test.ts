@@ -8,7 +8,10 @@ const world = vi.hoisted(() => ({
   instances: [] as unknown[],
   agent: { state: "working", updatedAt: "2026-01-01T00:00:00Z" },
 }));
-vi.mock("./store", () => ({ loadState: vi.fn(async () => ({ instances: world.instances }) as unknown as DashboardState) }));
+vi.mock("./store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./store")>()),
+  loadState: vi.fn(async () => ({ instances: world.instances }) as unknown as DashboardState),
+}));
 vi.mock("./tmux", () => ({
   getOriginalPaneId: vi.fn(async () => "%1"),
   pasteToSession: vi.fn(),

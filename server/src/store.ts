@@ -3,7 +3,7 @@ import path from "node:path";
 import { isAgentProvider } from "./providers";
 import { conversationFlags } from "./conversationFlags";
 import { isValidTokenEnvName, normalizeGitlabHostKey } from "./prEventsGitlab";
-import type { AgentProvider, DashboardState, InstanceRecord, OrchestratorConfig } from "./types";
+import type { AgentProvider, ConductorToken, DashboardState, InstanceRecord, OrchestratorConfig } from "./types";
 
 const dataDirectory: string = path.resolve(import.meta.dirname, "../../data");
 // Exported for tests only, so store.test.ts can seed/inspect the exact paths this module
@@ -61,11 +61,43 @@ function sanitizeGitlabTokenEnv(value: unknown): Record<string, string> | undefi
   return Object.fromEntries(validEntries);
 }
 
+export const CONDUCTOR_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+// A conductor's children carry parentId "conductor:<name>"; no instance has that id.
+export const CONDUCTOR_PARENT_PREFIX = "conductor:";
+
+export function isConductorParentId(id: string): boolean {
+  return id.startsWith(CONDUCTOR_PARENT_PREFIX) && CONDUCTOR_NAME_PATTERN.test(id.slice(CONDUCTOR_PARENT_PREFIX.length));
+}
+
 let cachedState: DashboardState | null = null;
 let saveQueue: Promise<void> = Promise.resolve();
 
 function emptyState(): DashboardState {
-  return { schemaVersion: 3, config: { locations: [], enabledProviders: ALL_PROVIDERS }, instances: [], sessionsByKey: {} };
+  return { schemaVersion: 3, config: { locations: [], enabledProviders: ALL_PROVIDERS }, instances: [], conductors: [], sessionsByKey: {} };
+}
+
+// The upgrade copy: every hash an instance holds becomes a conductor entry with the same hash, so
+// the tokens already handed out keep working with no change on the holder's side. Names are made
+// from the instance label and kept unique.
+function conductorsFromInstances(instances: InstanceRecord[]): ConductorToken[] {
+  const entries: ConductorToken[] = [];
+  const uniqueName = (label: string): string => {
+    const base: string = label.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 30) || "orchestrator";
+    const taken = (name: string): boolean => entries.some((entry) => entry.name === name);
+    if (!taken(base)) return base;
+    for (let attempt = 1; ; attempt += 1) {
+      const candidate: string = attempt === 1 ? `${base}-token` : `${base}-token-${attempt}`;
+      if (!taken(candidate)) return candidate;
+    }
+  };
+  for (const instance of instances) {
+    if (instance.orchestrator === undefined) continue;
+    for (const hash of [instance.conductorTokenHash, instance.tokenHash]) {
+      if (hash === undefined || hash === "" || entries.some((entry) => entry.hash === hash)) continue;
+      entries.push({ name: uniqueName(instance.label), hash, createdAt: instance.createdAt, instanceId: instance.id });
+    }
+  }
+  return entries;
 }
 
 // Previous formats: worktrees per branch -> fixed slots -> plain folder locations
@@ -90,6 +122,7 @@ interface LegacyDashboardState {
     }
   >;
   sessionsByKey?: Record<string, string>;
+  conductors?: unknown;
 }
 
 // The old state referenced worktrees per branch, then fixed git slots; locations are
@@ -104,6 +137,20 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
   const gitlabTokenEnv: Record<string, string> | undefined = sanitizeGitlabTokenEnv(rawState.config.gitlabTokenEnv);
   const rawVersion: unknown = rawState.schemaVersion;
   const isKnownVersion: boolean = rawVersion === undefined || rawVersion === 1 || rawVersion === 2 || rawVersion === 3;
+  const instances = rawState.instances.map((instance) => {
+    const { worktreePath, slotPath, branch, command, ...rest } = instance;
+    // Every pre-v3 instance is a normal one, even if a rolled-back server re-stamped a v3
+    // file as v2 and kept its orchestration fields.
+    if (rawVersion !== 3) {
+      for (const key of ORCHESTRATION_KEYS) delete rest[key];
+    }
+    return {
+      ...rest,
+      locationPath: instance.locationPath ?? slotPath ?? worktreePath ?? "",
+      provider: instance.provider ?? "claude",
+      command: command ?? "claude",
+    } as unknown as DashboardState["instances"][number];
+  });
   return {
     // Any other version (a newer server's file, a garbled value) is left as is so validation
     // rejects it and recovery kicks in, instead of silently rewriting it as v3.
@@ -114,20 +161,9 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
       ...(gitlabTokenEnv !== undefined ? { gitlabTokenEnv } : {}),
       ...(rawState.config.conversation !== undefined ? { conversation: conversationFlags(rawState.config.conversation) } : {}),
     },
-    instances: rawState.instances.map((instance) => {
-      const { worktreePath, slotPath, branch, command, ...rest } = instance;
-      // Every pre-v3 instance is a normal one, even if a rolled-back server re-stamped a v3
-      // file as v2 and kept its orchestration fields.
-      if (rawVersion !== 3) {
-        for (const key of ORCHESTRATION_KEYS) delete rest[key];
-      }
-      return {
-        ...rest,
-        locationPath: instance.locationPath ?? slotPath ?? worktreePath ?? "",
-        provider: instance.provider ?? "claude",
-        command: command ?? "claude",
-      } as unknown as DashboardState["instances"][number];
-    }),
+    instances,
+    // Present (even empty) means the copy already ran: a revoked entry must not come back.
+    conductors: (rawState.conductors ?? conductorsFromInstances(instances)) as ConductorToken[],
     sessionsByKey: Object.fromEntries(
       Object.entries(rawState.sessionsByKey ?? {}).map(([key, value]) => [
         key.startsWith("claude::") || key.startsWith("codex::") || key.startsWith("cursor::") || key.startsWith("custom::")
@@ -182,7 +218,28 @@ export function isValidTag(value: unknown): boolean {
 // out nesting. A parent missing from the list counts as not an orchestrator.
 function hasValidParentLinks(instances: InstanceRecord[]): boolean {
   const orchestratorIds = new Set(instances.filter((instance) => instance.orchestrator !== undefined).map((instance) => instance.id));
-  return instances.every((instance) => instance.parentId === undefined || (instance.orchestrator === undefined && orchestratorIds.has(instance.parentId)));
+  // A conductor's children stay valid after its token is revoked: the id names no instance.
+  return instances.every(
+    (instance) =>
+      instance.parentId === undefined ||
+      (instance.orchestrator === undefined && (orchestratorIds.has(instance.parentId) || isConductorParentId(instance.parentId)))
+  );
+}
+
+function hasValidConductors(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value)) return false;
+  const names = new Set<string>();
+  const hashes = new Set<string>();
+  for (const entry of value) {
+    if (!isPlainObject(entry)) return false;
+    if (typeof entry.name !== "string" || !CONDUCTOR_NAME_PATTERN.test(entry.name) || names.has(entry.name)) return false;
+    if (!isNonEmptyString(entry.hash) || hashes.has(entry.hash as string) || typeof entry.createdAt !== "string") return false;
+    if (entry.instanceId !== undefined && !isNonEmptyString(entry.instanceId)) return false;
+    names.add(entry.name);
+    hashes.add(entry.hash as string);
+  }
+  return true;
 }
 
 function isValidInstanceRecord(value: unknown): value is InstanceRecord {
@@ -239,6 +296,7 @@ export function isValidDashboardState(value: unknown): value is DashboardState {
   if (!Array.isArray(state.instances) || !state.instances.every(isValidInstanceRecord) || !hasValidParentLinks(state.instances)) {
     return false;
   }
+  if (!hasValidConductors(state.conductors)) return false;
   if (
     typeof state.sessionsByKey !== "object" ||
     state.sessionsByKey === null ||

@@ -122,6 +122,7 @@ import { readAgentStateFile, resolveAgentStates } from "./agentState";
 import { _resetChildMessageDeliveryForTests, _useChildMessageFileForTests, deliverQueuedMessages } from "./childMessage";
 import { currentBranch } from "./git";
 import { readSessionData } from "./sessionData";
+import { historyStore } from "./history";
 import { hashToken, resetChildTracking } from "./orchestrator";
 import { realRestartDeps } from "./restartDeps";
 import { apiRouter } from "./routes";
@@ -676,12 +677,8 @@ describe("child sessions", () => {
     });
 
     it("opens to the conductor token too", async () => {
-      const created = await fetch(`${baseUrl}/orchestrator/conductor-token`, {
-        method: "POST",
-        headers: bearerHeaders,
-        body: JSON.stringify({ scope: "conductor" }),
-      });
-      const { token } = (await created.json()) as { token: string };
+      const token = "conductor-secret";
+      stateHolder.current = { ...savedState(), conductors: [{ name: "drvr", hash: hashToken(token), createdAt: "2026-01-01T00:00:00.000Z", instanceId: "orch0001" }] };
       const headers = { "Content-Type": "application/json", authorization: `Bearer ${token}` };
       expect((await send("kid00001", { text: "from outside" }, headers)).status).toBe(201);
       expect((await list("kid00001", token)).status).toBe(200);
@@ -991,9 +988,10 @@ describe("conductor token", () => {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
 
-  const createToken = async (): Promise<string> => {
-    const response = await call("POST", "/orchestrator/conductor-token", bearer("secret"), { scope: "conductor" });
-    expect(response.status).toBe(200);
+  // The password session mints it, by name: no orchestrator instance is involved.
+  const createToken = async (name = "drvr"): Promise<string> => {
+    const response = await call("POST", "/conductor-tokens", COOKIE, { name });
+    expect(response.status).toBe(201);
     return ((await response.json()) as { token: string }).token;
   };
 
@@ -1016,8 +1014,9 @@ describe("conductor token", () => {
     ["POST", "/auth/login"],
     ["POST", "/auth/set-password"],
     ["POST", "/auth/revoke-all"],
-    ["POST", "/orchestrator/conductor-token"],
-    ["DELETE", "/orchestrator/conductor-token"],
+    ["POST", "/conductor-tokens"],
+    ["GET", "/conductor-tokens"],
+    ["DELETE", "/conductor-tokens/drvr"],
     ["POST", "/ticket-queue"],
     ["HEAD", "/instances/agent-states"],
     ["GET", "/Instances/agent-states"],
@@ -1044,88 +1043,91 @@ describe("conductor token", () => {
     const consoleSpies = (["log", "info", "warn", "error"] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation(() => undefined)
     );
-    const response = await call("POST", "/orchestrator/conductor-token", bearer("secret"), { scope: "conductor" });
-    const answer = (await response.json()) as { token: string };
-    expect(Object.keys(answer).sort()).toEqual(["scope", "token"]);
+    const response = await call("POST", "/conductor-tokens", COOKIE, { name: "drvr" });
+    const answer = (await response.json()) as { name: string; token: string };
+    expect(Object.keys(answer).sort()).toEqual(["name", "token"]);
     expect(answer.token).toMatch(/^[0-9a-f]{64}$/);
-    expect(savedState().instances[0].conductorTokenHash).toBe(hashToken(answer.token));
-    expect(savedState().instances[1].conductorTokenHash).toBeUndefined();
+    expect(savedState().conductors).toEqual([{ name: "drvr", hash: hashToken(answer.token), createdAt: expect.any(String) }]);
     expect(JSON.stringify(savedState())).not.toContain(answer.token);
 
     const served = [
+      await call("GET", "/conductor-tokens", COOKIE),
       await call("GET", "/instances", COOKIE),
-      await call("PATCH", "/instances/orch0001", COOKIE, { label: "renamed" }),
-      await call("PUT", "/instances/order", COOKIE, { order: savedState().instances.map((instance) => instance.id) }),
       await call("GET", "/orchestrator/children", bearer(answer.token)),
     ];
     for (const each of served) {
       expect(each.status).toBe(200);
-      const text: string = await each.text();
-      expect(text).not.toContain("conductorTokenHash");
-      expect(text).not.toContain(hashToken(answer.token));
+      expect(await each.text()).not.toContain(hashToken(answer.token));
     }
-    await call("DELETE", "/orchestrator/conductor-token", bearer("secret"));
     const everythingLogged = JSON.stringify(consoleSpies.flatMap((spy) => spy.mock.calls));
     expect(everythingLogged).not.toContain(answer.token);
     expect(everythingLogged).not.toContain(hashToken(answer.token));
   });
 
-  it("needs the orchestrator token and the conductor scope", async () => {
-    for (const headers of [{}, COOKIE, bearer("wrong")]) {
-      expect((await call("POST", "/orchestrator/conductor-token", headers, { scope: "conductor" })).status).toBe(401);
-      expect((await call("DELETE", "/orchestrator/conductor-token", headers)).status).toBe(401);
-    }
-    for (const body of [{}, { scope: "admin" }]) {
-      expect((await call("POST", "/orchestrator/conductor-token", bearer("secret"), body)).status).toBe(400);
-    }
-    expect(savedState().instances[0].conductorTokenHash).toBeUndefined();
-  });
-
-  it("is replaced by a new one and removed by revoke", async () => {
-    const first = await createToken();
-    const second = await createToken();
-    expect((await call("GET", "/orchestrator/children", bearer(first))).status).toBe(401);
-    expect((await call("GET", "/orchestrator/children", bearer(second))).status).toBe(200);
-
-    const revoked = await call("DELETE", "/orchestrator/conductor-token", bearer("secret"));
-    expect(await revoked.json()).toEqual({ revoked: true });
-    expect("conductorTokenHash" in savedState().instances[0]).toBe(false);
-    expect((await call("GET", "/orchestrator/children", bearer(second))).status).toBe(401);
-    expect((await call("GET", "/ticket-queue?project=MI", bearer(second))).status).toBe(401);
-    const again = await call("DELETE", "/orchestrator/conductor-token", bearer("secret"));
-    expect(await again.json()).toEqual({ revoked: false });
-  });
-
-  it("opens the listed routes, for its own orchestrator", async () => {
+  it("is managed only with the password session, by a valid and unused name", async () => {
     const token = await createToken();
+    for (const headers of [{}, bearer(token), bearer("secret")]) {
+      expect((await call("POST", "/conductor-tokens", headers, { name: "other" })).status, JSON.stringify(headers)).toBe(401);
+      expect((await call("GET", "/conductor-tokens", headers)).status).toBe(401);
+      expect((await call("DELETE", "/conductor-tokens/drvr", headers)).status).toBe(401);
+    }
+    for (const body of [{}, { name: "" }, { name: "a/b" }, { name: "x".repeat(41) }, { name: 5 }]) {
+      expect((await call("POST", "/conductor-tokens", COOKIE, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await call("POST", "/conductor-tokens", COOKIE, { name: "drvr" })).status).toBe(409);
+    expect((await call("POST", "/conductor-tokens", { ...COOKIE, "cf-connecting-ip": "198.51.100.7" }, { name: "far" })).status).toBe(403);
+    expect(savedState().conductors).toHaveLength(1);
+  });
+
+  it("lists names and dates with no hash and revokes by name", async () => {
+    await createToken();
+    const token = await createToken("other");
+    const listed = (await (await call("GET", "/conductor-tokens", COOKIE)).json()) as Array<Record<string, string>>;
+    expect(listed.map((entry) => Object.keys(entry).sort())).toEqual([["createdAt", "name"], ["createdAt", "name"]]);
+    expect(listed.map((entry) => entry.name)).toEqual(["drvr", "other"]);
+
+    const revoked = await call("DELETE", "/conductor-tokens/other", COOKIE);
+    expect(await revoked.json()).toEqual({ revoked: true });
+    expect((await call("DELETE", "/conductor-tokens/other", COOKIE)).status).toBe(404);
+    expect((await call("GET", "/orchestrator/children", bearer(token))).status).toBe(401);
+    expect((await call("GET", "/ticket-queue?project=MI", bearer(token))).status).toBe(401);
+    expect(savedState().conductors?.map((entry) => entry.name)).toEqual(["drvr"]);
+  });
+
+  it("opens the listed routes, for its own children only", async () => {
+    const token = await createToken();
+    stateHolder.current = { ...savedState(), instances: [...savedState().instances, makeInstance({ id: "cond0001", tmuxSession: "ccdash-cond0001", label: "cond kid", parentId: "conductor:drvr" })] };
     for (const [method, route] of ALLOWED) {
-      expect((await call(method, route, bearer(token))).status, `${method} ${route}`).toBe(200);
+      const own = route.replace("kid00001", "cond0001");
+      expect((await call(method, own, bearer(token))).status, `${method} ${own}`).toBe(200);
     }
     const children = (await (await call("GET", "/orchestrator/children", bearer(token))).json()) as Array<{ id: string }>;
-    expect(children.map((child) => child.id)).toEqual(["kid00001"]);
+    expect(children.map((child) => child.id)).toEqual(["cond0001"]);
   });
 
   it("answers 404 for any instance that is not its child", async () => {
     const token = await createToken();
-    for (const id of ["kid00002", "plain001", "orch0001", "orch0002", "missing1"]) {
+    for (const id of ["kid00001", "kid00002", "plain001", "orch0001", "missing1"]) {
       for (const route of ["session-data", "terminal-tail"]) {
         expect((await call("GET", `/instances/${id}/${route}`, bearer(token))).status, `${id} ${route}`).toBe(404);
       }
     }
-    expect((await call("POST", "/orchestrator/children/kid00002/close", bearer(token))).status).toBe(404);
-    expect((await call("POST", "/orchestrator/children/kid00002/detach", bearer(token))).status).toBe(404);
-    expect((await call("POST", "/orchestrator/children/kid00001/detach", bearer(token))).status).toBe(200);
+    expect((await call("POST", "/orchestrator/children/kid00001/close", bearer(token))).status).toBe(404);
+    expect((await call("POST", "/orchestrator/children/kid00001/detach", bearer(token))).status).toBe(404);
   });
 
-  it("filters agent states to its children, resolving them with the parent for needSince", async () => {
+  it("filters agent states to its children, resolving them with itself as the parent", async () => {
     const token = await createToken();
+    stateHolder.current = { ...savedState(), instances: [...savedState().instances, makeInstance({ id: "cond0001", tmuxSession: "ccdash-cond0001", label: "cond kid", parentId: "conductor:drvr" })] };
     const entry = { state: "idle" as const, updatedAt: "2026-01-01T00:00:00.000Z" };
     vi.mocked(resolveAgentStates).mockImplementation(async (instances) =>
       Object.fromEntries(instances.map((instance) => [instance.id, entry]))
     );
     const response = await call("GET", "/instances/agent-states", bearer(token));
-    expect(Object.keys((await response.json()) as object)).toEqual(["kid00001"]);
-    expect(vi.mocked(resolveAgentStates).mock.calls[0][0].map((instance) => instance.id)).toEqual(["orch0001", "kid00001"]);
+    expect(Object.keys((await response.json()) as object)).toEqual(["cond0001"]);
+    const resolved = vi.mocked(resolveAgentStates).mock.calls[0][0];
+    expect(resolved.map((instance) => instance.id)).toEqual(["conductor:drvr", "cond0001"]);
+    expect(resolved[0].orchestrator?.config.idleThresholdMinutes).toBeGreaterThan(0);
   });
 
   it("answers 401 everywhere else, with or without a password", async () => {
@@ -1133,7 +1135,7 @@ describe("conductor token", () => {
     for (const passwordless of [false, true]) {
       authMode.passwordless = passwordless;
       for (const [method, route] of REFUSED) {
-        const body = method === "POST" ? { scope: "conductor" } : undefined;
+        const body = method === "POST" ? { name: "x" } : undefined;
         expect((await call(method, route, bearer(token), body)).status, `${method} ${route} ${passwordless}`).toBe(401);
       }
       // A valid session cookie does not widen the token.
@@ -1160,11 +1162,92 @@ describe("conductor token", () => {
     }
   });
 
-  it("can add a location and dies with its orchestrator", async () => {
+  it("can add a location with no orchestrator behind it", async () => {
     const token = await createToken();
-    // 400 for an empty body means the gate let it through; folder checks are covered in "adding a location".
-    expect((await call("POST", "/orchestrator/locations", bearer(token), {})).status).toBe(400);
-    expect((await call("DELETE", "/instances/orch0001", COOKIE)).status).toBe(204);
-    expect((await call("GET", "/orchestrator/children", bearer(token))).status).toBe(401);
+    const folder = await fs.mkdtemp(path.join(os.tmpdir(), "mi-conductor-location-"));
+    try {
+      await fs.mkdir(path.join(folder, ".git"));
+      const actualPaths = await vi.importActual<typeof import("./paths")>("./paths");
+      vi.mocked(pathExists).mockImplementation(actualPaths.pathExists);
+      const added = await call("POST", "/orchestrator/locations", bearer(token), { path: folder });
+      expect(await added.json()).toEqual({ location: folder, added: true });
+      expect(savedState().config.locations).toContain(folder);
+    } finally {
+      await fs.rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  describe("after the orchestrator it was copied from is deleted", () => {
+    // What the upgrade leaves: entries with the hashes of the orchestrators' tokens.
+    beforeEach(() => {
+      stateHolder.current = {
+        ...savedState(),
+        conductors: [{ name: "boss", hash: hashToken("secret"), createdAt: "2026-01-01T00:00:00.000Z", instanceId: "orch0001" }],
+      };
+    });
+
+    it("serves the live orchestrator's own children while it exists", async () => {
+      const children = (await (await call("GET", "/orchestrator/children", bearer("secret"))).json()) as Array<{ id: string }>;
+      expect(children.map((child) => child.id)).toEqual(["kid00001"]);
+    });
+
+    it("keeps working through delete and close, creates children under the conductor name and shows them", async () => {
+      persistingInit();
+      expect((await call("DELETE", "/instances/orch0001", COOKIE)).status).toBe(204);
+      expect(savedState().conductors?.map((entry) => entry.name)).toEqual(["boss"]);
+      expect(savedState().instances.find((instance) => instance.id === "kid00001")?.parentId).toBeUndefined();
+
+      const created = await call("POST", "/orchestrator/children", { ...bearer("secret"), "Content-Type": "application/json" }, { locationPath: "/work/repo", label: "fresh", tag: { label: "MI-9" } });
+      expect(created.status).toBe(201);
+      const stored = savedState().instances.find((instance) => instance.label === "fresh") as InstanceRecord;
+      expect(stored.parentId).toBe("conductor:boss");
+
+      const listed = (await (await call("GET", "/orchestrator/children", bearer("secret"))).json()) as Array<{ id: string }>;
+      expect(listed.map((child) => child.id)).toEqual([stored.id]);
+      const closed = await call("POST", `/orchestrator/children/${stored.id}/close`, bearer("secret"));
+      expect(closed.status).toBe(200);
+      expect(vi.mocked(historyStore.recordClosed).mock.calls.at(-1)?.[0]).toMatchObject({ parentId: "conductor:boss", parentName: "boss" });
+    });
+
+    it("delivers the first message of a child it made, instead of dropping it", async () => {
+      persistingInit();
+      await call("DELETE", "/instances/orch0001", COOKIE);
+      vi.mocked(resolveAgentStates)
+        .mockResolvedValueOnce({})
+        .mockImplementation(async (instances) => ({ [instances[0].id]: { state: "idle", updatedAt: "2026-01-01T00:00:00.000Z" } }) as never);
+      const created = await call("POST", "/orchestrator/children", { ...bearer("secret"), "Content-Type": "application/json" }, { locationPath: "/work/repo", label: "talker", message: "start" });
+      const done = (await readNdjson(created)).at(-1) as { instance: { id: string; tmuxSession: string } };
+      await deliverQueuedMessages();
+      await deliverQueuedMessages();
+      expect(pasteToSession).toHaveBeenCalledWith(done.instance.tmuxSession, "start", "%1");
+    });
+
+    it("stops a token still held by its live orchestrator when the entry is revoked", async () => {
+      expect((await call("DELETE", "/conductor-tokens/boss", COOKIE)).status).toBe(200);
+      expect(savedState().instances.find((instance) => instance.id === "orch0001")?.tokenHash).toBeUndefined();
+      expect((await call("GET", "/orchestrator/children", bearer("secret"))).status).toBe(401);
+    });
+
+    it("stops only when its entry is revoked, and the children it made stay valid", async () => {
+      persistingInit();
+      await call("DELETE", "/instances/orch0001", COOKIE);
+      await call("POST", "/orchestrator/children", { ...bearer("secret"), "Content-Type": "application/json" }, { locationPath: "/work/repo", label: "fresh" });
+      expect((await call("DELETE", "/conductor-tokens/boss", COOKIE)).status).toBe(200);
+      expect((await call("GET", "/orchestrator/children", bearer("secret"))).status).toBe(401);
+      expect(storeModule.isValidDashboardState(savedState())).toBe(true);
+      expect(savedState().instances.find((instance) => instance.label === "fresh")?.parentId).toBe("conductor:boss");
+    });
+  });
+});
+
+describe("closing an orchestrator instance", () => {
+  it("stops its session and leaves its children running as they are", async () => {
+    stateHolder.current = baseState([
+      makeOrchestrator("secret", "orch0001", "boss"),
+      makeInstance({ id: "kid00001", tmuxSession: "ccdash-kid00001", label: "kid", parentId: "orch0001" }),
+    ]);
+    expect((await fetch(`${baseUrl}/instances/orch0001`, { method: "DELETE", headers: COOKIE })).status).toBe(204);
+    expect(vi.mocked(killSession).mock.calls.map(([session]) => session)).toEqual(["ccdash-orch0001"]);
+    expect(savedState().instances.map((instance) => instance.id)).toEqual(["kid00001"]);
   });
 });

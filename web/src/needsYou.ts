@@ -1,8 +1,11 @@
+import { conductorName } from "./railGroups";
 import type { AgentStatesResponse, Instance } from "./types";
 
 export interface Need {
   instance: Instance;
   parent: Instance | undefined;
+  // The orchestrator's label, or the conductor's name when it has no instance.
+  parentName?: string;
   kind: "waiting" | "possible" | "stalled";
   since: string;
 }
@@ -14,9 +17,11 @@ export function listNeeds(entries: AgentStatesResponse, instances: Instance[]): 
   for (const [instanceId, entry] of Object.entries(entries)) {
     const instance: Instance | undefined = byId.get(instanceId);
     if (instance === undefined || entry.needSince === undefined) continue;
+    const parent: Instance | undefined = byId.get(instance.parentId ?? "");
     needs.push({
       instance,
-      parent: byId.get(instance.parentId ?? ""),
+      parent,
+      parentName: parent?.label ?? conductorName(instance.parentId),
       kind: entry.state !== "waiting" ? "stalled" : entry.wait === "possible" ? "possible" : "waiting",
       since: entry.needSince,
     });

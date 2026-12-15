@@ -16,6 +16,7 @@ import { canRead, conversationFlags } from "../../server/src/conversationFlags";
 import { DetailsTab, SessionTabs, ViewTopbar, WorkspaceInspector, type SessionTabKey } from "./components/WorkspaceViews";
 import { NeedsYou } from "./components/NeedsYou";
 import { isOpenOldestKey, listNeeds, type Need } from "./needsYou";
+import { conductorName } from "./railGroups";
 import { NewInstanceModal } from "./components/NewInstanceModal";
 import { RequiredUpdateBanner } from "./components/RequiredUpdateBanner";
 import { RestartConfirmModal } from "./components/RestartConfirmModal";
@@ -1307,7 +1308,7 @@ export function App() {
                 <SessionPanel
                   key={panelChild.id}
                   child={panelChild}
-                  parentName={instances.find((candidate) => candidate.id === panelChild.parentId)?.label}
+                  parentName={instances.find((candidate) => candidate.id === panelChild.parentId)?.label ?? conductorName(panelChild.parentId)}
                   entry={agentEntries[panelChild.id]}
                   restartPending={restartingInstanceIds.has(panelChild.id)}
                   isMobile={isMobile}

@@ -13,6 +13,7 @@ interface RecordedRequest {
   method: string;
   url: string;
   authorization: string | undefined;
+  cookie: string | undefined;
   body: unknown;
 }
 
@@ -49,9 +50,16 @@ beforeAll(async () => {
         method: request.method ?? "",
         url: request.url ?? "",
         authorization: request.headers.authorization,
+        cookie: request.headers.cookie,
         body: raw === "" ? undefined : JSON.parse(raw),
       });
       if (reply.hang) return;
+      // The password login the conductor commands start with; its answer is not the test's reply.
+      if (request.url === "/api/auth/login") {
+        response.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": "ccdash_auth=abc; Path=/; HttpOnly" });
+        response.end("{}");
+        return;
+      }
       if (reply.chunks !== undefined) {
         response.writeHead(reply.status, { "Content-Type": "application/x-ndjson" });
         for (const chunk of reply.chunks) response.write(chunk);
@@ -439,30 +447,55 @@ describe("mi transport and authorization errors", () => {
     expect(result.stderr).toMatch(/cannot reach MI at http:\/\/127\.0\.0\.1:3001\/api|not authorized/);
   });
 
-  it("creates a conductor token and prints only the token", async () => {
-    reply = { status: 200, body: { token: "c".repeat(64), scope: "conductor" } };
-    const result = await runMi(["token", "create", "--scope", "conductor"]);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe(`${"c".repeat(64)}\n`);
-    expect(requests[0]).toMatchObject({ method: "POST", url: "/api/orchestrator/conductor-token", authorization: `Bearer ${TOKEN}`, body: { scope: "conductor" } });
-  });
+  describe("conductor token", () => {
+    const withPassword = { MI_PASSWORD: "pw", MI_TOKEN: undefined };
 
-  it("revokes the conductor token and says whether there was one", async () => {
-    for (const [revoked, line] of [[true, "revoked"], [false, "no conductor token"]] as const) {
-      reply = { status: 200, body: { revoked } };
-      const result = await runMi(["token", "revoke"]);
-      expect(result.stdout.trim()).toBe(line);
-    }
-    expect(requests[0]).toMatchObject({ method: "DELETE", url: "/api/orchestrator/conductor-token" });
-  });
+    it("creates one by name after a password login and prints only the token", async () => {
+      reply = { status: 201, body: { name: "drvr", token: "c".repeat(64) } };
+      const result = await runMi(["conductor", "token", "create", "drvr"], withPassword);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toBe(`${"c".repeat(64)}\n`);
+      expect(requests[0]).toMatchObject({ method: "POST", url: "/api/auth/login", body: { password: "pw" } });
+      expect(requests[1]).toMatchObject({ method: "POST", url: "/api/conductor-tokens", cookie: "ccdash_auth=abc", body: { name: "drvr" } });
+    });
 
-  it("refuses a token create without the conductor scope", async () => {
-    for (const args of [["token", "create"], ["token", "create", "--scope", "admin"]]) {
-      const result = await runMi(args);
-      expect(result.code).toBe(2);
-      expect(result.stderr).toContain("--scope conductor");
-    }
-    expect(requests).toHaveLength(0);
+    it("lists the entries", async () => {
+      reply = { status: 200, body: [{ name: "drvr", createdAt: "2026-12-15T10:00:00.000Z" }] };
+      const result = await runMi(["conductor", "token", "list"], withPassword);
+      expect(result.stdout).toContain("drvr");
+      expect(result.stdout).toContain("2026-12-15T10:00:00.000Z");
+      expect(requests[1]).toMatchObject({ method: "GET", url: "/api/conductor-tokens" });
+    });
+
+    it("revokes by name and fails when there is none", async () => {
+      reply = { status: 200, body: { revoked: true } };
+      expect((await runMi(["conductor", "token", "revoke", "drvr"], withPassword)).stdout.trim()).toBe("revoked");
+      expect(requests[1]).toMatchObject({ method: "DELETE", url: "/api/conductor-tokens/drvr" });
+      reply = { status: 404, body: { error: "Conductor token not found." } };
+      expect((await runMi(["conductor", "token", "revoke", "drvr"], withPassword)).code).toBe(1);
+    });
+
+    it("skips the login without MI_PASSWORD, for a dashboard with no password", async () => {
+      reply = { status: 200, body: [] };
+      const result = await runMi(["conductor", "token", "list"], { MI_PASSWORD: undefined, MI_TOKEN: undefined });
+      expect(result.code).toBe(0);
+      expect(requests.map((entry) => entry.url)).toEqual(["/api/conductor-tokens"]);
+    });
+
+    it("never sends the MI_TOKEN of the terminal it runs in", async () => {
+      reply = { status: 200, body: [] };
+      await runMi(["conductor", "token", "list"], { MI_PASSWORD: "pw" });
+      expect(requests.map((entry) => entry.authorization)).toEqual([undefined, undefined]);
+    });
+
+    it("needs a name for create and revoke", async () => {
+      for (const verb of ["create", "revoke"]) {
+        const result = await runMi(["conductor", "token", verb], withPassword);
+        expect(result.code).toBe(2);
+        expect(result.stderr).toContain("exactly one name");
+      }
+      expect(requests).toHaveLength(0);
+    });
   });
 
   it("names the missing token and points at the guide", async () => {

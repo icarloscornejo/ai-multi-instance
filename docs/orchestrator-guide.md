@@ -25,9 +25,9 @@ mi child detach <id> [--json]
 mi child send <id> <text> [--json]
 mi child messages <id> [--json]
 mi location add <path> [--json]
-mi token create --scope conductor [--json]
-mi token revoke [--json]
 ```
+
+The owner's command, not the orchestrator's (it needs `MI_PASSWORD`, see [Conductor token](#conductor-token)): `mi conductor token create|list|revoke`.
 
 - `--repo` must be one of the folders MI has configured as a location.
 - `location add` registers an existing folder that has a git repository as a location. It only adds: it cannot remove or edit locations, and adding one that is already there changes nothing.
@@ -57,7 +57,7 @@ The delivery marker is a whole line `DONE <KEY> <commit sha>` (for example `DONE
 
 A program of yours that runs outside this terminal (a LaunchAgent) needs its own token. It can manage your children, read their state, add locations and read the ticket queue ([details](orchestrator-api.md#conductor-token)). Guard it like a password: creating a child takes a `command` and a first message, so whoever holds the token can run code as your user on this machine.
 
-- Create it straight into a private file outside any repository, so it never shows in your conversation: `(umask 077; mi token create --scope conductor > <file>.new && mv <file>.new <file>)`. A failed run leaves the old file as it was. Creating again replaces the old token; `mi token revoke` removes it.
+- It belongs to MI, not to this orchestrator: it keeps working if this session is closed or deleted, and its children show under its name. Only the person creates it, with the dashboard password in `MI_PASSWORD`, straight into a private file outside any repository so it never shows in a conversation: `(umask 077; mi conductor token create <name> > <file>.new && mv <file>.new <file>)`. A name that exists is refused; `mi conductor token revoke <name>` removes it first.
 - That program runs `mi` (by its path, `server/scripts/shims/mi`) with `MI_CONDUCTOR_TOKEN` set from the file. Do not give it `MI_TOKEN`, which wins over it.
 - `mi` calls `http://127.0.0.1:3001/api` unless `MI_URL` says otherwise: set it if MI runs on another host or port.
 

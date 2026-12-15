@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupInstances, reorderNormal } from "./railGroups";
+import { conductorName, groupInstances, reorderNormal } from "./railGroups";
 import type { Instance } from "./types";
 
 const make = (id: string, extra: Partial<Instance> = {}): Instance => ({
@@ -18,6 +18,19 @@ const make = (id: string, extra: Partial<Instance> = {}): Instance => ({
 const orchestrator = (id: string): Instance =>
   make(id, { orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 7 } } });
 const ids = (instances: Instance[]): string[] => instances.map((instance) => instance.id);
+
+describe("groupInstances with a conductor", () => {
+  it("given children of a conductor when grouped then they sit under its name and never as normal", () => {
+    const grouped = groupInstances([make("c1", { parentId: "conductor:drvr" }), make("n1"), make("c2", { parentId: "conductor:drvr" })]);
+    expect(grouped.conductors.map((group) => [group.name, ids(group.children)])).toEqual([["drvr", ["c1", "c2"]]]);
+    expect(ids(grouped.normal)).toEqual(["n1"]);
+    expect(grouped.groups).toEqual([]);
+  });
+
+  it("reads the conductor name out of a parent id", () => {
+    expect([conductorName("conductor:drvr"), conductorName("o1"), conductorName(undefined)]).toEqual(["drvr", undefined, undefined]);
+  });
+});
 
 describe("groupInstances", () => {
   it("given children of an orchestrator when grouped then they never appear as normal", () => {

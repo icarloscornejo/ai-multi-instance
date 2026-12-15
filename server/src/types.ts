@@ -63,10 +63,22 @@ export interface PrEventsSetting {
   botLogins?: string[];
 }
 
+// A token for a process outside MI (drvr). Lives on its own, so no instance has to outlive it.
+export interface ConductorToken {
+  name: string;
+  hash: string;
+  createdAt: string;
+  // Set by the upgrade copy: while that orchestrator still exists the token acts as it, so the
+  // children it already owns stay visible.
+  instanceId?: string;
+}
+
 export interface DashboardState {
   schemaVersion: 3;
   config: DashboardConfig;
   instances: InstanceRecord[];
+  // Absent only before the upgrade copy ran; an empty list means it ran.
+  conductors?: ConductorToken[];
   // Last known provider session id per "<provider>::<locationPath>::<label>".
   sessionsByKey: Record<string, string>;
 }

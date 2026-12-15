@@ -30,6 +30,14 @@ describe("listNeeds", () => {
     ]);
   });
 
+  it("names the parent of a conductor's child, which has no instance", () => {
+    const needs = listNeeds(
+      { drvr1: { state: "waiting", updatedAt: "x", needSince: "2026-11-02T10:00:00Z" }, kid: { state: "waiting", updatedAt: "x", needSince: "2026-11-02T10:01:00Z" } },
+      [...INSTANCES, instance("drvr1", { parentId: "conductor:drvr" })],
+    );
+    expect(needs.map((need) => [need.instance.id, need.parentName])).toEqual([["drvr1", "drvr"], ["kid", "boss"]]);
+  });
+
   it("breaks a tie by id", () => {
     const since = "2026-11-02T10:00:00Z";
     const tied: AgentStatesResponse = {

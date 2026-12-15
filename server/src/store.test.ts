@@ -506,6 +506,78 @@ describe("schema v3 migration", () => {
   });
 });
 
+describe("conductor tokens in the registry", () => {
+  const ORCH_TOKEN = "5f4dcc3b5aa765d61d8327deb882cf99";
+  const CONDUCTOR_TOKEN = "098f6bcd4621d373cade4e832627b4f6";
+
+  it("copies the conductor and orchestrator hashes of every instance, with the same hash and a free name", () => {
+    const state = makeOrchestrationState();
+    const orch = instanceOf(state, "orch");
+    state.instances.push({ ...orch, id: "orch2", label: "orchestrator", tmuxSession: "other", tokenHash: "bbbb", conductorTokenHash: undefined });
+
+    const migrated = migrateLegacyState(state as never);
+
+    expect(migrated.conductors).toEqual([
+      { name: "orchestrator", hash: CONDUCTOR_TOKEN, createdAt: orch.createdAt, instanceId: "orch" },
+      { name: "orchestrator-token", hash: ORCH_TOKEN, createdAt: orch.createdAt, instanceId: "orch" },
+      { name: "orchestrator-token-2", hash: "bbbb", createdAt: orch.createdAt, instanceId: "orch2" },
+    ]);
+    expect(isValidDashboardState(migrated)).toBe(true);
+  });
+
+  it("makes a valid name out of any label, so the registry still loads", () => {
+    const state = makeOrchestrationState();
+    const orch = instanceOf(state, "orch");
+    orch.label = "KESTRA orchestrator (main) " + "x".repeat(60);
+    state.instances.push({ ...orch, id: "orch2", label: "***", tmuxSession: "other", tokenHash: "bbbb", conductorTokenHash: undefined });
+
+    const migrated = migrateLegacyState(state as never);
+
+    expect(migrated.conductors?.map((entry) => entry.name)).toEqual([
+      "KESTRA-orchestrator-main-xxxxx",
+      "KESTRA-orchestrator-main-xxxxx-token",
+      "orchestrator",
+    ]);
+    expect(isValidDashboardState(migrated)).toBe(true);
+  });
+
+  it("does not copy again once conductors exists, so a revoked entry stays revoked", () => {
+    const state = makeOrchestrationState();
+    state.conductors = [];
+
+    expect(migrateLegacyState(state as never).conductors).toEqual([]);
+  });
+
+  it("round-trips through save and load", async () => {
+    const state = makeValidState();
+    state.conductors = [{ name: "drvr", hash: "a".repeat(64), createdAt: "2026-12-15T10:00:00.000Z" }];
+    await saveState(state);
+    _resetStoreStateForTests();
+
+    expect((await loadState()).conductors).toEqual(state.conductors);
+  });
+
+  it("accepts a conductor parentId with no instance behind it", () => {
+    const state = makeOrchestrationState();
+    instanceOf(state, "kid").parentId = "conductor:drvr";
+
+    expect(isValidDashboardState(state)).toBe(true);
+  });
+
+  it.each([
+    ["a duplicate name", [{ name: "a", hash: "x", createdAt: "t" }, { name: "a", hash: "y", createdAt: "t" }]],
+    ["a name with a slash", [{ name: "a/b", hash: "x", createdAt: "t" }]],
+    ["an empty hash", [{ name: "a", hash: "", createdAt: "t" }]],
+    ["a duplicate hash", [{ name: "a", hash: "x", createdAt: "t" }, { name: "b", hash: "x", createdAt: "t" }]],
+    ["not an array", {}],
+  ])("rejects %s", (_label, conductors) => {
+    const state = makeValidState();
+    (state as unknown as Record<string, unknown>).conductors = conductors;
+
+    expect(isValidDashboardState(state)).toBe(false);
+  });
+});
+
 function makeOrchestrationState(): DashboardState {
   const base: InstanceRecord = makeValidState().instances[0];
   return makeValidState({
@@ -562,7 +634,9 @@ describe("orchestration fields", () => {
     _resetStoreStateForTests();
     const loaded = await loadState();
 
-    expect(loaded).toEqual(state);
+    // The conductor entries are what the upgrade copies from the two hashes.
+    expect(loaded).toEqual({ ...state, conductors: loaded.conductors });
+    expect(loaded.conductors).toHaveLength(2);
   });
 
   it("accepts an orchestrator with only the required config values", () => {

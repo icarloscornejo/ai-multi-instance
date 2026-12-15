@@ -68,10 +68,10 @@ drvr launches, watches and merges. You never do those three yourself; you write 
     `Read .doer/tickets/{key}/run-rules.md and follow it.`
   - every repo needs `<repo>/.doer/config.json` before `repo add` (`{}` for files or GitHub tickets, with `.doer/` in
     `.git/info/exclude`; Jira needs `jira_base_url` in it).
-- drvr creates children as yours with a conductor token. Only if `drvr doctor` says it is missing, and it is the
-  human's step (a new credential, which replaces the old one): give them this to run with `!`, where the service is the
-  config's `mi_token_keychain_service`, by default `drvr-mi-<instance>`:
-  `(umask 077; mkdir -p ~/.config/drvr/secrets && f=~/.config/drvr/secrets/<service> && mi token create --scope conductor > "$f.new" && mv "$f.new" "$f")`
+- drvr creates children with a conductor token that MI keeps under its own name, not under any session: its children
+  show under that name, not as yours. Only if `drvr doctor` says it is missing, and it is the human's step (a new
+  credential, made with the dashboard password in their own terminal, never in this conversation): tell them to run
+  `mi conductor token create <name>` there, with `MI_PASSWORD` set, into the file the config names.
 - Approve a ticket the way its source reads it. `files`: `status: todo`, `approved: true`. `github`: the approved
   label. `jira`: an `Approved by <name> <date>` line. All need the `Repo:` line.
 - Run `drvr wait --max-wait 540` in the background and end your turn. Exit 3: arm it again. Exit 0: `drvr cases`,

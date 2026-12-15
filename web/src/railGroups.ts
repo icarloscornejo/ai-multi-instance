@@ -6,21 +6,42 @@ export interface OrchestratorGroup {
   children: Instance[];
 }
 
+export interface ConductorGroup {
+  name: string;
+  children: Instance[];
+}
+
+const CONDUCTOR_PARENT_PREFIX = "conductor:";
+
+// The name of the conductor (drvr) that created an instance, which has no instance of its own.
+export function conductorName(parentId: string | undefined): string | undefined {
+  return parentId?.startsWith(CONDUCTOR_PARENT_PREFIX) ? parentId.slice(CONDUCTOR_PARENT_PREFIX.length) : undefined;
+}
+
 // Display grouping only, the stored order is untouched. A parentId that points at no known
-// orchestrator leaves the instance with the normal ones, so nothing ever disappears.
-export function groupInstances(instances: Instance[]): { groups: OrchestratorGroup[]; normal: Instance[] } {
+// orchestrator leaves the instance with the normal ones, so nothing ever disappears; a conductor's
+// children group under its name.
+export function groupInstances(instances: Instance[]): { groups: OrchestratorGroup[]; conductors: ConductorGroup[]; normal: Instance[] } {
   const groups: Map<string, OrchestratorGroup> = new Map(
     instances
       .filter((instance) => instance.orchestrator !== undefined)
       .map((orchestrator) => [orchestrator.id, { orchestrator, children: [] }]),
   );
+  const conductors: Map<string, ConductorGroup> = new Map();
   const normal: Instance[] = [];
   for (const instance of instances) {
     if (instance.orchestrator !== undefined) continue;
+    const name: string | undefined = conductorName(instance.parentId);
+    if (name !== undefined) {
+      const conductor: ConductorGroup = conductors.get(name) ?? { name, children: [] };
+      conductor.children.push(instance);
+      conductors.set(name, conductor);
+      continue;
+    }
     const group: OrchestratorGroup | undefined = groups.get(instance.parentId ?? "");
     (group?.children ?? normal).push(instance);
   }
-  return { groups: [...groups.values()], normal };
+  return { groups: [...groups.values()], conductors: [...conductors.values()], normal };
 }
 
 // The server only accepts a permutation of every id, so the normal ids swap among their own

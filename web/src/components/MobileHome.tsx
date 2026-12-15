@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { ChildState, Instance, PrEventsResponse } from "../types";
 import { sortByWaiting } from "../agentState";
 import type { Need } from "../needsYou";
+import { conductorName } from "../railGroups";
 import { btnGhost, btnPrimary } from "../ui";
 import { ActionSheet } from "./ActionSheet";
 import { GradientEffect } from "./GradientEffect";
@@ -162,7 +163,7 @@ export function MobileHome({
             {standalone.length === 0 ? (
               <div className={emptyBox}>No standalone instances.</div>
             ) : (
-              sortByWaiting(standalone, agentStates).map((instance) => card(instance))
+              sortByWaiting(standalone, agentStates).map((instance) => card(instance, conductorName(instance.parentId)))
             )}
           </div>
         </Section>

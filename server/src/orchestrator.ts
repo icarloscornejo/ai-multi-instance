@@ -1,9 +1,16 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { DEFAULT_ORCHESTRATOR_CONFIG, isValidOrchestrator, isValidTag, loadState } from "./store";
+import {
+  CONDUCTOR_PARENT_PREFIX,
+  DEFAULT_ORCHESTRATOR_CONFIG,
+  isConductorParentId,
+  isValidOrchestrator,
+  isValidTag,
+  loadState,
+} from "./store";
 import { isLocalRequest, isLocalRequestHost } from "./requestHost";
 import { assertPasteable } from "./tmux";
-import type { BranchAction, CreateInstancePayload, InstanceRecord, InstanceTag, OrchestratorConfig } from "./types";
+import type { BranchAction, ConductorToken, CreateInstancePayload, DashboardState, InstanceRecord, InstanceTag, OrchestratorConfig } from "./types";
 
 const TOKEN_BYTES = 32;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -19,19 +26,53 @@ export function createOrchestratorToken(): { token: string; tokenHash: string } 
   return { token, tokenHash: hashToken(token) };
 }
 
-export function findOrchestratorByToken(
-  instances: InstanceRecord[],
-  token: string,
-  hashKey: "tokenHash" | "conductorTokenHash" = "tokenHash"
-): InstanceRecord | undefined {
+function hashMatches(presented: Buffer, stored: string | undefined): boolean {
+  return stored !== undefined && SHA256_HEX.test(stored) && timingSafeEqual(presented, Buffer.from(stored, "hex"));
+}
+
+export function findOrchestratorByToken(instances: InstanceRecord[], token: string): InstanceRecord | undefined {
   const presented: Buffer = Buffer.from(hashToken(token), "hex");
-  return instances.find((instance) => {
-    const stored: string | undefined = instance[hashKey];
-    if (instance.orchestrator === undefined || stored === undefined || !SHA256_HEX.test(stored)) {
-      return false;
-    }
-    return timingSafeEqual(presented, Buffer.from(stored, "hex"));
-  });
+  return instances.find((instance) => instance.orchestrator !== undefined && hashMatches(presented, instance.tokenHash));
+}
+
+export function findConductorByToken(conductors: ConductorToken[], token: string): ConductorToken | undefined {
+  const presented: Buffer = Buffer.from(hashToken(token), "hex");
+  return conductors.find((entry) => hashMatches(presented, entry.hash));
+}
+
+export function isConductorParent(parent: InstanceRecord): boolean {
+  return isConductorParentId(parent.id);
+}
+
+// What the child routes read as "the orchestrator" for a conductor with no instance behind it.
+// Never saved: its session name is only a lock key, and no pane or file exists for it.
+function conductorParent(entry: ConductorToken): InstanceRecord {
+  const id: string = `${CONDUCTOR_PARENT_PREFIX}${entry.name}`;
+  return {
+    id,
+    label: entry.name,
+    locationPath: "",
+    tmuxSession: id,
+    provider: "custom",
+    command: "",
+    model: null,
+    effort: null,
+    fontSize: 0,
+    createdAt: entry.createdAt,
+    orchestrator: { config: { ...DEFAULT_ORCHESTRATOR_CONFIG } },
+  };
+}
+
+// The registry's instances plus one stand-in per conductor, for every lookup of a parent by id.
+export function withConductorParents(state: DashboardState): InstanceRecord[] {
+  return [...state.instances, ...(state.conductors ?? []).map(conductorParent)];
+}
+
+// The parent a child's parentId names: a live orchestrator, or a stand-in for a conductor that
+// still has its entry. Undefined for anything else, a revoked conductor included.
+export function findParent(state: DashboardState, parentId: string | undefined): InstanceRecord | undefined {
+  if (parentId === undefined) return undefined;
+  return withConductorParents(state).find((candidate) => candidate.id === parentId && candidate.orchestrator !== undefined);
 }
 
 // A copy for responses: the hashes stay in the registry but are never served.
@@ -99,11 +140,18 @@ export async function conductorGate(request: Request, response: Response, next: 
     return;
   }
   try {
-    const orchestrator: InstanceRecord | undefined = findOrchestratorByToken((await loadState()).instances, token, "conductorTokenHash");
-    if (orchestrator === undefined) {
+    const state: DashboardState = await loadState();
+    const entry: ConductorToken | undefined = findConductorByToken(state.conductors ?? [], token);
+    if (entry === undefined) {
       next();
       return;
     }
+    // A copied entry acts as its orchestrator while that instance lives, so its children stay visible.
+    // The creation time too: an id can be reused by a newer orchestrator.
+    const orchestrator: InstanceRecord =
+      state.instances.find(
+        (instance) => instance.id === entry.instanceId && instance.createdAt === entry.createdAt && instance.orchestrator !== undefined
+      ) ?? conductorParent(entry);
     if (refuseNonLocal(request, response)) return;
     if (!CONDUCTOR_ROUTES.some((route) => (route.method === undefined || route.method === request.method) && route.path.test(request.path))) {
       response.status(401).json({ error: "The conductor token does not open this route." });

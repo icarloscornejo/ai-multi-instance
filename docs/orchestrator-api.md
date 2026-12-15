@@ -8,7 +8,7 @@ An orchestrator is an agent session that splits work into child sessions and fol
 2. In its terminal, the agent already has `MI_URL`, `MI_TOKEN` and `MI_INSTANCE_ID`, the `mi` command and `MI_GUIDE`, the path of [the guide](orchestrator-guide.md) written for agents. A Claude orchestrator also starts with [the playbook](#the-playbook) loaded: ask it for work and it drafts tickets, launches children, verifies and merges. Tell a Codex or Cursor orchestrator to read the guide.
 3. You can type `mi child list` yourself in that terminal at any time.
 
-What it can do, and nothing more: create children (each with its own branch and worktree when needed, a tag and a first message), list them with their state, close them with a result (`completed`, `failed` or `cancelled`, a short text and a link), detach one so it becomes a normal instance, and add an existing git repository to MI's locations. It cannot touch instances it did not create, its token opens nothing beyond that (and making a [conductor token](#conductor-token)), and the token only works from this machine. A child with uncommitted work keeps its worktree when closed, and `mi` says so.
+What it can do, and nothing more: create children (each with its own branch and worktree when needed, a tag and a first message), list them with their state, close them with a result (`completed`, `failed` or `cancelled`, a short text and a link), detach one so it becomes a normal instance, and add an existing git repository to MI's locations. It cannot touch instances it did not create, its token opens nothing beyond that, and the token only works from this machine. A child with uncommitted work keeps its worktree when closed, and `mi` says so.
 
 `mi` lives in `server/scripts/shims`, which MI puts first on PATH in every dashboard pane: there it wins over any other `mi` you have installed. It needs `MI_TOKEN` or `MI_CONDUCTOR_TOKEN`, so with neither it only prints what is missing. `mi --help` lists the options.
 
@@ -33,16 +33,22 @@ An instance created with an `orchestrator` object (`POST /api/instances`, body `
 
 ## Authentication
 
-`Authorization: Bearer <MI_TOKEN>` is accepted only on `/api/orchestrator/children*`, `/api/orchestrator/locations` and `/api/orchestrator/conductor-token`, and only from local requests (a request that came through the public tunnel gets 403). Every other route still needs the password session, and the orchestrator token never opens them. A missing or wrong token on those paths gets 401, even when the request also carries a password session.
+`Authorization: Bearer <MI_TOKEN>` is accepted only on `/api/orchestrator/children*` and `/api/orchestrator/locations`, and only from local requests (a request that came through the public tunnel gets 403). Every other route still needs the password session, and the orchestrator token never opens them. A missing or wrong token on those paths gets 401, even when the request also carries a password session.
 
 ## Conductor token
 
 For a process of the orchestrator that runs outside its terminal (a LaunchAgent, for example), which has no `MI_TOKEN`.
 
-- `POST /orchestrator/conductor-token` with `{"scope": "conductor"}` (orchestrator token) answers `{token, scope}`. The token is shown only there; MI stores its sha256 as `conductorTokenHash` and never serves it. One per orchestrator: creating again replaces it.
-- `DELETE /orchestrator/conductor-token` (orchestrator token) removes it and answers `{revoked}`. Deleting the orchestrator also ends it.
+A conductor token is its own entry in MI (`name`, sha256 `hash`, `createdAt`), not part of any instance, so closing or deleting any instance never revokes it. Only the person manages them, with the password session and from a local request:
+
+- `POST /conductor-tokens` with `{"name": "drvr"}` (letters, digits, dot, dash, underscore, up to 40) answers 201 `{name, token}`. The token is shown only there; MI stores its sha256 and never serves it. An existing name answers 409: revoke it first.
+- `GET /conductor-tokens` lists `{name, createdAt}`, never a hash.
+- `DELETE /conductor-tokens/:name` removes it (404 if unknown) and answers `{revoked}`. A hash an orchestrator instance still holds for it goes too. Children it created keep their link to the name, so a new token with the same name takes them over.
+- `mi conductor token create|list|revoke` does the same from a terminal, logging in with `MI_PASSWORD` (not needed on a dashboard with no password).
+- Children created with it have `parentId` `conductor:<name>`: no instance has that id. They show in the rail under the name, and have no maxChildren limit.
+- On upgrade MI copies every token hash an orchestrator instance holds (`tokenHash`, `conductorTokenHash`) to a conductor entry with the same hash, named after the instance, so configs holding those tokens keep working. While that orchestrator still exists the entry acts as it (same children); after it is deleted the entry acts as a conductor of that name.
 - Local requests only; through the tunnel it gets 403.
-- It acts for its orchestrator on exactly these routes (the list is `CONDUCTOR_ROUTES` in `server/src/orchestrator.ts`):
+- It acts on exactly these routes (the list is `CONDUCTOR_ROUTES` in `server/src/orchestrator.ts`):
   - everything under `/orchestrator/children`
   - `POST /orchestrator/locations`
   - `GET /ticket-queue` (same answer the person gets)
