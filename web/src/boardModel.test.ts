@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adjacentChild, buildCards, buildColumns, cardStatus, hasStages, stageStep, type BoardCard, type BoardSources } from "./boardModel";
+import { hookWords } from "./hooks/useAgentStates";
 import type { HistoryRecord, Instance, LiveStatus } from "./types";
 
 const instance = (id: string, extra: Partial<Instance> = {}): Instance =>
@@ -230,6 +231,35 @@ describe("buildColumns", () => {
     const staged = buildCards(sources({ sessionData: { [first]: at(1), [second]: at(0) } }));
     const columns = buildColumns(staged, { ...ALL, group: "stages" });
     expect(columns.map((column) => column.title).slice(0, 2)).toEqual(["Plan", "Code"]);
+  });
+});
+
+describe("hook based child states", () => {
+  const entry = (childState: "limited" | "error" | "blocked_by_dialog" | "ended" | "unknown") =>
+    ({ state: "idle", childState, updatedAt: "2026-11-02T10:00:00Z" }) as const;
+  const cards = buildCards(
+    sources({
+      entries: {
+        "idle-kid": entry("limited"),
+        "stalled-kid": entry("error"),
+        "busy-kid": entry("blocked_by_dialog"),
+        "asking-kid": entry("ended"),
+        "codex-kid": entry("unknown"),
+      },
+    }),
+  );
+
+  it("keeps every card on the board: what needs the person under Waiting, the rest under No status", () => {
+    const columns = buildColumns(cards, ALL);
+    const column = (title: string): string[] => titles(columns.find((one) => one.title === title)?.cards ?? []);
+    expect(column("Waiting")).toEqual(["idle-kid", "ABC-1", "busy-kid"]);
+    expect(column("No status")).toEqual(["asking-kid", "codex-kid"]);
+    expect(cards.map((card) => card.word)).toEqual(["limited", "error", "blocked by dialog", "ended", "unknown"]);
+  });
+
+  it("gives restart and answers no hook word for a child that cannot take them", () => {
+    expect(hookWords({ a: entry("limited"), b: entry("ended"), c: entry("unknown"), d: entry("blocked_by_dialog") }))
+      .toEqual({ a: "idle" });
   });
 });
 

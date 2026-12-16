@@ -6,8 +6,15 @@ import type { DashboardState, InstanceRecord } from "./types";
 
 const world = vi.hoisted(() => ({
   instances: [] as unknown[],
-  agent: { state: "working", updatedAt: "2026-01-01T00:00:00Z" },
+  agent: { state: "working", updatedAt: "2026-01-01T00:00:00Z" } as { state: string; updatedAt: string; promptedAt?: number },
+  screen: "",
+  // Whether an Enter reaches Claude, which then reports the prompt.
+  hears: true,
 }));
+const INPUT = vi.hoisted(() => ["⏺ Done.", "─".repeat(40), "❯ ", "─".repeat(40), "  ⏵⏵ auto mode on"].join("\n"));
+function submitted(): void {
+  if (world.hears) world.agent = { ...world.agent, promptedAt: Date.now() };
+}
 vi.mock("./store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./store")>()),
   loadState: vi.fn(async () => ({ instances: world.instances }) as unknown as DashboardState),
@@ -20,6 +27,7 @@ vi.mock("./tmux", () => ({
   lastClientInput: vi.fn(),
   isPaneInMode: vi.fn(),
   submitPaste: vi.fn(),
+  capturePane: vi.fn(async () => world.screen),
 }));
 vi.mock("./agentState", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agentState")>()),
@@ -70,8 +78,10 @@ beforeEach(async () => {
   _resetChildMessageDeliveryForTests();
   world.instances = [parent, child];
   world.agent = { state: "working", updatedAt: "2026-01-02T09:59:00Z" };
-  vi.mocked(pasteToSession).mockReset().mockResolvedValue({ submitted: true });
-  vi.mocked(submitPaste).mockReset().mockResolvedValue("submitted");
+  world.screen = INPUT;
+  world.hears = true;
+  vi.mocked(pasteToSession).mockReset().mockImplementation(async () => (submitted(), { submitted: true }));
+  vi.mocked(submitPaste).mockReset().mockImplementation(async () => (submitted(), "submitted"));
   vi.mocked(lastClientInput).mockReset().mockResolvedValue(null);
   vi.mocked(isPaneInMode).mockReset().mockResolvedValue(false);
   vi.mocked(lastPasteAt).mockReset();
@@ -99,6 +109,49 @@ describe("queued child messages", () => {
     expect(await listChildMessages(child.id, parent)).toEqual([
       expect.objectContaining({ status: "delivered", createdAt: "2026-01-02T10:00:00.000Z", deliveredAt: "2026-01-02T13:00:00.000Z" }),
     ]);
+  });
+
+  it("pastes nothing until the input box is on screen with an empty prompt", async () => {
+    await enqueueChildMessage(child, parent, PRIVATE_TEXT);
+    idleSince("2026-01-02T09:59:00Z");
+    for (const screen of [" Quick safety check\n ❯ No, exit\n\n enter to confirm", INPUT.replace("❯ ", "❯ a draft")]) {
+      world.screen = screen;
+      await deliverQueuedMessages();
+    }
+    expect(pasted()).toEqual([]);
+    world.screen = INPUT;
+    await deliverQueuedMessages();
+    expect(pasted()).toEqual([PRIVATE_TEXT]);
+  });
+
+  it("is delivered only once a prompt newer than the paste is reported, and holds the next one until then", async () => {
+    world.hears = false;
+    await enqueueChildMessage(child, parent, PRIVATE_TEXT);
+    await enqueueChildMessage(child, parent, "second");
+    idleSince("2026-01-02T09:59:00Z");
+    world.agent.promptedAt = Date.now() - 1;
+    await deliverQueuedMessages();
+    world.agent = { state: "working", updatedAt: "2026-01-02T10:00:00Z", promptedAt: Date.now() - 1 };
+    at("2026-01-02T10:00:05.000Z");
+    await deliverQueuedMessages();
+    expect(await statuses()).toEqual(["queued", "queued"]);
+
+    world.agent.promptedAt = Date.parse("2026-01-02T10:00:00.400Z");
+    await deliverQueuedMessages();
+    expect((await listChildMessages(child.id, parent))[0]).toMatchObject({ status: "delivered", deliveredAt: "2026-01-02T10:00:00.400Z" });
+    expect(pasted()).toEqual([PRIVATE_TEXT]);
+  });
+
+  it("ends as unsubmitted when no prompt is reported in 30 s, without a second Enter", async () => {
+    world.hears = false;
+    await enqueueChildMessage(child, parent, PRIVATE_TEXT);
+    idleSince("2026-01-02T09:59:00Z");
+    await deliverQueuedMessages();
+    at("2026-01-02T10:00:31.000Z");
+    await deliverQueuedMessages();
+    expect(await statuses()).toEqual(["unsubmitted"]);
+    expect(pasteToSession).toHaveBeenCalledTimes(1);
+    expect(submitPaste).not.toHaveBeenCalled();
   });
 
   it("stays queued while the input holds a text MI never submitted", async () => {
