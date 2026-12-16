@@ -2,11 +2,11 @@ import { useState, type ReactNode } from "react";
 import type { ChildState, Instance, PrEventsResponse } from "../types";
 import { sortByWaiting } from "../agentState";
 import type { Need } from "../needsYou";
-import { conductorName } from "../railGroups";
+import { groupInstances } from "../railGroups";
 import { btnGhost, btnPrimary } from "../ui";
 import { ActionSheet } from "./ActionSheet";
 import { GradientEffect } from "./GradientEffect";
-import { InstanceCard, LineIcon } from "./InstanceCard";
+import { InstanceCard, LineIcon, NETWORK_ICON } from "./InstanceCard";
 import { NeedList } from "./NeedsYou";
 
 interface MobileHomeProps {
@@ -14,6 +14,8 @@ interface MobileHomeProps {
   agentStates: Record<string, ChildState>;
   prEvents?: PrEventsResponse;
   onOpenInstance: (instanceId: string) => void;
+  // A conductor's child opens in the side panel, like an orchestrator's from its Board.
+  onOpenChild: (instanceId: string) => void;
   onNewInstance: () => void;
   onSettingsClick: () => void;
   onDeleteRequest: (instance: Instance) => void;
@@ -48,6 +50,7 @@ export function MobileHome({
   agentStates,
   prEvents,
   onOpenInstance,
+  onOpenChild,
   onNewInstance,
   onSettingsClick,
   onDeleteRequest,
@@ -59,17 +62,16 @@ export function MobileHome({
 }: MobileHomeProps) {
   const [longPressedInstance, setLongPressedInstance] = useState<Instance | null>(null);
 
-  const ids: Set<string> = new Set(instances.map((instance) => instance.id));
-  const orchestrators: Instance[] = instances.filter((instance) => instance.orchestrator !== undefined);
-  // Children are reached through their orchestrator; one whose parent is gone stays listed here.
-  const standalone: Instance[] = instances.filter(
-    (instance) => instance.orchestrator === undefined && !ids.has(instance.parentId ?? ""),
-  );
+  // The same grouping as the rail.
+  const { groups, conductors, normal } = groupInstances(instances);
+  const childrenOf: Map<string, Instance[]> = new Map(groups.map((group) => [group.orchestrator.id, group.children]));
+  const summary = (children: Instance[]): string =>
+    `${children.length} child sessions · ${needs.filter((need) => children.includes(need.instance)).length} need you`;
 
   // The V4's .home-grid: as many columns as fit on desktop, one on a phone.
   const cardsClassName: string = embedded ? "grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-[9px]" : "flex flex-col gap-[9px]";
 
-  const card = (instance: Instance, subtitle?: string) => (
+  const card = (instance: Instance, subtitle?: string, open: (instanceId: string) => void = onOpenInstance) => (
     <InstanceCard
       key={instance.id}
       instance={instance}
@@ -77,7 +79,7 @@ export function MobileHome({
       agentState={agentStates[instance.id]}
       prEventsPending={prEvents?.[instance.id]?.pending}
       prEventsProvider={prEvents?.[instance.id]?.provider}
-      onOpen={() => onOpenInstance(instance.id)}
+      onOpen={() => open(instance.id)}
       onLongPress={() => setLongPressedInstance(instance)}
     />
   );
@@ -146,24 +148,42 @@ export function MobileHome({
           )}
         </Section>
 
-        {orchestrators.length > 0 && (
+        {(groups.length > 0 || conductors.length > 0) && (
           <Section title="Orchestrators">
             <div className={cardsClassName}>
-              {sortByWaiting(orchestrators, agentStates).map((orchestrator) => {
-                const childCount: number = instances.filter((instance) => instance.parentId === orchestrator.id).length;
-                const needingCount: number = needs.filter((need) => need.instance.parentId === orchestrator.id).length;
-                return card(orchestrator, `${childCount} child sessions · ${needingCount} need you`);
-              })}
+              {sortByWaiting(groups.map((group) => group.orchestrator), agentStates).map((orchestrator) =>
+                card(orchestrator, summary(childrenOf.get(orchestrator.id) ?? [])),
+              )}
+              {/* A conductor has no session or Board to go to: its group opens in place. */}
+              {conductors.map(({ name, children }) => (
+                <details key={`conductor:${name}`} className="group open:col-span-full">
+                  <summary className="flex min-h-[74px] cursor-pointer list-none items-center gap-[12px] rounded-[13px] border border-border bg-surface px-[13px] py-[16px] leading-[normal] text-txt-primary active:bg-raised [&::-webkit-details-marker]:hidden">
+                    <LineIcon>{NETWORK_ICON}</LineIcon>
+                    <span className="min-w-0 flex-1">
+                      <strong className="block text-[15px] font-bold [overflow-wrap:anywhere]">{name}</strong>
+                      <small className="mt-[5px] block text-[12px] text-txt-secondary">{summary(children)}</small>
+                    </span>
+                    <span className="group-open:rotate-90">
+                      <LineIcon>
+                        <path d="m9 6 6 6-6 6" />
+                      </LineIcon>
+                    </span>
+                  </summary>
+                  <div className={`mt-[9px] pl-[16px] ${cardsClassName}`}>
+                    {sortByWaiting(children, agentStates).map((child) => card(child, undefined, onOpenChild))}
+                  </div>
+                </details>
+              ))}
             </div>
           </Section>
         )}
 
         <Section title="Instances">
           <div className={cardsClassName}>
-            {standalone.length === 0 ? (
+            {normal.length === 0 ? (
               <div className={emptyBox}>No standalone instances.</div>
             ) : (
-              sortByWaiting(standalone, agentStates).map((instance) => card(instance, conductorName(instance.parentId)))
+              sortByWaiting(normal, agentStates).map((instance) => card(instance))
             )}
           </div>
         </Section>

@@ -33,6 +33,7 @@ function renderHome(instances: Instance[], needs: Need[] = [], agentStates: Reco
       needs={needs}
       needCount={needs.length}
       onOpenInstance={noop}
+      onOpenChild={noop}
       onNewInstance={noop}
       onSettingsClick={noop}
       onDeleteRequest={noop}
@@ -66,6 +67,19 @@ describe("MobileHome", () => {
 
   it("keeps a child listed when its orchestrator is gone", () => {
     expect(renderHome([CHILD])).toContain(">child-one<");
+  });
+
+  it("groups a conductor's children with their count and waiting count, away from Instances", () => {
+    const first: Instance = { ...INSTANCE, id: "d-1", label: "drvr-one", parentId: "conductor:drvr" };
+    const second: Instance = { ...INSTANCE, id: "d-2", label: "drvr-two", parentId: "conductor:drvr" };
+    const markup: string = renderHome([first, second], [need(first)]);
+    const group: string = markup.slice(markup.indexOf("<details"), markup.indexOf("</details>"));
+    expect(markup.indexOf(">Orchestrators<")).toBeLessThan(markup.indexOf("<details"));
+    expect(group).toContain(">drvr<");
+    expect(group).toContain("2 child sessions · 1 need you");
+    expect(group).toContain(">drvr-one<");
+    expect(group).toContain(">drvr-two<");
+    expect(markup.slice(markup.indexOf(">Instances<"))).toContain("No standalone instances.");
   });
 
   it("shows the two empty boxes with no instances", () => {

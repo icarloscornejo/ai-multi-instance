@@ -15,7 +15,7 @@ const LONG_PRESS_MS = 450;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 
 // The V4 "network" and "terminal" icons.
-const NETWORK_ICON = (
+export const NETWORK_ICON = (
   <>
     <rect x="9" y="3" width="6" height="5" rx="1" />
     <rect x="3" y="16" width="6" height="5" rx="1" />

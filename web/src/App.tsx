@@ -1225,6 +1225,7 @@ export function App() {
                       }
                       openSession(instanceId);
                     }}
+                    onOpenChild={openPanel}
                     onNewInstance={() => setIsNewInstanceModalOpen(true)}
                     onSettingsClick={openSettings}
                     onDeleteRequest={setDeleteRequest}
@@ -1424,6 +1425,7 @@ export function App() {
                   agentStates={shownStates}
                   prEvents={prEvents}
                   onOpenInstance={enterMobileTerminal}
+                  onOpenChild={openPanel}
                   onNewInstance={() => setIsNewInstanceModalOpen(true)}
                   onSettingsClick={openSettings}
                   onDeleteRequest={setDeleteRequest}
