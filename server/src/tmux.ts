@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { inputImageCount, isPromptEmpty } from "./restartCommand";
+import { claudeScreen, inputImageCount, isPromptEmpty } from "./restartCommand";
 
 const execFileAsync = promisify(execFile);
 
@@ -311,7 +311,7 @@ const ENTER_DELAY_MS = 200;
 
 // Bracketed paste through a named buffer, so the text is data and never keystrokes or shell.
 // A failed tmux call is replaced by a fixed message: tmux echoes the argv, which holds the text.
-// Once the paste landed it counts as delivered even if Enter fails, so callers never repeat it.
+// Once the paste landed, a failed Enter is `submitted: false`: callers never paste the text again.
 // Exported so a caller can refuse a text before any side effect, with the same errors the paste raises.
 export function assertPasteable(text: string): void {
   if (text.includes("\u001b")) throw new TmuxError("Refusing to paste text with an escape character");
@@ -413,6 +413,31 @@ export async function pasteToSession(
   } catch {
     return { submitted: false };
   }
+}
+
+// Enter for a paste left without one, never the text again. "gone": it can no longer be submitted on
+// its own (input empty, or something newer is in there with it). "wait": ask again later, which is
+// also the answer after a restart, when the text in the input cannot be told apart.
+export async function submitPaste(
+  sessionName: string,
+  target: string,
+  pasted: { atMs: number; clientInput: number | null }
+): Promise<"submitted" | "wait" | "gone"> {
+  if (await isPaneInMode(target)) return "wait";
+  const screen: string = await capturePane(target, PROMPT_CAPTURE_LINES);
+  // Only a positive input box: on a dialog, Enter would answer it.
+  // shortcut: an input starting "1." reads as a dialog option and waits until it expires; tell them apart if that shows up.
+  if (claudeScreen(screen) !== "input") return "wait";
+  if (isPromptEmpty(screen)) {
+    unsubmittedSessions.delete(sessionName);
+    return "gone";
+  }
+  if ((lastPasteAt(sessionName) ?? 0) > pasted.atMs) return "gone";
+  if (!unsubmittedSessions.has(sessionName)) return "wait";
+  if ((await lastClientInput(sessionName)) !== pasted.clientInput) return "gone";
+  await runTmux(["send-keys", "-t", target, "Enter"]);
+  unsubmittedSessions.delete(sessionName);
+  return "submitted";
 }
 
 // Seconds since the newest keystroke of any client attached to the session, null when none.

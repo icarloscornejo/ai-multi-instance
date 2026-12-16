@@ -17,6 +17,9 @@ vi.mock("./tmux", () => ({
   pasteToSession: vi.fn(),
   lastPasteAt: vi.fn(),
   hasUnsubmittedPaste: vi.fn(),
+  lastClientInput: vi.fn(),
+  isPaneInMode: vi.fn(),
+  submitPaste: vi.fn(),
 }));
 vi.mock("./agentState", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agentState")>()),
@@ -25,7 +28,7 @@ vi.mock("./agentState", async (importOriginal) => ({
   resolveAgentStates: vi.fn(async (instances: InstanceRecord[]) => ({ [instances[0].id]: { ...world.agent } })),
 }));
 
-import { hasUnsubmittedPaste, lastPasteAt, pasteToSession } from "./tmux";
+import { hasUnsubmittedPaste, isPaneInMode, lastClientInput, lastPasteAt, pasteToSession, submitPaste } from "./tmux";
 import {
   _resetChildMessageDeliveryForTests,
   _useChildMessageFileForTests,
@@ -68,6 +71,10 @@ beforeEach(async () => {
   world.instances = [parent, child];
   world.agent = { state: "working", updatedAt: "2026-01-02T09:59:00Z" };
   vi.mocked(pasteToSession).mockReset().mockResolvedValue({ submitted: true });
+  vi.mocked(submitPaste).mockReset().mockResolvedValue("submitted");
+  vi.mocked(lastClientInput).mockReset().mockResolvedValue(null);
+  vi.mocked(isPaneInMode).mockReset().mockResolvedValue(false);
+  vi.mocked(lastPasteAt).mockReset();
 });
 
 afterEach(async () => {
@@ -88,7 +95,7 @@ describe("queued child messages", () => {
 
     idleSince("2026-01-02T12:59:00Z");
     await deliverQueuedMessages();
-    expect(pasteToSession).toHaveBeenCalledWith(child.tmuxSession, PRIVATE_TEXT, "%1");
+    expect(pasteToSession).toHaveBeenCalledWith(child.tmuxSession, PRIVATE_TEXT, "%1", expect.any(Function));
     expect(await listChildMessages(child.id, parent)).toEqual([
       expect.objectContaining({ status: "delivered", createdAt: "2026-01-02T10:00:00.000Z", deliveredAt: "2026-01-02T13:00:00.000Z" }),
     ]);
@@ -209,6 +216,81 @@ describe("queued child messages", () => {
       expect.objectContaining({ status: "delivered", deliveredAt: "2026-01-02T10:00:00.000Z" }),
       expect.objectContaining({ status: "queued" }),
     ]);
+  });
+
+  // A paste whose Enter was not sent, at 10:00:00, with a second message behind it.
+  async function leftUnsubmitted(beforePaste: () => void = () => undefined): Promise<void> {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(pasteToSession).mockResolvedValueOnce({ submitted: false });
+    await enqueueChildMessage(child, parent, PRIVATE_TEXT);
+    await enqueueChildMessage(child, parent, "second");
+    idleSince("2026-01-02T09:59:00Z");
+    beforePaste();
+    await deliverQueuedMessages();
+  }
+
+  it("is delivered only once an Enter-only retry submits it, even after a restart", async () => {
+    await leftUnsubmitted();
+    expect(await statuses()).toEqual(["queued", "queued"]);
+    expect(await fs.readFile(file, "utf8")).not.toContain(PRIVATE_TEXT);
+
+    _resetChildMessageDeliveryForTests();
+    vi.mocked(submitPaste).mockResolvedValueOnce("wait");
+    await deliverQueuedMessages();
+    world.agent.state = "waiting";
+    await deliverQueuedMessages();
+    expect(submitPaste).toHaveBeenCalledTimes(1);
+    expect(await statuses()).toEqual(["queued", "queued"]);
+
+    at("2026-01-02T10:00:03.000Z");
+    idleSince("2026-01-02T09:59:00Z");
+    await deliverQueuedMessages();
+    expect(submitPaste).toHaveBeenLastCalledWith(child.tmuxSession, "%1", { atMs: Date.parse("2026-01-02T10:00:00.000Z"), clientInput: null });
+    expect(pasted()).toEqual([PRIVATE_TEXT]);
+    expect((await listChildMessages(child.id, parent))[0]).toMatchObject({ status: "delivered", deliveredAt: "2026-01-02T10:00:03.000Z" });
+  });
+
+  it.each([
+    ["its text is gone", () => vi.mocked(submitPaste).mockResolvedValue("gone")],
+    ["it expires", () => at("2026-01-03T10:01:00.000Z")],
+    ["the child is closed", () => (world.instances = [parent])],
+  ])("ends as unsubmitted, never pasted again, when %s", async (_case, happen) => {
+    await leftUnsubmitted();
+    happen();
+    vi.mocked(pasteToSession).mockClear();
+    await deliverQueuedMessages();
+    expect((await listChildMessages(child.id, parent))[0]).toMatchObject({ status: "unsubmitted", deliveredAt: null });
+    expect(pasted()).not.toContain(PRIVATE_TEXT);
+  });
+
+  it("keeps what tmux did when the save fails, after the paste and after the retry", async () => {
+    await leftUnsubmitted(() => vi.spyOn(fs, "rename").mockRejectedValueOnce(Object.assign(new Error("full"), { code: "ENOSPC" })));
+    await deliverQueuedMessages();
+    vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error("full"), { code: "ENOSPC" }));
+    await deliverQueuedMessages();
+    at("2026-01-02T10:00:09.000Z");
+    await deliverQueuedMessages();
+    expect(submitPaste).toHaveBeenCalledTimes(1);
+    expect(pasted()).toEqual([PRIVATE_TEXT]);
+    expect((await listChildMessages(child.id, parent))[0]).toMatchObject({ status: "delivered", deliveredAt: "2026-01-02T10:00:00.000Z" });
+  });
+
+  it("waits while the pane is in a mode or a client just typed, and holds back Enter if either happens", async () => {
+    await enqueueChildMessage(child, parent, PRIVATE_TEXT);
+    idleSince("2026-01-02T09:59:00Z");
+    vi.mocked(isPaneInMode).mockResolvedValueOnce(true);
+    await deliverQueuedMessages();
+    vi.mocked(lastClientInput).mockResolvedValueOnce(Date.now() / 1000 - 1);
+    await deliverQueuedMessages();
+    expect(pasted()).toEqual([]);
+
+    await deliverQueuedMessages();
+    const beforeEnter = vi.mocked(pasteToSession).mock.calls[0][3] as () => Promise<boolean>;
+    expect(await beforeEnter()).toBe(true);
+    vi.mocked(lastClientInput).mockResolvedValueOnce(Date.now() / 1000);
+    expect(await beforeEnter()).toBe(false);
+    vi.mocked(isPaneInMode).mockResolvedValueOnce(true);
+    expect(await beforeEnter()).toBe(false);
   });
 
   it("keeps the text private: 0600 file, removed once finished, never listed or logged", async () => {

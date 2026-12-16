@@ -34,6 +34,7 @@ import {
   isSessionInitIncomplete,
   killSession,
   signalChannel,
+  submitPaste,
   waitForChannelSignal,
 } from "./tmux";
 
@@ -504,16 +505,74 @@ describe("a paste MI never submitted", () => {
   let screen: string;
   let panes: string;
   let pasteFails: boolean;
+  let mode: string;
+  let typed: string;
+  let enterFails: boolean;
 
   beforeEach(() => {
     vi.useFakeTimers();
     screen = prompt("❯ leftover");
     panes = "%3 100";
     pasteFails = false;
+    mode = "00";
+    typed = "";
+    enterFails = false;
     runTmuxMock.mockImplementation(async (_file: string, args: string[]) => {
       if (args[0] === "paste-buffer" && pasteFails) throw execError({});
-      return { stdout: args[0] === "capture-pane" ? screen : args[0] === "list-panes" ? panes : "", stderr: "" };
+      if (args[0] === "send-keys" && enterFails) throw execError({});
+      const outputs: Record<string, string> = { "capture-pane": screen, "list-panes": panes, "display-message": mode, "list-clients": typed };
+      return { stdout: outputs[args[0]] ?? "", stderr: "" };
     });
+  });
+
+  const enters = (): string[][] => runTmuxMock.mock.calls.map((call) => call[1] as string[]).filter((args) => args[0] === "send-keys");
+
+  async function left(session: string): Promise<{ atMs: number; clientInput: number | null }> {
+    await paste(session, false);
+    return { atMs: lastPasteAt(session) as number, clientInput: null };
+  }
+
+  it("submits a paste left without Enter with Enter only, and then forgets it", async () => {
+    const pasted = await left("ccdash-retry");
+    await expect(submitPaste("ccdash-retry", "%3", pasted)).resolves.toBe("submitted");
+    expect(enters()).toEqual([["send-keys", "-t", "%3", "Enter"]]);
+    expect(await hasUnsubmittedPaste("ccdash-retry")).toBe(false);
+  });
+
+  it.each([
+    ["a dialog is on screen", () => (screen = "Do you want to proceed?")],
+    ["the pane is in a mode", () => (mode = "10")],
+  ])("waits while %s", async (_case, happen) => {
+    const pasted = await left("ccdash-wait");
+    happen();
+    await expect(submitPaste("ccdash-wait", "%3", pasted)).resolves.toBe("wait");
+  });
+
+  // The queue logs it and tries again.
+  it("throws when Enter cannot be sent, keeping the paste as unsubmitted", async () => {
+    const pasted = await left("ccdash-broken");
+    enterFails = true;
+    await expect(submitPaste("ccdash-broken", "%3", pasted)).rejects.toBeInstanceOf(Error);
+    expect(await hasUnsubmittedPaste("ccdash-broken")).toBe(true);
+  });
+
+  it("waits on a text it no longer remembers, as after a restart, until the input reads empty", async () => {
+    const pasted = { atMs: 0, clientInput: null };
+    await expect(submitPaste("ccdash-forgotten", "%3", pasted)).resolves.toBe("wait");
+    screen = prompt("❯ ");
+    await expect(submitPaste("ccdash-forgotten", "%3", pasted)).resolves.toBe("gone");
+    expect(enters()).toEqual([]);
+  });
+
+  it.each([
+    ["the input is empty", () => (screen = prompt("❯ ")), 0],
+    ["something else was pasted after it", () => undefined, -1],
+    ["a client typed since", () => (typed = "1762084800"), 0],
+  ])("gives up without Enter when %s", async (_case, happen, older) => {
+    const pasted = await left("ccdash-gone");
+    happen();
+    await expect(submitPaste("ccdash-gone", "%3", { ...pasted, atMs: pasted.atMs + older })).resolves.toBe("gone");
+    expect(enters()).toEqual([]);
   });
 
   afterEach(() => {

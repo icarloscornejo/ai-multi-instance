@@ -59,6 +59,9 @@ vi.mock("./tmux", () => ({
   lastPasteAt: vi.fn(),
   hasUnsubmittedPaste: vi.fn(),
   pasteToSession: vi.fn(),
+  lastClientInput: vi.fn(async () => null),
+  isPaneInMode: vi.fn(async () => false),
+  submitPaste: vi.fn(),
 }));
 vi.mock("./agentState", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agentState")>()),
@@ -619,7 +622,7 @@ describe("child sessions", () => {
       await deliverQueuedMessages();
       await deliverQueuedMessages();
       expect(pasteToSession).toHaveBeenCalledTimes(1);
-      expect(pasteToSession).toHaveBeenCalledWith(done.instance.tmuxSession, "start on MI-9", "%1");
+      expect(pasteToSession).toHaveBeenCalledWith(done.instance.tmuxSession, "start on MI-9", "%1", expect.any(Function));
       expect(vi.mocked(resolveAgentStates).mock.calls.length).toBeGreaterThanOrEqual(2);
     });
   });
@@ -650,7 +653,7 @@ describe("child sessions", () => {
       expect(queued.status).toBe("queued");
 
       await deliverQueuedMessages();
-      expect(pasteToSession).toHaveBeenCalledWith("ccdash-kid00001", "next step", "%1");
+      expect(pasteToSession).toHaveBeenCalledWith("ccdash-kid00001", "next step", "%1", expect.any(Function));
       expect((await post("/kid00001/close")).status).toBe(200);
       const listed = await list("kid00001");
       expect(listed.status).toBe(200);
@@ -1219,7 +1222,7 @@ describe("conductor token", () => {
       const done = (await readNdjson(created)).at(-1) as { instance: { id: string; tmuxSession: string } };
       await deliverQueuedMessages();
       await deliverQueuedMessages();
-      expect(pasteToSession).toHaveBeenCalledWith(done.instance.tmuxSession, "start", "%1");
+      expect(pasteToSession).toHaveBeenCalledWith(done.instance.tmuxSession, "start", "%1", expect.any(Function));
     });
 
     it("stops a token still held by its live orchestrator when the entry is revoked", async () => {
