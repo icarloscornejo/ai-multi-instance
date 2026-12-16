@@ -43,14 +43,11 @@ export interface BoardFilter {
   // A repository name, or "All".
   repo: string;
   group: "status" | "stages";
-  hasJira: boolean;
 }
 
 export interface BoardColumn {
   title: string;
   cards: BoardCard[];
-  // The queue: its rows come from ticketQueueModel, not from cards.
-  queue?: boolean;
   // Set on a state column, to color its header.
   status?: ChildState;
 }
@@ -62,9 +59,19 @@ export const STATUS_WORDS: Record<CardStatus, string> = {
   stalled: "stalled",
   delivered: "delivered",
   background: "background",
+  limited: "limited",
+  error: "error",
+  blocked_by_dialog: "blocked_by_dialog",
+  ended: "ended",
+  unknown: "unknown",
   none: "no status",
   completed: "completed",
 };
+
+// Stuck until the person does something, without being a question the agent asked.
+export const BLOCKED_STATES: readonly CardStatus[] = ["limited", "error", "blocked_by_dialog"];
+// No state to put in a column of its own.
+const NO_STATUS: readonly CardStatus[] = ["none", "ended", "unknown"];
 
 const dollars = (amount: number): string => `$${amount.toFixed(2)}`;
 
@@ -167,10 +174,9 @@ export const matchesFilter = (card: BoardCard, { search, repo }: Pick<BoardFilte
   (repo === "All" || card.repo === repo) &&
   `${card.title} ${card.name} ${card.repo}`.toLowerCase().includes(search.trim().toLowerCase());
 
-export function buildColumns(cards: BoardCard[], { search, repo, group, hasJira }: BoardFilter): BoardColumn[] {
+export function buildColumns(cards: BoardCard[], { search, repo, group }: BoardFilter): BoardColumn[] {
   const shown: BoardCard[] = cards.filter((card) => matchesFilter(card, { search, repo }));
   const withStatus = (...wanted: CardStatus[]): BoardCard[] => shown.filter((card) => wanted.includes(card.status));
-  const queued: BoardColumn[] = hasJira ? [{ title: "Queued", cards: [], queue: true }] : [];
   const completed: BoardColumn = { title: "Completed today", cards: withStatus("completed") };
 
   if (group === "stages") {
@@ -179,20 +185,19 @@ export function buildColumns(cards: BoardCard[], { search, repo, group, hasJira 
     // Pipeline order; "No stage" goes last.
     const position = (card: BoardCard): number => (card.stage === null ? Number.MAX_SAFE_INTEGER : (card.stageIndex ?? 0));
     const stages: string[] = [...new Set([...open].sort((a, b) => position(a) - position(b)).map(stageOf))];
-    return [...queued, ...stages.map((title) => ({ title, cards: open.filter((card) => stageOf(card) === title) })), completed];
+    return [...stages.map((title) => ({ title, cards: open.filter((card) => stageOf(card) === title) })), completed];
   }
   return [
-    ...queued,
     // Attention first.
     ...(["waiting", "stalled", "working", "background", "delivered"] as const).map((status) => ({
       title: status.charAt(0).toUpperCase() + status.slice(1),
       status,
-      cards: withStatus(status),
+      cards: withStatus(status, ...(status === "waiting" ? BLOCKED_STATES : [])),
     })),
     // Idle under the threshold is none of the five.
     ...(cards.some((card) => card.status === "idle") ? [{ title: "Idle", status: "idle" as const, cards: withStatus("idle") }] : []),
     // Codex, Cursor or no agent report no state; they must not disappear from the board.
-    ...(cards.some((card) => card.status === "none") ? [{ title: "No status", cards: withStatus("none") }] : []),
+    ...(cards.some((card) => NO_STATUS.includes(card.status)) ? [{ title: "No status", cards: withStatus(...NO_STATUS) }] : []),
     completed,
   ];
 }

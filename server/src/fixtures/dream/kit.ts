@@ -14,6 +14,7 @@ export interface World {
   projectsDir: string;
   stubDir: string;
   claudeBin: string;
+  drvrBin: string;
   managedDir: string;
   cleanup: () => Promise<void>;
 }
@@ -92,12 +93,27 @@ cat "$D/replies/$N.json"
 `;
   await fs.writeFile(claudeBin, script, { mode: 0o755 });
   await fs.writeFile(path.join(stubDir, "help.txt"), "  --tools\n  --safe-mode\n  --effort\n  --no-session-persistence\n  --permission-mode\n  --output-format\n  --model\n");
+  // Stands in for drvr: keeps argv and the findings file of each intake, exits with drvr-exit.
+  const drvrBin: string = path.join(stubDir, "drvr");
+  await fs.writeFile(
+    drvrBin,
+    `#!/bin/bash
+D="${stubDir}"
+N=$(( $(cat "$D/intake-count" 2>/dev/null || echo 0) + 1 ))
+echo $N > "$D/intake-count"
+printf '%s\\n' "$@" > "$D/intake-argv-$N.txt"
+cp "$2" "$D/intake-$N.jsonl"
+exit $(cat "$D/drvr-exit" 2>/dev/null || echo 0)
+`,
+    { mode: 0o755 },
+  );
   return {
     root,
     repo,
     dataDir,
     projectsDir,
     stubDir,
+    drvrBin,
     claudeBin,
     managedDir,
     cleanup: () => fs.rm(root, { recursive: true, force: true }),
@@ -114,12 +130,19 @@ export async function setReplies(world: World, replies: string[], exitCodes: Rec
   }
 }
 
-export async function callCount(world: World): Promise<number> {
+async function counter(world: World, name: string): Promise<number> {
   try {
-    return Number((await fs.readFile(path.join(world.stubDir, "count"), "utf8")).trim());
+    return Number((await fs.readFile(path.join(world.stubDir, name), "utf8")).trim());
   } catch {
     return 0;
   }
+}
+
+export const callCount = (world: World): Promise<number> => counter(world, "count");
+export const intakeCount = (world: World): Promise<number> => counter(world, "intake-count");
+
+export async function setDrvrExit(world: World, code: number): Promise<void> {
+  await fs.writeFile(path.join(world.stubDir, "drvr-exit"), String(code));
 }
 
 export async function stubFile(world: World, name: string): Promise<string> {

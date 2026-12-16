@@ -39,15 +39,10 @@ vi.mock("./paths", () => ({ pathExists: vi.fn() }));
 vi.mock("./terminal", () => ({ initializeInstanceSession: vi.fn() }));
 // Closing an instance removes its data files: never under the real home.
 vi.mock("./sessionData", () => ({ readSessionData: vi.fn(), removeSessionData: vi.fn(async () => undefined) }));
-// The queue loader reads the host's Jira config and calls out: never from a test.
-vi.mock("./ticketQueue", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./ticketQueue")>()),
-  loadQueueFromEnvironment: vi.fn(async () => ({})),
-}));
 // Flipped by the tests of a dashboard with no password.
 const authMode = vi.hoisted(() => ({ passwordless: false }));
 vi.mock("./tmux", () => ({
-  capturePane: vi.fn(async () => ""),
+  capturePane: vi.fn(async () => ["─".repeat(40), "❯ ", "─".repeat(40)].join("\n")),
   assertPasteable: (text: string) => {
     if (text.includes("\u001b")) throw new Error("Refusing to paste text with an escape character");
   },
@@ -208,7 +203,8 @@ beforeEach(async () => {
   _resetChildMessageDeliveryForTests();
   vi.mocked(readAgentStateFile)
     .mockReset()
-    .mockResolvedValue(JSON.stringify({ state: "idle", paneJobPid: 1, updatedAt: "2026-01-01T00:00:00Z" }));
+    .mockImplementation(async () =>
+      JSON.stringify({ state: "idle", paneJobPid: 1, updatedAt: "2026-01-01T00:00:00Z", promptedAt: Date.now() }));
 });
 
 afterEach(async () => {
@@ -849,7 +845,7 @@ describe("child sessions", () => {
 });
 
 describe("editing an orchestrator config", () => {
-  const stored = { idleThresholdMinutes: 30, historyRetentionDays: 90, maxChildren: 4, jiraProjects: ["MI"] };
+  const stored = { idleThresholdMinutes: 30, historyRetentionDays: 90, maxChildren: 4 };
 
   beforeEach(() => {
     stateHolder.current = baseState([
@@ -1001,7 +997,6 @@ describe("conductor token", () => {
   const ALLOWED: Array<[string, string]> = [
     ["GET", "/orchestrator/children"],
     ["GET", "/orchestrator/children/history"],
-    ["GET", "/ticket-queue?project=MI"],
     ["GET", "/instances/agent-states"],
     ["GET", "/instances/kid00001/session-data"],
     ["GET", "/instances/kid00001/terminal-tail"],
@@ -1020,7 +1015,7 @@ describe("conductor token", () => {
     ["POST", "/conductor-tokens"],
     ["GET", "/conductor-tokens"],
     ["DELETE", "/conductor-tokens/drvr"],
-    ["POST", "/ticket-queue"],
+    ["GET", "/ticket-queue?project=MI"],
     ["HEAD", "/instances/agent-states"],
     ["GET", "/Instances/agent-states"],
     ["GET", "/orchestrator/locations"],
@@ -1040,6 +1035,10 @@ describe("conductor token", () => {
 
   afterEach(() => {
     authMode.passwordless = false;
+  });
+
+  it("has no ticket queue, for the person either", async () => {
+    expect((await call("GET", "/ticket-queue?project=MI", COOKIE)).status).toBe(404);
   });
 
   it("is printed once, stored as a hash only and never logged or served", async () => {
@@ -1093,7 +1092,6 @@ describe("conductor token", () => {
     expect(await revoked.json()).toEqual({ revoked: true });
     expect((await call("DELETE", "/conductor-tokens/other", COOKIE)).status).toBe(404);
     expect((await call("GET", "/orchestrator/children", bearer(token))).status).toBe(401);
-    expect((await call("GET", "/ticket-queue?project=MI", bearer(token))).status).toBe(401);
     expect(savedState().conductors?.map((entry) => entry.name)).toEqual(["drvr"]);
   });
 

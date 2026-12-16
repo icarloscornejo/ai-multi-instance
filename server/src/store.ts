@@ -35,12 +35,9 @@ export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = { idleThresholdMi
 const MAX_CHILDREN_RANGE = { min: 1, max: 100 };
 const IDLE_THRESHOLD_MINUTES_RANGE = { min: 1, max: 1440 };
 const HISTORY_RETENTION_DAYS_RANGE = { min: 1, max: 365 };
-const MAX_JIRA_PROJECTS = 50;
-// Closed shape because these keys will end up inside JQL queries.
-const JIRA_PROJECT_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,19}$/;
 const MAX_TAG_LABEL_LENGTH = 200;
 // Fields that only exist from schema v3 on; a pre-v3 file cannot legitimately carry them.
-const ORCHESTRATION_KEYS = ["orchestrator", "tokenHash", "conductorTokenHash", "parentId", "tag"] as const;
+const ORCHESTRATION_KEYS = ["orchestrator", "tokenHash", "parentId", "tag"] as const;
 
 function normalizeEnabledProviders(value: unknown): AgentProvider[] {
   if (!Array.isArray(value)) {
@@ -92,10 +89,9 @@ function conductorsFromInstances(instances: InstanceRecord[]): ConductorToken[] 
   };
   for (const instance of instances) {
     if (instance.orchestrator === undefined) continue;
-    for (const hash of [instance.conductorTokenHash, instance.tokenHash]) {
-      if (hash === undefined || hash === "" || entries.some((entry) => entry.hash === hash)) continue;
-      entries.push({ name: uniqueName(instance.label), hash, createdAt: instance.createdAt, instanceId: instance.id });
-    }
+    const hash: string | undefined = instance.tokenHash;
+    if (hash === undefined || hash === "" || entries.some((entry) => entry.hash === hash)) continue;
+    entries.push({ name: uniqueName(instance.label), hash, createdAt: instance.createdAt, instanceId: instance.id });
   }
   return entries;
 }
@@ -119,6 +115,7 @@ interface LegacyDashboardState {
       locationPath?: string;
       branch?: string;
       command?: string;
+      conductorTokenHash?: string;
     }
   >;
   sessionsByKey?: Record<string, string>;
@@ -138,7 +135,8 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
   const rawVersion: unknown = rawState.schemaVersion;
   const isKnownVersion: boolean = rawVersion === undefined || rawVersion === 1 || rawVersion === 2 || rawVersion === 3;
   const instances = rawState.instances.map((instance) => {
-    const { worktreePath, slotPath, branch, command, ...rest } = instance;
+    // conductorTokenHash is gone: responses no longer strip it, so it must not survive a load.
+    const { worktreePath, slotPath, branch, command, conductorTokenHash, ...rest } = instance;
     // Every pre-v3 instance is a normal one, even if a rolled-back server re-stamped a v3
     // file as v2 and kept its orchestration fields.
     if (rawVersion !== 3) {
@@ -193,11 +191,7 @@ export function isValidOrchestrator(value: unknown): boolean {
   return (
     isIntegerInRange(config.idleThresholdMinutes, IDLE_THRESHOLD_MINUTES_RANGE) &&
     isIntegerInRange(config.historyRetentionDays, HISTORY_RETENTION_DAYS_RANGE) &&
-    (config.maxChildren === undefined || isIntegerInRange(config.maxChildren, MAX_CHILDREN_RANGE)) &&
-    (config.jiraProjects === undefined ||
-      (Array.isArray(config.jiraProjects) &&
-        config.jiraProjects.length <= MAX_JIRA_PROJECTS &&
-        config.jiraProjects.every((key) => typeof key === "string" && JIRA_PROJECT_KEY_PATTERN.test(key))))
+    (config.maxChildren === undefined || isIntegerInRange(config.maxChildren, MAX_CHILDREN_RANGE))
   );
 }
 
@@ -261,7 +255,6 @@ function isValidInstanceRecord(value: unknown): value is InstanceRecord {
     typeof record.createdAt === "string" &&
     (record.orchestrator === undefined || isValidOrchestrator(record.orchestrator)) &&
     (record.tokenHash === undefined || isNonEmptyString(record.tokenHash)) &&
-    (record.conductorTokenHash === undefined || isNonEmptyString(record.conductorTokenHash)) &&
     (record.parentId === undefined || isNonEmptyString(record.parentId)) &&
     (record.tag === undefined || isValidTag(record.tag))
   );

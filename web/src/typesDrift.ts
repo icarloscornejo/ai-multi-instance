@@ -28,6 +28,6 @@ export type TypesDrift = [
   >,
   // publicInstance strips the two hashes; the web view also leaves configDir out.
   Expect<
-    Equals<Flat<web.Instance>, Flat<Omit<server.InstanceRecord, "tokenHash" | "conductorTokenHash" | "configDir">>>
+    Equals<Flat<web.Instance>, Flat<Omit<server.InstanceRecord, "tokenHash" | "configDir">>>
   >,
 ];

@@ -57,6 +57,8 @@ const AGENT_STATE_HOOK_EVENTS: readonly string[] = [
   "StopFailure",
   "SessionStart",
   "SessionEnd",
+  "SubagentStart",
+  "SubagentStop",
 ];
 const codexShimPath: string = path.resolve(import.meta.dirname, "../scripts/shims/codex");
 const cursorLauncherPath: string = path.resolve(import.meta.dirname, "../scripts/cursor-session-launcher.mjs");

@@ -60,6 +60,7 @@ describe("claude shim hooks", () => {
   const eventNames = [
     "PermissionRequest", "Notification", "PreToolUse", "UserPromptSubmit", "PostToolUse",
     "PostToolUseFailure", "Stop", "StopFailure", "SessionStart", "SessionEnd",
+    "SubagentStart", "SubagentStop",
   ];
 
   it("injects the agent state hooks in the --settings JSON argument", async () => {

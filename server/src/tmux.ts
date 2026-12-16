@@ -556,8 +556,8 @@ export async function getOriginalPaneId(sessionName: string): Promise<string> {
 }
 
 // -J joins wrapped lines, so a long resume hint stays on one line.
-export async function capturePane(target: string, lines: number): Promise<string> {
-  return runTmux(["capture-pane", "-p", "-J", "-t", target, "-S", `-${lines}`]);
+export async function capturePane(target: string, lines: number, escapes: boolean = false): Promise<string> {
+  return runTmux(["capture-pane", "-p", "-J", ...(escapes ? ["-e"] : []), "-t", target, "-S", `-${lines}`]);
 }
 
 // Pane sends can carry the launch command or typed text, and tmux echoes argv in its errors,

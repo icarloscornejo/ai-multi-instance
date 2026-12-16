@@ -100,7 +100,6 @@ describe("parseOrchestratorConfig", () => {
       idleThresholdMinutes: 10,
       historyRetentionDays: 30,
       maxChildren: 5,
-      jiraProjects: ["MI"],
     });
   });
 

@@ -25,7 +25,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
 import type { ChildState, Instance, PrEventsResponse, UpdateStatus } from "../types";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
-import { sortByWaiting } from "../agentState";
+import { needsPerson, sortByWaiting } from "../agentState";
 import { THEME_LABELS, nextThemePreference, type Theme, type ThemePreference } from "../theme";
 import {
   getHostCollapsedOrchestrators,
@@ -214,8 +214,8 @@ function rowTone(isActive: boolean, kind: ChildState | undefined): string {
   // Opaque tints mixed over the panel, as in the V4. The active row keeps its own fill.
   const fill: string = isActive
     ? "bg-soft"
-    : kind === "waiting"
-      ? "bg-[color-mix(in_srgb,var(--color-amber)_7%,var(--color-panel))]"
+    : needsPerson(kind)
+      ?"bg-[color-mix(in_srgb,var(--color-amber)_7%,var(--color-panel))]"
       : kind === "stalled"
         ? "bg-[color-mix(in_srgb,var(--color-red)_7%,var(--color-panel))]"
         : "hover:bg-soft";

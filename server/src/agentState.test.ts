@@ -384,11 +384,6 @@ describe("waiting requests", () => {
     expect(entry.wait).toBeUndefined();
   }));
 
-  it("does not turn a resolved child into a stalled one", async () => {
-    const entry = await resolve(inputBox(), {}, instance("c1", { parentId: "0rch0000" }), 60);
-    expect(entry).toMatchObject({ state: "idle", childState: "idle" });
-    expect(entry.needSince).toBeUndefined();
-  });
 
   it("is only a possible wait when <row> (every row)", async () => await eachRowAsync([
     ["the screen cannot be read", new Error("no pane"), {}, 1],

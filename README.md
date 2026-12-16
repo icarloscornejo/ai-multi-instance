@@ -187,7 +187,7 @@ npm run e2e                       # run the suite
 - [Services and remote access](docs/services-and-remote.md): the `midev`
   service, running it by hand, updates, Quick and Named tunnels.
 - [How it works](docs/how-it-works.md): tmux bridge, providers, resume, live
-  data, the password gate, the tunnels and the Jira ticket queue inside.
+  data, the password gate and the tunnels inside.
 - [Orchestrators](docs/orchestrator-api.md): make an agent split work into
   child sessions with the `mi` command, the playbook it loads, and the token
   API behind it.

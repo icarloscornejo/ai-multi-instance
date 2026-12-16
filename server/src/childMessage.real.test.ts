@@ -14,7 +14,8 @@ vi.mock("./store", async (importOriginal) => ({
 // The agent is faked (there is no claude process here); tmux is the real one.
 vi.mock("./agentState", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agentState")>()),
-  readAgentStateFile: vi.fn(async () => JSON.stringify({ state: "idle", updatedAt: new Date().toISOString(), paneJobPid: 1 })),
+  readAgentStateFile: vi.fn(async () =>
+    JSON.stringify({ state: "idle", updatedAt: new Date().toISOString(), paneJobPid: 1, promptedAt: Date.now() })),
   probePaneAgent: vi.fn(),
   resolveAgentStates: vi.fn(async (instances: InstanceRecord[]) => ({
     [instances[0].id]: { state: "idle", updatedAt: new Date().toISOString() },

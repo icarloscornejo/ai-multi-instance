@@ -510,18 +510,27 @@ describe("conductor tokens in the registry", () => {
   const ORCH_TOKEN = "5f4dcc3b5aa765d61d8327deb882cf99";
   const CONDUCTOR_TOKEN = "098f6bcd4621d373cade4e832627b4f6";
 
-  it("copies the conductor and orchestrator hashes of every instance, with the same hash and a free name", () => {
+  it("copies the orchestrator hash of every instance, with the same hash and a free name", () => {
     const state = makeOrchestrationState();
     const orch = instanceOf(state, "orch");
-    state.instances.push({ ...orch, id: "orch2", label: "orchestrator", tmuxSession: "other", tokenHash: "bbbb", conductorTokenHash: undefined });
+    state.instances.push({ ...orch, id: "orch2", label: "orchestrator", tmuxSession: "other", tokenHash: "bbbb" });
 
     const migrated = migrateLegacyState(state as never);
 
     expect(migrated.conductors).toEqual([
-      { name: "orchestrator", hash: CONDUCTOR_TOKEN, createdAt: orch.createdAt, instanceId: "orch" },
-      { name: "orchestrator-token", hash: ORCH_TOKEN, createdAt: orch.createdAt, instanceId: "orch" },
-      { name: "orchestrator-token-2", hash: "bbbb", createdAt: orch.createdAt, instanceId: "orch2" },
+      { name: "orchestrator", hash: ORCH_TOKEN, createdAt: orch.createdAt, instanceId: "orch" },
+      { name: "orchestrator-token", hash: "bbbb", createdAt: orch.createdAt, instanceId: "orch2" },
     ]);
+    expect(isValidDashboardState(migrated)).toBe(true);
+  });
+
+  it("drops a stored conductorTokenHash, which nothing strips from responses any more", () => {
+    const state = makeOrchestrationState();
+    Object.assign(instanceOf(state, "orch"), { conductorTokenHash: CONDUCTOR_TOKEN });
+
+    const migrated = migrateLegacyState(state as never);
+
+    expect(JSON.stringify(migrated)).not.toContain(CONDUCTOR_TOKEN);
     expect(isValidDashboardState(migrated)).toBe(true);
   });
 
@@ -529,15 +538,11 @@ describe("conductor tokens in the registry", () => {
     const state = makeOrchestrationState();
     const orch = instanceOf(state, "orch");
     orch.label = "KESTRA orchestrator (main) " + "x".repeat(60);
-    state.instances.push({ ...orch, id: "orch2", label: "***", tmuxSession: "other", tokenHash: "bbbb", conductorTokenHash: undefined });
+    state.instances.push({ ...orch, id: "orch2", label: "***", tmuxSession: "other", tokenHash: "bbbb" });
 
     const migrated = migrateLegacyState(state as never);
 
-    expect(migrated.conductors?.map((entry) => entry.name)).toEqual([
-      "KESTRA-orchestrator-main-xxxxx",
-      "KESTRA-orchestrator-main-xxxxx-token",
-      "orchestrator",
-    ]);
+    expect(migrated.conductors?.map((entry) => entry.name)).toEqual(["KESTRA-orchestrator-main-xxxxx", "orchestrator"]);
     expect(isValidDashboardState(migrated)).toBe(true);
   });
 
@@ -586,9 +591,8 @@ function makeOrchestrationState(): DashboardState {
         ...base,
         id: "orch",
         label: "orchestrator",
-        orchestrator: { config: { jiraProjects: ["MI", "PDE"], maxChildren: 5, idleThresholdMinutes: 10, historyRetentionDays: 30 } },
+        orchestrator: { config: { maxChildren: 5, idleThresholdMinutes: 10, historyRetentionDays: 30 } },
         tokenHash: "5f4dcc3b5aa765d61d8327deb882cf99",
-        conductorTokenHash: "098f6bcd4621d373cade4e832627b4f6",
       },
       { ...base, id: "kid", label: "child", parentId: "orch", tag: { label: "MI-14", link: "https://example.atlassian.net/browse/MI-14" } },
       { ...base, id: "plain", label: "plain" },
@@ -615,13 +619,11 @@ const INVALID_ORCHESTRATION_CASES: Array<[string, (state: DashboardState) => voi
   ["historyRetentionDays 0", (state) => { instanceOf(state, "orch").orchestrator!.config.historyRetentionDays = 0; }],
   ["historyRetentionDays 366", (state) => { instanceOf(state, "orch").orchestrator!.config.historyRetentionDays = 366; }],
   ["a missing idleThresholdMinutes", (state) => { delete (instanceOf(state, "orch").orchestrator!.config as Partial<{ idleThresholdMinutes: number }>).idleThresholdMinutes; }],
-  ["a jiraProjects entry that is not a project key", (state) => { instanceOf(state, "orch").orchestrator!.config.jiraProjects = ["A OR 1=1"]; }],
   ["a javascript tag link", (state) => { instanceOf(state, "kid").tag = { label: "x", link: "javascript:alert(1)" }; }],
   ["an ftp tag link", (state) => { instanceOf(state, "kid").tag = { label: "x", link: "ftp://example.com/file" }; }],
   ["a malformed tag link", (state) => { instanceOf(state, "kid").tag = { label: "x", link: "not a url" }; }],
   ["an empty tag label", (state) => { instanceOf(state, "kid").tag = { label: "" }; }],
   ["an empty tokenHash", (state) => { instanceOf(state, "orch").tokenHash = ""; }],
-  ["an empty conductorTokenHash", (state) => { instanceOf(state, "orch").conductorTokenHash = ""; }],
   ["a null orchestrator", (state) => { (instanceOf(state, "orch") as unknown as Record<string, unknown>).orchestrator = null; }],
 ];
 
@@ -634,9 +636,9 @@ describe("orchestration fields", () => {
     _resetStoreStateForTests();
     const loaded = await loadState();
 
-    // The conductor entries are what the upgrade copies from the two hashes.
+    // The conductor entry is what the upgrade copies from the token hash.
     expect(loaded).toEqual({ ...state, conductors: loaded.conductors });
-    expect(loaded.conductors).toHaveLength(2);
+    expect(loaded.conductors).toHaveLength(1);
   });
 
   it("accepts an orchestrator with only the required config values", () => {

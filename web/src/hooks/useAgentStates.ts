@@ -50,8 +50,15 @@ export function useAgentStates(
     };
   }, [enabled]);
 
-  const agentStates: Record<string, AgentState> = Object.fromEntries(
-    Object.entries(agentEntries).map(([instanceId, entry]) => [instanceId, entry.state]),
+  return { agentStates: hookWords(agentEntries), agentEntries, loaded };
+}
+
+// What restart and answers go by. A child with no agent, no report or a dialog up has no hook word.
+export function hookWords(entries: AgentStatesResponse): Record<string, AgentState> {
+  const unreachable: readonly (string | undefined)[] = ["ended", "unknown", "blocked_by_dialog"];
+  return Object.fromEntries(
+    Object.entries(entries)
+      .filter(([, entry]) => !unreachable.includes(entry.childState))
+      .map(([instanceId, entry]) => [instanceId, entry.state]),
   );
-  return { agentStates, agentEntries, loaded };
 }

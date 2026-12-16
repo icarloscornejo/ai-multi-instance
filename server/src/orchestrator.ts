@@ -76,8 +76,8 @@ export function findParent(state: DashboardState, parentId: string | undefined):
 }
 
 // A copy for responses: the hashes stay in the registry but are never served.
-export function publicInstance(instance: InstanceRecord): Omit<InstanceRecord, "tokenHash" | "conductorTokenHash"> {
-  const { tokenHash: _tokenHash, conductorTokenHash: _conductorTokenHash, ...rest } = instance;
+export function publicInstance(instance: InstanceRecord): Omit<InstanceRecord, "tokenHash"> {
+  const { tokenHash: _tokenHash, ...rest } = instance;
   return rest;
 }
 
@@ -92,7 +92,7 @@ export function parseOrchestratorConfig(raw: unknown): OrchestratorConfig | null
   const rawConfig: unknown = raw.config === undefined ? {} : raw.config;
   if (!isPlainObject(rawConfig)) return null;
   const config: Record<string, unknown> = { ...DEFAULT_ORCHESTRATOR_CONFIG };
-  for (const key of ["idleThresholdMinutes", "historyRetentionDays", "maxChildren", "jiraProjects"]) {
+  for (const key of ["idleThresholdMinutes", "historyRetentionDays", "maxChildren"]) {
     if (rawConfig[key] !== undefined) config[key] = rawConfig[key];
   }
   return isValidOrchestrator({ config }) ? (config as unknown as OrchestratorConfig) : null;
@@ -125,7 +125,6 @@ function refuseNonLocal(request: Request, response: Response): boolean {
 const CONDUCTOR_ROUTES: ReadonlyArray<{ method?: string; path: RegExp }> = [
   { path: /^\/orchestrator\/children(\/.*)?$/ },
   { method: "POST", path: /^\/orchestrator\/locations\/?$/ },
-  { method: "GET", path: /^\/ticket-queue\/?$/ },
   { method: "GET", path: /^\/instances\/agent-states\/?$/ },
   { method: "GET", path: /^\/instances\/[^/]+\/(session-data|terminal-tail)\/?$/ },
 ];

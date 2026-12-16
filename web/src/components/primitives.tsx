@@ -81,7 +81,7 @@ export function StatusLabel({ kind, showDot = false }: { kind: StatusKind; showD
   return (
     <span className={`inline-flex items-center gap-[6px] text-[11px] leading-[normal] ${weight} ${statusTone(kind)}`}>
       {showDot && <span data-dot="" aria-hidden="true" className={`h-[6px] w-[6px] rounded-full ${dot}`} />}
-      {kind === "possible" ? "Possible wait" : kind.charAt(0).toUpperCase() + kind.slice(1)}
+      {kind === "possible" ? "Possible wait" : kind.charAt(0).toUpperCase() + kind.slice(1).replace(/_/g, " ")}
     </span>
   );
 }

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -124,18 +124,7 @@ describe("agent state hook script: event mapping", () => {
     expect(await readState()).toMatchObject({ state: "working", event: "PostToolUse" });
   });
 
-  it("removes the state file on session end and prints nothing", async () => {
-    runHook(JSON.stringify({ hook_event_name: "Stop", session_id: "s" }));
-    expect(await readState()).not.toBeNull();
-
-    const { stdout, status } = runHook(JSON.stringify({ hook_event_name: "SessionEnd", session_id: "s" }));
-
-    expect(status).toBe(0);
-    expect(stdout).toBe("");
-    expect(await readState()).toBeNull();
-  });
-
-  it("session end with no file to remove still exits 0 and prints nothing", () => {
+  it("session end with no earlier file still exits 0 and prints nothing", () => {
     const { stdout, status } = runHook(JSON.stringify({ hook_event_name: "SessionEnd" }));
 
     expect(status).toBe(0);
@@ -293,6 +282,110 @@ describe("agent state hook script: never blocks or breaks the agent", () => {
     const fileMode: number = (await fs.stat(stateFile())).mode & 0o777;
     expect(directoryMode).toBe(0o700);
     expect(fileMode & 0o077).toBe(0);
+  });
+});
+
+// Payload shapes taken from Claude Code 2.1.350.
+describe("agent state hook script: background work, failures and endings", () => {
+  const send = (payload: Record<string, unknown>): void => void runHook(JSON.stringify({ session_id: "s", ...payload }));
+  const prompt = (text: string): void => send({ hook_event_name: "UserPromptSubmit", prompt: text });
+  const stop = (extra: Record<string, unknown> = {}): void => send({ hook_event_name: "Stop", ...extra });
+  const subagent = (event: "SubagentStart" | "SubagentStop", id: string): void => send({ hook_event_name: event, agent_id: id });
+  const backgroundShell = (id: string): void =>
+    send({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { run_in_background: true }, tool_response: { backgroundTaskId: id } });
+
+  it("keeps the ids of live subagents and background shells until each one ends", async () => {
+    prompt("go");
+    subagent("SubagentStart", "a1");
+    subagent("SubagentStart", "a2");
+    backgroundShell("b1");
+    expect((await readState())?.background).toEqual(["a1", "a2", "b1"]);
+
+    subagent("SubagentStop", "a1");
+    subagent("SubagentStop", "a1");
+    prompt("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>");
+    expect((await readState())?.background).toEqual(["a2"]);
+  });
+
+  it("takes the running list of a main Stop as the truth", async () => {
+    prompt("go");
+    subagent("SubagentStart", "lost");
+    stop({ background_tasks: [{ id: "b9", type: "shell", status: "running" }, { id: "old", type: "shell", status: "completed" }] });
+    expect((await readState())?.background).toEqual(["b9"]);
+    stop({ background_tasks: [] });
+    expect((await readState())?.background).toBeUndefined();
+  });
+
+  it("never writes anything that is not an id into the list", async () => {
+    prompt("go");
+    subagent("SubagentStart", "a private sentence");
+    backgroundShell("$(rm -rf)");
+    expect((await readState())?.background).toBeUndefined();
+  });
+
+  it("loses no id when subagents start at once", async () => {
+    prompt("go");
+    const ids: string[] = ["a1", "a2", "a3", "a4", "a5", "a6"];
+    await Promise.all(
+      ids.map(
+        (id) =>
+          new Promise<void>((resolve) => {
+            const hook = spawn("bash", [hookScript], {
+              env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homeDirectory, AI_MULTI_INSTANCE_ID: INSTANCE_ID },
+            });
+            hook.on("close", () => resolve());
+            hook.stdin.end(JSON.stringify({ session_id: "s", hook_event_name: "SubagentStart", agent_id: id }));
+          })
+      )
+    );
+    expect(((await readState())?.background as string[]).sort()).toEqual(ids);
+  });
+
+  it("leaves an idle parent idle while its subagent uses tools", async () => {
+    prompt("go");
+    subagent("SubagentStart", "a1");
+    stop();
+    const before = await readState();
+    send({ hook_event_name: "PostToolUse", tool_name: "Read", agent_id: "a1" });
+    expect(await readState()).toEqual(before);
+  });
+
+  it("returns to what it was once a subagent's question is answered", async () => {
+    stop();
+    send({ hook_event_name: "PermissionRequest", tool_name: "Bash", agent_id: "a1" });
+    send({ hook_event_name: "Notification", notification_type: "permission_prompt" });
+    expect(await readState()).toMatchObject({ state: "waiting" });
+    send({ hook_event_name: "PostToolUse", tool_name: "Bash", agent_id: "a1" });
+    expect(await readState()).toMatchObject({ state: "idle" });
+  });
+
+  it("stamps a person's prompt in milliseconds, keeps it, and ignores harness notices", async () => {
+    const before: number = Date.now();
+    prompt("go");
+    const stamped = (await readState())?.promptedAt as number;
+    expect(stamped).toBeGreaterThanOrEqual(before);
+    expect(stamped).toBeLessThanOrEqual(Date.now());
+    stop();
+    prompt('<agent-message from="a1">done</agent-message>');
+    expect((await readState())?.promptedAt).toBe(stamped);
+  });
+
+  it.each([
+    ["rate_limit", { resets_at: "2026-12-16T20:00:00Z" }, { type: "rate_limit", resetsAt: "2026-12-16T20:00:00Z" }],
+    ["overloaded", { error_details: "resets 3pm" }, { type: "overloaded" }],
+  ])("keeps the %s failure of a stopped turn until the next one", async (error, extra, failure) => {
+    prompt("go");
+    send({ hook_event_name: "StopFailure", error, ...extra });
+    send({ hook_event_name: "Notification", notification_type: "idle_prompt" });
+    expect(await readState()).toMatchObject({ state: "idle", failure });
+    prompt("again");
+    expect((await readState())?.failure).toBeUndefined();
+  });
+
+  it("records the end of a session with its reason", async () => {
+    stop();
+    send({ hook_event_name: "SessionEnd", reason: "prompt_input_exit" });
+    expect(await readState()).toMatchObject({ state: "ended", endReason: "prompt_input_exit" });
   });
 });
 

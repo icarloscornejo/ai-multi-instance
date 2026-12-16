@@ -5,10 +5,10 @@ import { FIXED_ISO, INSTANCES, mockApi, stubTerminalSocket, type SocketStub } fr
 const minutesAgo = (minutes: number): string => new Date(Date.parse(FIXED_ISO) - minutes * 60_000).toISOString();
 const BASE: Instance = INSTANCES[0];
 const instance = (id: string, extra: Partial<Instance> = {}): Instance => ({ ...BASE, id, label: id, tmuxSession: id, ...extra });
-const boss = (jira: boolean): Instance =>
+const boss = (): Instance =>
   instance("kestra", {
     orchestrator: {
-      config: { idleThresholdMinutes: 10, historyRetentionDays: 7, maxChildren: 40, ...(jira && { jiraProjects: ["ABC"] }) },
+      config: { idleThresholdMinutes: 10, historyRetentionDays: 7, maxChildren: 40 },
     },
   });
 
@@ -30,7 +30,6 @@ const CLOSED: HistoryRecord = {
 
 interface Options {
   children?: number;
-  jira?: boolean;
   stopped?: boolean;
   width?: number;
 }
@@ -41,12 +40,12 @@ interface Opened {
   unmocked: string[];
 }
 
-async function openApp(page: Page, { children = 5, jira = false, stopped = false, width = 1440 }: Options = {}): Promise<Opened> {
+async function openApp(page: Page, { children = 5, stopped = false, width = 1440 }: Options = {}): Promise<Opened> {
   await page.setViewportSize({ width, height: width > 767 ? 900 : 844 });
   await page.clock.setFixedTime(FIXED_ISO);
   const unmocked: string[] = await mockApi(page, "app");
   const list: Instance[] = [
-    boss(jira),
+    boss(),
     ...Array.from({ length: children }, (_unused, index) => instance(`child-${index + 1}`, { parentId: "kestra" })),
   ];
   // Children cycle through waiting, working, idle, stalled and no state at all.
@@ -62,13 +61,11 @@ async function openApp(page: Page, { children = 5, jira = false, stopped = false
     };
   });
   await page.route(
-    (url) => url.pathname.startsWith("/api/instances") || ["/api/history", "/api/ticket-queue"].includes(url.pathname),
+    (url) => url.pathname.startsWith("/api/instances") || url.pathname === "/api/history",
     async (route) => {
       const { pathname } = new URL(route.request().url());
       const json = (body: unknown): Promise<void> => route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
       if (route.request().method() !== "GET") return route.fallback();
-      if (pathname === "/api/ticket-queue")
-        return json({ project: "ABC", generatedAt: FIXED_ISO, baseUrl: "https://jira.example", ready: [], blocked: [], sequenced: [] });
       if (pathname === "/api/history") return json(children === 0 ? [] : [CLOSED]);
       if (pathname === "/api/instances") return json(list);
       if (pathname === "/api/instances/agent-states") return json(states);
@@ -125,7 +122,6 @@ test("5 children: counts, attention, columns, search, filter and inspector", asy
   await expect(attention.getByRole("listitem").first()).toContainText("child-4");
   for (const name of ["Waiting", "Stalled", "Working", "Background", "Delivered", "Idle", "No status", "Completed today"])
     await expect(column(page, name)).toBeVisible();
-  await expect(column(page, "Queued")).toHaveCount(0);
   await expect(column(page, "Stalled").locator("[data-board-card]")).toHaveCount(1);
   await expect(column(page, "Completed today")).toContainText("Closed");
   await expect(column(page, "Completed today")).toContainText("$0.75");

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 
 const POLL_MS = Number(process.env.MI_WATCH_POLL_MS) || 30_000;
 const skipped = new Set(process.argv.slice(2));
-const QUIET_STATES = ["waiting", "delivered", "stalled", "idle", "unknown"];
+const QUIET_STATES = ["waiting", "delivered", "stalled", "idle", "unknown", "limited", "error", "ended", "blocked_by_dialog"];
 let before = new Map();
 
 for (;;) {

@@ -67,7 +67,6 @@ import {
 } from "./git";
 import { reviewRequestFor, type ReviewRequest } from "./reviewRequests";
 import { claudeFallback, codexFallback, enrichCodexStatus, findCodexSessionFile } from "./agentFallback";
-import { loadQueueFromEnvironment, ticketQueueHandler } from "./ticketQueue";
 import {
   listSiblingSnapshots,
   ownedSessionIds,
@@ -1301,10 +1300,6 @@ apiRouter.get(
     response.json(state.instances.map(publicInstance));
   })
 );
-
-// Jira work queue (ready / blocked / sequenced) for KESTRA, behind requireAuth or a conductor
-// token. The handler owns its error bodies so no Jira detail reaches the caller.
-apiRouter.get("/ticket-queue", wrapAsync(ticketQueueHandler(loadQueueFromEnvironment)));
 
 // Read-only, behind requireAuth (the phone reads it over the tunnel) or a local conductor token.
 // What tells a delivered or busy-in-background child apart from an idle one. A child's
@@ -2568,6 +2563,10 @@ apiRouter.get(
           createdAt: child.createdAt,
           session: await getSessionPresence(child.tmuxSession),
           state: states[child.id]?.childState ?? states[child.id]?.state ?? "unknown",
+          agent: states[child.id]?.agent ?? "unknown",
+          resetsAt: states[child.id]?.resetsAt ?? null,
+          dialog: states[child.id]?.dialog ?? null,
+          endReason: states[child.id]?.endReason ?? null,
           needSince: states[child.id]?.needSince ?? null,
           stalled: states[child.id]?.stalled ?? false,
           deliveredAt: states[child.id]?.deliveredAt ?? null,
@@ -2752,7 +2751,6 @@ apiRouter.delete(
       draft.conductors = (draft.conductors ?? []).filter((candidate) => candidate !== entry);
       for (const instance of draft.instances) {
         if (instance.tokenHash === entry.hash) delete instance.tokenHash;
-        if (instance.conductorTokenHash === entry.hash) delete instance.conductorTokenHash;
       }
       return { result: true, nextState: draft };
     });

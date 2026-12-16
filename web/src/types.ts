@@ -26,7 +26,6 @@ export interface Instance {
 }
 
 export interface OrchestratorConfig {
-  jiraProjects?: string[];
   maxChildren?: number;
   idleThresholdMinutes: number;
   historyRetentionDays: number;
@@ -47,16 +46,6 @@ export type PrEventsResponse = Record<
   string,
   { enabled: boolean; paused: boolean; pending: number; status: PrEventsStatus; provider?: "gitlab"; host?: string }
 >;
-
-// The answer of GET /api/ticket-queue (server/src/ticketQueue.ts).
-export interface TicketQueue {
-  project: string;
-  generatedAt: string;
-  baseUrl: string;
-  ready: { key: string; summary: string }[];
-  blocked: { key: string; summary: string; blockedBy: string[] }[];
-  sequenced: { key: string; summary: string; waitingFor: string; sharedFiles: string[] }[];
-}
 
 export interface DashboardConfig {
   locations: string[];
@@ -202,7 +191,9 @@ export interface RestartResult {
 }
 
 // Decided by the server for orchestrator children only (server/src/agentState.ts).
-export type ChildState = AgentState | "delivered" | "background" | "stalled";
+export type ChildState =
+  | AgentState | "delivered" | "background" | "stalled"
+  | "limited" | "error" | "blocked_by_dialog" | "ended" | "unknown";
 
 // pending: a request is proven open. possible: the agent said it waits, nothing confirms it still does.
 export type WaitEvidence = "pending" | "possible";

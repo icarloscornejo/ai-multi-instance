@@ -64,14 +64,22 @@ export type StatusKind =
   | "delivered"
   | "working"
   | "background"
-  | "idle";
+  | "idle"
+  | "limited"
+  | "error"
+  | "blocked_by_dialog"
+  | "ended"
+  | "unknown";
 
 // Waiting ambar, stalled/failed/stopped rojo, completed/delivered verde, working azul suave.
 // Background (gris) e idle quedan neutros; el punto lleno o hueco los separa.
 export function statusTone(kind: StatusKind): string {
   switch (kind) {
     case "waiting":
+    case "limited":
+    case "blocked_by_dialog":
       return "text-status-warn";
+    case "error":
     case "stalled":
     case "failed":
     case "stopped":

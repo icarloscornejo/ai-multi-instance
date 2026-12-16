@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adjacentChild, buildCards, buildColumns, cardStatus, hasStages, stageStep, type BoardCard, type BoardSources } from "./boardModel";
+import { hookWords } from "./hooks/useAgentStates";
 import type { HistoryRecord, Instance, LiveStatus } from "./types";
 
 const instance = (id: string, extra: Partial<Instance> = {}): Instance =>
@@ -50,7 +51,7 @@ const sources = (extra: Partial<BoardSources> = {}): BoardSources => ({
   ...extra,
 });
 
-const ALL = { search: "", repo: "All", group: "status", hasJira: false } as const;
+const ALL = { search: "", repo: "All", group: "status" } as const;
 const titles = (cards: BoardCard[]): string[] => cards.map((card) => card.title);
 
 describe("buildCards", () => {
@@ -167,7 +168,6 @@ describe("stage bar", () => {
   });
 });
 
-// The queue wording lives in ticketQueueModel.test.ts.
 describe("card links", () => {
   it("keeps the http issue link of open and closed sessions, and nothing else", () => {
     const link = "https://jira.example/browse/ABC-1";
@@ -197,9 +197,8 @@ describe("buildColumns", () => {
     expect(titles(columns[0].cards)).toEqual(["asking-kid"]);
     expect(titles(columns[1].cards)).toEqual(["ABC-1"]);
     expect(titles(columns[5].cards)).toEqual(["idle-kid"]);
-    const without = buildColumns(cards.filter((card) => !["none", "idle"].includes(card.status)), { ...ALL, hasJira: true });
-    expect(without.map((column) => column.title)).toEqual(["Queued", ...FIVE, "Completed today"]);
-    expect(without[0].queue).toBe(true);
+    const without = buildColumns(cards.filter((card) => !["none", "idle"].includes(card.status)), ALL);
+    expect(without.map((column) => column.title)).toEqual([...FIVE, "Completed today"]);
   });
 
   it("searches title, name and repo and filters by repository, keeping the columns", () => {
@@ -230,6 +229,35 @@ describe("buildColumns", () => {
     const staged = buildCards(sources({ sessionData: { [first]: at(1), [second]: at(0) } }));
     const columns = buildColumns(staged, { ...ALL, group: "stages" });
     expect(columns.map((column) => column.title).slice(0, 2)).toEqual(["Plan", "Code"]);
+  });
+});
+
+describe("hook based child states", () => {
+  const entry = (childState: "limited" | "error" | "blocked_by_dialog" | "ended" | "unknown") =>
+    ({ state: "idle", childState, updatedAt: "2026-11-02T10:00:00Z" }) as const;
+  const cards = buildCards(
+    sources({
+      entries: {
+        "idle-kid": entry("limited"),
+        "stalled-kid": entry("error"),
+        "busy-kid": entry("blocked_by_dialog"),
+        "asking-kid": entry("ended"),
+        "codex-kid": entry("unknown"),
+      },
+    }),
+  );
+
+  it("keeps every card on the board: what needs the person under Waiting, the rest under No status", () => {
+    const columns = buildColumns(cards, ALL);
+    const column = (title: string): string[] => titles(columns.find((one) => one.title === title)?.cards ?? []);
+    expect(column("Waiting")).toEqual(["idle-kid", "ABC-1", "busy-kid"]);
+    expect(column("No status")).toEqual(["asking-kid", "codex-kid"]);
+    expect(cards.map((card) => card.word)).toEqual(["limited", "error", "blocked_by_dialog", "ended", "unknown"]);
+  });
+
+  it("gives restart and answers no hook word for a child that cannot take them", () => {
+    expect(hookWords({ a: entry("limited"), b: entry("ended"), c: entry("unknown"), d: entry("blocked_by_dialog") }))
+      .toEqual({ a: "idle" });
   });
 });
 

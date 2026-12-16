@@ -9,11 +9,11 @@ import {
   type BoardColumn,
   type BoardFilter,
   type CardStatus,
+  BLOCKED_STATES,
 } from "../boardModel";
 import { scopeRecords } from "../history";
-import { useBoardData, useTicketQueue } from "../hooks/useBoardData";
+import { useBoardData } from "../hooks/useBoardData";
 import { formatWaited, type Need } from "../needsYou";
-import { queueStatus, type QueueRow, type QueueStatus } from "../ticketQueueModel";
 import type { AgentStatesResponse, ChildState, Instance, LiveStatus } from "../types";
 import { inputClassName, statusTone, type StatusKind } from "../ui";
 import { GradientEffect } from "./GradientEffect";
@@ -115,7 +115,7 @@ function CardShell({ link, name, layout, children }: { link: string | null; name
 
 // Always a full line of its own: under the title on a board column, last everywhere else.
 function StageBar({ step, status, layout }: { step: number; status: CardStatus; layout: Layout }) {
-  const current: string = status === "waiting" ? "bg-amber" : status === "stalled" ? "bg-red" : "bg-ink";
+  const current: string = status === "waiting" || BLOCKED_STATES.includes(status) ?"bg-amber" : status === "stalled" ? "bg-red" : "bg-ink";
   return (
     <span
       role="img"
@@ -180,27 +180,6 @@ function Row({ card, layout, onClick }: { card: BoardCard; layout: Layout; onCli
   );
 }
 
-// A queued task has no session yet, so the card opens its detail in place.
-function QueueTask({ row, layout }: { row: QueueRow; layout: Layout }) {
-  const [open, setOpen] = useState<boolean>(false);
-  return (
-    <CardShell link={row.url} name={row.key} layout={layout}>
-      <button
-        type="button"
-        data-queue-row=""
-        aria-expanded={open}
-        title={row.detail ?? undefined}
-        className={`${rowClassName(layout)} hover:bg-raised`}
-        onClick={() => setOpen(!open)}
-      >
-        <RowMain title={row.key} subtitle={row.summary} />
-        <span className={VALUE}>{row.state}</span>
-        {open && <span className={`${VALUE} w-full md:col-span-full`}>{row.detail ?? "No session yet."}</span>}
-      </button>
-    </CardShell>
-  );
-}
-
 function Group({
   title,
   status,
@@ -210,7 +189,7 @@ function Group({
 }: {
   title: string;
   status?: ChildState;
-  count: number | null;
+  count: number;
   layout: Layout;
   children: ReactNode;
 }) {
@@ -227,19 +206,11 @@ function Group({
           )}
           {title}
         </h3>
-        {count !== null && <span className={COUNT}>{count}</span>}
+        <span className={COUNT}>{count}</span>
       </div>
       <div className={`flex flex-col gap-[7px] ${panel}`}>{children}</div>
     </section>
   );
-}
-
-function QueueErrors({ errors }: { errors: string[] }) {
-  return errors.map((error) => (
-    <p key={error} role="status" className="break-words p-[8px] text-[12px] text-status-warn">
-      {error}
-    </p>
-  ));
 }
 
 // Every child's events, newest first. A failed request keeps the last list.
@@ -275,14 +246,13 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
   const [repo, setRepo] = useState<string>("All");
   const [layout, setLayout] = useState<Layout>("board");
   const [group, setGroup] = useState<BoardFilter["group"]>("status");
-  const [queueShown, setQueueShown] = useState<boolean>(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   // Takes the keyboard away from the terminal this view covers.
   useEffect(() => {
     headingRef.current?.focus();
-  }, [queueShown]);
+  }, []);
 
   // "/" reaches the search.
   useEffect(() => {
@@ -300,16 +270,7 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
   const cards: BoardCard[] = buildCards({ orchestrator, instances, entries, ...data });
   const childNeeds: Need[] = needs.filter((need) => need.instance.parentId === orchestrator.id);
   const staged: boolean = hasStages(cards);
-  const jiraProjects: string[] = orchestrator.orchestrator?.config.jiraProjects ?? [];
-  const jira = useTicketQueue(jiraProjects);
-  // The repository filter is about sessions, so only the search narrows the queue.
-  const queue: QueueStatus = queueStatus(jiraProjects, jira.queues, jira.errors, search);
-  const columns: BoardColumn[] = buildColumns(cards, {
-    search,
-    repo,
-    group: staged ? group : "status",
-    hasJira: jiraProjects.length > 0,
-  });
+  const columns: BoardColumn[] = buildColumns(cards, { search, repo, group: staged ? group : "status" });
   const repos: string[] = [...new Set(cards.map((card) => card.repo))];
   const activeShown: number = cards.filter((card) => card.instanceId !== null && matchesFilter(card, { search, repo })).length;
   const closedToday: number = cards.filter((card) => card.instanceId === null).length;
@@ -350,38 +311,6 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
     </section>
   );
 
-  if (queueShown) {
-    return shell(
-      <>
-        {headline(
-          "Orchestration / Queue",
-          "Queue",
-          `${jiraProjects.join(", ")} · Read-only · Manage priority and blockers at the source.`,
-          <Button onClick={() => setQueueShown(false)}>Back to board</Button>,
-        )}
-        <QueueErrors errors={queue.errors} />
-        {(["Ready", "Blocked", "In sequence"] as const).map((state) => {
-          // The search belongs to the board; this view always shows the whole queue.
-          const rows: QueueRow[] = queueStatus(jiraProjects, jira.queues, jira.errors, "").rows.filter((row) => row.state === state);
-          return (
-            <section key={state} aria-label={state}>
-              <div className={SECTION_HEAD}>
-                <h3 className={H3}>{state}</h3>
-                <span className={COUNT}>{rows.length}</span>
-              </div>
-              <div className="flex flex-col gap-[7px] md:gap-0 md:overflow-hidden md:rounded-[13px] md:border md:border-line md:bg-surface">
-                {rows.map((row) => (
-                  <QueueTask key={row.url} row={row} layout="list" />
-                ))}
-                {rows.length === 0 && <div className={EMPTY}>No tasks</div>}
-              </div>
-            </section>
-          );
-        })}
-      </>,
-    );
-  }
-
   return shell(
     <>
       {/* The header band of a gradient theme; two plain wrappers otherwise. */}
@@ -392,10 +321,7 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
             "Orchestration / Overview",
             orchestrator.label,
             `${children.length} active child sessions · ${stopped ? "Stopped" : "Live monitoring"}`,
-            <>
-              {onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>}
-              {jiraProjects.length > 0 && <Button onClick={() => setQueueShown(true)}>Queue</Button>}
-            </>,
+            onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>,
           )}
         </div>
       </div>
@@ -494,32 +420,20 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
           className={`flex flex-col gap-[16px] ${layout === "board" ? "p-[2px_2px_10px] md:grid md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] md:items-start md:gap-[10px] md:overflow-x-auto" : ""}`}
         >
           {columns.map((column) => (
-            <Group key={column.title} title={column.title} status={column.status} layout={layout} count={column.queue ? queue.count : column.cards.length}>
-              {column.queue ? (
-                <>
-                  <QueueErrors errors={queue.errors} />
-                  {queue.rows.map((row) => (
-                    <QueueTask key={row.url} row={row} layout={layout} />
-                  ))}
-                  {queue.note !== null && <div className={EMPTY}>{queue.note}</div>}
-                </>
-              ) : (
-                <>
-                  {column.cards.map((card) => {
-                    const instanceId: string | null = card.instanceId;
-                    return (
-                      <Row
-                        key={card.key}
-                        card={card}
-                        layout={layout}
-                        // A closed session only has its record, which lives in History.
-                        onClick={instanceId === null ? onOpenHistory : () => onOpen(instanceId)}
-                      />
-                    );
-                  })}
-                  {column.cards.length === 0 && <p className={`${MUTED} p-[14px]`}>No sessions</p>}
-                </>
-              )}
+            <Group key={column.title} title={column.title} status={column.status} layout={layout} count={column.cards.length}>
+              {column.cards.map((card) => {
+                const instanceId: string | null = card.instanceId;
+                return (
+                  <Row
+                    key={card.key}
+                    card={card}
+                    layout={layout}
+                    // A closed session only has its record, which lives in History.
+                    onClick={instanceId === null ? onOpenHistory : () => onOpen(instanceId)}
+                  />
+                );
+              })}
+              {column.cards.length === 0 && <p className={`${MUTED} p-[14px]`}>No sessions</p>}
             </Group>
           ))}
         </div>

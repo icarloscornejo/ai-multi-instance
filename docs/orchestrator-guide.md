@@ -44,18 +44,21 @@ A child is in the first of these that applies:
 |---|---|
 | `waiting` | Asks for a permission or an answer. |
 | `working` | In a turn. |
+| `limited` | The last turn stopped on a usage limit; `resetsAt` when Claude said it. |
+| `error` | The last turn stopped on another API error. |
+| `blocked_by_dialog` | A dialog no hook reports is on screen (folder trust, onboarding); `dialog` has its first line. |
 | `delivered` | Idle, and the current turn left a delivery marker. |
-| `background` | Idle, and the agent's footer shows a shell, monitor or background task still running. |
+| `background` | Idle, with a subagent or background shell still running. The agent's footer is read only when the hooks count none. |
 | `stalled` | Idle for longer than your idle threshold. |
 | `idle` | Idle, under the threshold. |
 
-`unknown` means the agent reports no state. `delivered` and `background` children are not in "Needs you".
+`ended` means the session exited (`endReason`). `unknown` means there is no report to go by; `agent` says whether one runs (`none|running|unknown`). `delivered` and `background` children are not in "Needs you".
 
 The delivery marker is a whole line `DONE <KEY> <commit sha>` (for example `DONE MI-67 1a2b3c4`), either in the agent's last message or as the **last** line of `.doer/tickets/*/to-orchestrator.md` in the child's folder (the file is not read when two children share a folder). A new turn clears it. To change the line or the file, write `{"marker": "<regex>", "files": "<relative path, * allowed>"}` to `delivery.json` in `~/Library/Application Support/ai-multi-instance/`; the marker's last two words must still be the key and the sha.
 
 ## Conductor token
 
-A program of yours that runs outside this terminal (a LaunchAgent) needs its own token. It can manage your children, read their state, add locations and read the ticket queue ([details](orchestrator-api.md#conductor-token)). Guard it like a password: creating a child takes a `command` and a first message, so whoever holds the token can run code as your user on this machine.
+A program of yours that runs outside this terminal (a LaunchAgent) needs its own token. It can manage your children, read their state and add locations ([details](orchestrator-api.md#conductor-token)). Guard it like a password: creating a child takes a `command` and a first message, so whoever holds the token can run code as your user on this machine.
 
 - It belongs to MI, not to this orchestrator: it keeps working if this session is closed or deleted, and its children show under its name. Only the person creates it, with the dashboard password in `MI_PASSWORD`, straight into a private file outside any repository so it never shows in a conversation: `(umask 077; mi conductor token create <name> > <file>.new && mv <file>.new <file>)`. A name that exists is refused; `mi conductor token revoke <name>` removes it first.
 - That program runs `mi` (by its path, `server/scripts/shims/mi`) with `MI_CONDUCTOR_TOKEN` set from the file. Do not give it `MI_TOKEN`, which wins over it.
