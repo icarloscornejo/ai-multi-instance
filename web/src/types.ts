@@ -202,7 +202,9 @@ export interface RestartResult {
 }
 
 // Decided by the server for orchestrator children only (server/src/agentState.ts).
-export type ChildState = AgentState | "delivered" | "background" | "stalled";
+export type ChildState =
+  | AgentState | "delivered" | "background" | "stalled"
+  | "limited" | "error" | "blocked_by_dialog" | "ended" | "unknown";
 
 // pending: a request is proven open. possible: the agent said it waits, nothing confirms it still does.
 export type WaitEvidence = "pending" | "possible";

@@ -47,7 +47,7 @@ vi.mock("./ticketQueue", async (importOriginal) => ({
 // Flipped by the tests of a dashboard with no password.
 const authMode = vi.hoisted(() => ({ passwordless: false }));
 vi.mock("./tmux", () => ({
-  capturePane: vi.fn(async () => ""),
+  capturePane: vi.fn(async () => ["─".repeat(40), "❯ ", "─".repeat(40)].join("\n")),
   assertPasteable: (text: string) => {
     if (text.includes("\u001b")) throw new Error("Refusing to paste text with an escape character");
   },
@@ -208,7 +208,8 @@ beforeEach(async () => {
   _resetChildMessageDeliveryForTests();
   vi.mocked(readAgentStateFile)
     .mockReset()
-    .mockResolvedValue(JSON.stringify({ state: "idle", paneJobPid: 1, updatedAt: "2026-01-01T00:00:00Z" }));
+    .mockImplementation(async () =>
+      JSON.stringify({ state: "idle", paneJobPid: 1, updatedAt: "2026-01-01T00:00:00Z", promptedAt: Date.now() }));
 });
 
 afterEach(async () => {

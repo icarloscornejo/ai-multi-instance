@@ -262,6 +262,8 @@ describe("queued child messages", () => {
     vi.spyOn(fs, "rename").mockRejectedValueOnce(Object.assign(new Error("full"), { code: "ENOSPC" }));
     await deliverQueuedMessages();
     at("2026-01-02T10:00:02.000Z");
+    // One pass writes what tmux did, the next confirms it.
+    await deliverQueuedMessages();
     await deliverQueuedMessages();
     expect(pasteToSession).toHaveBeenCalledTimes(1);
     // The retry pass does not paste the next one on the idle from before the first paste.
@@ -322,6 +324,7 @@ describe("queued child messages", () => {
     vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error("full"), { code: "ENOSPC" }));
     await deliverQueuedMessages();
     at("2026-01-02T10:00:09.000Z");
+    await deliverQueuedMessages();
     await deliverQueuedMessages();
     expect(submitPaste).toHaveBeenCalledTimes(1);
     expect(pasted()).toEqual([PRIVATE_TEXT]);

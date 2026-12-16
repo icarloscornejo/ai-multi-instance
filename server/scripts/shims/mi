@@ -238,8 +238,10 @@ function table(rows) {
 }
 
 function childTable(children) {
-  return table([["ID", "LABEL", "BRANCH", "STATE", "STALLED", "DELIVERED", "SESSION", "TAG"]].concat(
-    children.map((child) => [child.id, child.label, child.branch ?? "-", child.state, child.stalled ? "yes" : "-", child.deliveredAt ?? "-", child.session, child.tag?.label ?? "-"])
+  // The one thing to know about a state that needs explaining.
+  const detail = (child) => child.dialog ?? child.endReason ?? (child.resetsAt ? `resets ${child.resetsAt}` : "-");
+  return table([["ID", "LABEL", "BRANCH", "STATE", "AGENT", "STALLED", "DELIVERED", "SESSION", "TAG", "DETAIL"]].concat(
+    children.map((child) => [child.id, child.label, child.branch ?? "-", child.state, child.agent ?? "-", child.stalled ? "yes" : "-", child.deliveredAt ?? "-", child.session, child.tag?.label ?? "-", detail(child)])
   ));
 }
 

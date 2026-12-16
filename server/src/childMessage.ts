@@ -3,17 +3,20 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isAgentReady } from "./agentReadiness";
 import { parseAgentStateFile, probePaneAgent, readAgentStateFile, resolveAgentStates } from "./agentState";
+import { isInputReady } from "./dialogScreen";
 import { isConductorParent, withConductorParents } from "./orchestrator";
 import { isRestartInProgress } from "./sessionRestart";
 import { withSessionLock } from "./sessionLock";
 import { loadState } from "./store";
-import { getOriginalPaneId, hasUnsubmittedPaste, isPaneInMode, lastClientInput, lastPasteAt, pasteToSession, submitPaste } from "./tmux";
+import { capturePane, getOriginalPaneId, hasUnsubmittedPaste, isPaneInMode, lastClientInput, lastPasteAt, pasteToSession, submitPaste } from "./tmux";
 import type { InstanceRecord } from "./types";
 
 // Messages an orchestrator queues for a child, pasted one at a time when its agent is idle. They
 // live in their own file so they survive a restart. The text is on disk only until it is pasted.
-// "delivered" means submitted: a paste left without Enter stays queued and gets Enter alone.
+// "delivered" means Claude reported the prompt: a paste left without Enter stays queued and gets
+// Enter alone, and an Enter that no prompt follows ends as unsubmitted.
 const POLL_INTERVAL_MS = 1000;
+const CONFIRM_MS = 30_000;
 // A paste that fires no hook (a slash command) would otherwise hold the queue until it expires.
 const SETTLE_FALLBACK_MS = 30_000;
 const DEFAULT_EXPIRY_HOURS = 24;
@@ -22,7 +25,7 @@ const MAX_QUEUED_PER_CHILD = 50;
 // A client that typed this recently may still be typing into the input.
 const MIN_CLIENT_IDLE_SECONDS = 2;
 
-// "unsubmitted": pasted, and MI never confirmed an Enter for it.
+// "unsubmitted": pasted, and Claude never reported the prompt.
 export type ChildMessageStatus = "queued" | "delivered" | "dropped" | "expired" | "unsubmitted";
 
 export interface ChildMessageView {
@@ -47,8 +50,9 @@ interface ChildMessageRecord extends ChildMessageView {
   expiresAt: string;
   finishedAt: string | null;
   text?: string;
-  // In the child's input without Enter.
+  // Pasted and not yet confirmed: still in the input, unless enteredAt says Enter went in.
   pasted?: Pasted;
+  enteredAt?: number;
 }
 
 type Parent = Pick<InstanceRecord, "id" | "createdAt">;
@@ -64,7 +68,7 @@ let storeTail: Promise<unknown> = Promise.resolve();
 // Spares a read per second while the queue is empty. Only changed inside the store chain.
 let mayHaveQueued = true;
 // What tmux already did and the file does not say yet: such a message is never pasted again.
-type Sent = Pasted & { deliveredAtMs?: number };
+type Sent = Pasted & { enteredAtMs?: number };
 const unsaved = new Map<string, Sent>();
 const busyChildren = new Set<string>();
 const reportedFailures = new Set<string>();
@@ -180,10 +184,20 @@ function finish(id: string, status: ChildMessageStatus, deliveredAtMs?: number):
 // Writes down what tmux did; until that works, the next pass tries again instead of typing again.
 async function saveSent(id: string, sent: Sent): Promise<void> {
   unsaved.set(id, sent);
-  const { atMs, clientInput, deliveredAtMs } = sent;
-  if (deliveredAtMs !== undefined) await finish(id, "delivered", deliveredAtMs);
-  else await update(id, (record) => void (record.pasted = { atMs, clientInput }));
+  const { atMs, clientInput, enteredAtMs } = sent;
+  await update(id, (record) => {
+    record.pasted = { atMs, clientInput };
+    if (enteredAtMs !== undefined) record.enteredAt = enteredAtMs;
+  });
   unsaved.delete(id);
+}
+
+// After Enter: delivered once Claude reports a prompt newer than the paste. Never a second Enter.
+async function confirm(childId: string, id: string, pastedAtMs: number, enteredAtMs: number): Promise<void> {
+  const raw: string | null = await readAgentStateFile(childId);
+  const promptedAt: number | undefined = raw === null ? undefined : parseAgentStateFile(raw)?.promptedAt;
+  if (promptedAt !== undefined && promptedAt >= pastedAtMs) await finish(id, "delivered", promptedAt);
+  else if (Date.now() - enteredAtMs >= CONFIRM_MS) await finish(id, "unsubmitted");
 }
 
 // Right after a paste the agent can still read as idle: only an idle written since then counts.
@@ -223,6 +237,8 @@ async function paste(child: InstanceRecord, text: string, updatedAt: string, las
   const pane: string = await getOriginalPaneId(child.tmuxSession);
   // There, Enter goes to tmux or to every pane, and would still count as sent.
   if (await isPaneInMode(pane)) return "wait";
+  // An onboarding or trust dialog would swallow the text, or be answered by it.
+  if (!isInputReady(await capturePane(pane, 0))) return "wait";
   const clientInput: number | null = await lastClientInput(child.tmuxSession);
   if (clientInput !== null && Math.floor(Date.now() / 1000) - clientInput < MIN_CLIENT_IDLE_SECONDS) return "wait";
   const untouched = async (): Promise<boolean> =>
@@ -238,12 +254,12 @@ async function paste(child: InstanceRecord, text: string, updatedAt: string, las
   const now: number = Date.now();
   if (!submitted) console.error(`[server] child ${child.id}: message pasted but Enter was not sent`);
   // Read after the paste: submitPaste takes anything newer for someone else's.
-  return { atMs: lastPasteAt(child.tmuxSession) ?? now, clientInput, ...(submitted && { deliveredAtMs: now }) };
+  return { atMs: lastPasteAt(child.tmuxSession) ?? now, clientInput, ...(submitted && { enteredAtMs: now }) };
 }
 
 async function enterOnly(child: InstanceRecord, pasted: Pasted): Promise<Attempt> {
   const result = await submitPaste(child.tmuxSession, await getOriginalPaneId(child.tmuxSession), pasted);
-  return result === "submitted" ? { ...pasted, deliveredAtMs: Date.now() } : result;
+  return result === "submitted" ? { ...pasted, enteredAtMs: Date.now() } : result;
 }
 
 // Everything due for one child: settle old messages, then at most one paste or Enter.
@@ -271,7 +287,9 @@ async function serveChild(records: ChildMessageRecord[], instances: InstanceReco
     }
   }
   if (head === undefined || (head.text === undefined && head.pasted === undefined) || !isAgentReady(head.childId)) return;
-  const { pasted, text } = head;
+  const { pasted, text, enteredAt } = head;
+  // Ahead of the idle gate: the child is normally working by now.
+  if (pasted !== undefined && enteredAt !== undefined) return confirm(head.childId, head.id, pasted.atMs, enteredAt);
 
   const deliveredTimes: number[] = records
     .filter((record) => record.childCreatedAt === head.childCreatedAt && record.deliveredAt !== null)
@@ -290,7 +308,11 @@ async function serveChild(records: ChildMessageRecord[], instances: InstanceReco
   );
   if (outcome === "wait") return;
   if (outcome === "gone" || outcome === "failed") await finish(head.id, pasted === undefined ? "dropped" : "unsubmitted");
-  else await saveSent(head.id, outcome);
+  else {
+    await saveSent(head.id, outcome);
+    // The prompt is often reported already.
+    if (outcome.enteredAtMs !== undefined) await confirm(head.childId, head.id, outcome.atMs, outcome.enteredAtMs);
+  }
 }
 
 // One pass over the queue. Children are served side by side, so one that waits on a session lock

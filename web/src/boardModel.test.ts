@@ -254,7 +254,7 @@ describe("hook based child states", () => {
     const column = (title: string): string[] => titles(columns.find((one) => one.title === title)?.cards ?? []);
     expect(column("Waiting")).toEqual(["idle-kid", "ABC-1", "busy-kid"]);
     expect(column("No status")).toEqual(["asking-kid", "codex-kid"]);
-    expect(cards.map((card) => card.word)).toEqual(["limited", "error", "blocked by dialog", "ended", "unknown"]);
+    expect(cards.map((card) => card.word)).toEqual(["limited", "error", "blocked_by_dialog", "ended", "unknown"]);
   });
 
   it("gives restart and answers no hook word for a child that cannot take them", () => {

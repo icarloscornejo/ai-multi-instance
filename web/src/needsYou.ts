@@ -22,7 +22,10 @@ export function listNeeds(entries: AgentStatesResponse, instances: Instance[]): 
       instance,
       parent,
       parentName: parent?.label ?? conductorName(instance.parentId),
-      kind: entry.state !== "waiting" ? "stalled" : entry.wait === "possible" ? "possible" : "waiting",
+      // A limit, an error or a dialog waits on the person; only an idle stretch is a stall.
+      kind: entry.childState === "stalled" || (entry.childState === undefined && entry.state !== "waiting")
+        ? "stalled"
+        : entry.wait === "possible" ? "possible" : "waiting",
       since: entry.needSince,
     });
   }

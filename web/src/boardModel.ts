@@ -62,9 +62,19 @@ export const STATUS_WORDS: Record<CardStatus, string> = {
   stalled: "stalled",
   delivered: "delivered",
   background: "background",
+  limited: "limited",
+  error: "error",
+  blocked_by_dialog: "blocked_by_dialog",
+  ended: "ended",
+  unknown: "unknown",
   none: "no status",
   completed: "completed",
 };
+
+// Stuck until the person does something, without being a question the agent asked.
+export const BLOCKED_STATES: readonly CardStatus[] = ["limited", "error", "blocked_by_dialog"];
+// No state to put in a column of its own.
+const NO_STATUS: readonly CardStatus[] = ["none", "ended", "unknown"];
 
 const dollars = (amount: number): string => `$${amount.toFixed(2)}`;
 
@@ -187,12 +197,12 @@ export function buildColumns(cards: BoardCard[], { search, repo, group, hasJira 
     ...(["waiting", "stalled", "working", "background", "delivered"] as const).map((status) => ({
       title: status.charAt(0).toUpperCase() + status.slice(1),
       status,
-      cards: withStatus(status),
+      cards: withStatus(status, ...(status === "waiting" ? BLOCKED_STATES : [])),
     })),
     // Idle under the threshold is none of the five.
     ...(cards.some((card) => card.status === "idle") ? [{ title: "Idle", status: "idle" as const, cards: withStatus("idle") }] : []),
     // Codex, Cursor or no agent report no state; they must not disappear from the board.
-    ...(cards.some((card) => card.status === "none") ? [{ title: "No status", cards: withStatus("none") }] : []),
+    ...(cards.some((card) => NO_STATUS.includes(card.status)) ? [{ title: "No status", cards: withStatus(...NO_STATUS) }] : []),
     completed,
   ];
 }

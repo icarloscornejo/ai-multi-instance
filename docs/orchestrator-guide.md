@@ -44,12 +44,15 @@ A child is in the first of these that applies:
 |---|---|
 | `waiting` | Asks for a permission or an answer. |
 | `working` | In a turn. |
+| `limited` | The last turn stopped on a usage limit; `resetsAt` when Claude said it. |
+| `error` | The last turn stopped on another API error. |
+| `blocked_by_dialog` | A dialog no hook reports is on screen (folder trust, onboarding); `dialog` has its first line. |
 | `delivered` | Idle, and the current turn left a delivery marker. |
-| `background` | Idle, and the agent's footer shows a shell, monitor or background task still running. |
+| `background` | Idle, with a subagent or background shell still running. The agent's footer is read only when the hooks count none. |
 | `stalled` | Idle for longer than your idle threshold. |
 | `idle` | Idle, under the threshold. |
 
-`unknown` means the agent reports no state. `delivered` and `background` children are not in "Needs you".
+`ended` means the session exited (`endReason`). `unknown` means there is no report to go by; `agent` says whether one runs (`none|running|unknown`). `delivered` and `background` children are not in "Needs you".
 
 The delivery marker is a whole line `DONE <KEY> <commit sha>` (for example `DONE MI-67 1a2b3c4`), either in the agent's last message or as the **last** line of `.doer/tickets/*/to-orchestrator.md` in the child's folder (the file is not read when two children share a folder). A new turn clears it. To change the line or the file, write `{"marker": "<regex>", "files": "<relative path, * allowed>"}` to `delivery.json` in `~/Library/Application Support/ai-multi-instance/`; the marker's last two words must still be the key and the sha.
 

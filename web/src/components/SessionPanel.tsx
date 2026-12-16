@@ -4,6 +4,7 @@ import { cardStatus, costText, STATUS_WORDS, type CardStatus } from "../boardMod
 import type { PreferredView } from "../hostPrefs";
 import { dollars, externalCost, newestEvents } from "../externalData";
 import { repoName } from "../history";
+import { hookWords } from "../hooks/useAgentStates";
 import { useLiveStatus } from "../hooks/useLiveStatus";
 import { useSessionData } from "../hooks/useSessionData";
 import { describeLiveStatus, formatCompactNumber, PROVIDER_LABELS } from "../liveStatusFormatting";
@@ -106,7 +107,8 @@ export function SessionPanel(props: SessionPanelProps) {
 
   const status: CardStatus = cardStatus(entry);
   const provider = liveStatus?.provider ?? child.provider;
-  const restartBlocked: string | null = restartBlockReason(entry?.state, restartPending, provider);
+  const hookWord = entry === undefined ? undefined : hookWords({ [child.id]: entry })[child.id];
+  const restartBlocked: string | null = restartBlockReason(hookWord, restartPending, provider);
   const title: string = child.tag?.label ?? child.label;
   const cost: string | null = costText(liveStatus ?? undefined, data);
 

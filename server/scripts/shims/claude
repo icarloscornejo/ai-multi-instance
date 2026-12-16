@@ -42,7 +42,7 @@ if [ "$inject" = 1 ]; then
   agent_state_script="$(cd "$shim_dir/.." && pwd)/dashboard-agent-state.sh"
   permission_script="$(cd "$shim_dir/.." && pwd)/dashboard-permission.sh"
   hooks_json=""
-  for event_name in PermissionRequest Notification PreToolUse UserPromptSubmit PostToolUse PostToolUseFailure Stop StopFailure SessionStart SessionEnd; do
+  for event_name in PermissionRequest Notification PreToolUse UserPromptSubmit PostToolUse PostToolUseFailure Stop StopFailure SessionStart SessionEnd SubagentStart SubagentStop; do
     # Only the question tool needs the early signal; every other tool is covered by other events.
     matcher_json=""
     [ "$event_name" = "PreToolUse" ] && matcher_json="\"matcher\":\"AskUserQuestion\","

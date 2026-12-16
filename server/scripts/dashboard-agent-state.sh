@@ -41,7 +41,9 @@ decision=$(printf '%s' "$input" | jq -r '
        elif ($event == "UserPromptSubmit" or $event == "PostToolUse" or $event == "PostToolUseFailure") then "working"
        elif ($event == "Stop" or $event == "StopFailure") then "idle"
        elif $event == "SessionStart" then (if (.source == "startup" or .source == "resume" or .source == "clear") then "idle" else "skip" end)
-       elif $event == "SessionEnd" then "remove"
+       elif $event == "SessionEnd" then "ended"
+       # Only counts background work; the main session is not touched.
+       elif ($event == "SubagentStart" or $event == "SubagentStop") then (if (.agent_id | type) == "string" then "track" else "skip" end)
        else "skip" end) as $action
     # Kept for a wait only, and only from the three values matched above.
     | (if $event == "Notification" and $action == "waiting" then $notification else "" end) as $asked
@@ -68,10 +70,22 @@ if ! mkdir -p "$cache_dir" || ! chmod 700 "$cache_dir"; then
 fi
 state_file="$cache_dir/${instance_id}.state.json"
 
-if [ "$action" = "remove" ]; then
-  rm -f "$state_file"
-  exit 0
-fi
+# Parallel subagents report at once, and each write builds on the last one.
+lock_dir="$state_file.lock"
+locked=""
+trap '[ -n "$tmp_file" ] && rm -f "$tmp_file"; [ -n "$locked" ] && rmdir "$lock_dir"' EXIT
+for _ in {1..40}; do
+  if mkdir "$lock_dir"; then
+    locked=1
+    break
+  fi
+  # A killed hook leaves its lock behind.
+  locked_at=$(stat -c %Y "$lock_dir" || stat -f %m "$lock_dir")
+  [[ "$locked_at" =~ ^[0-9]+$ ]] && [ $(($(date +%s) - locked_at)) -gt 10 ] && rmdir "$lock_dir"
+  sleep 0.05
+done
+# Written anyway: a lost id is healed by the next Stop, a lost Stop would leave "working" for good.
+[ -n "$locked" ] || log_failure "$event_name" "lock timeout"
 
 session_id=$(printf '%s' "$input" | jq -r '(.session_id // "") | if type == "string" then . else "" end' 2>/dev/null)
 tmp_file=$(mktemp "$cache_dir/.state.XXXXXX") || { log_failure "$event_name" "mktemp failed"; tmp_file=""; exit 0; }
@@ -107,10 +121,11 @@ if [ "$event_name" = "Stop" ]; then
   fi
 fi
 
-# updatedAt moves on every event; since stays while the same session repeats the same state, so
-# it dates when a wait or an idle stretch began. A turn starts on a prompt or when work begins
+# updatedAt moves on every main event; since stays while the same session repeats the same state,
+# so it dates when a wait or an idle stretch began. A turn starts on a prompt or when work begins
 # from idle, never on the answer to a permission; a new turn drops the delivery.
-if jq -n \
+# background: ids of live subagents and shells. Only ids and closed values leave the payload.
+if printf '%s' "$input" | jq \
   --arg state "$action" \
   --arg sessionId "$session_id" \
   --arg paneJobPid "$AI_PANE_JOB_PID" \
@@ -120,16 +135,57 @@ if jq -n \
   --arg key "$delivered_key" \
   --arg sha "$delivered_sha" \
   --argjson previous "$previous" \
-  '($event == "UserPromptSubmit" or ($state == "working" and ($previous.state // "idle") == "idle")) as $newTurn
-   | (if $newTurn then $updatedAt else $previous.turnStartedAt end) as $turnStartedAt
-   | (if $key != "" then {key: $key, sha: $sha, deliveredAt: $updatedAt}
-      elif $state == "working" or $event == "SessionStart" then null
-      else $previous.delivery end) as $delivery
-   | {state: $state, sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event, updatedAt: $updatedAt,
-      since: (if $previous.state == $state then $previous.since // $updatedAt else $updatedAt end)}
-     + (if $notification != "" then {notification: $notification} else {} end)
-     + (if $turnStartedAt then {turnStartedAt: $turnStartedAt} else {} end)
-     + (if $delivery then {delivery: $delivery} else {} end)' > "$tmp_file" \
+  'def id: strings | select(test("^[A-Za-z0-9_-]{1,64}$"));
+   def word: if type == "string" and test("^[a-z_]{1,40}$") then . else "other" end;
+   . as $in
+   | (.prompt | if type == "string" then . else "" end) as $prompt
+   # The harness reports finished background work as a prompt of its own.
+   | ($prompt | test("^\\s*<(task-notification|agent-message)")) as $notice
+   | ($previous.background // []) as $running
+   | (if $event == "SubagentStart" then $running + [$in.agent_id | id]
+      elif $event == "SubagentStop" then $running - [$in.agent_id]
+      elif $event == "PostToolUse" and $in.tool_name == "Bash" then $running + [$in.tool_response | objects | .backgroundTaskId | id]
+      elif $event == "PostToolUse" and ($in.tool_name == "TaskStop" or $in.tool_name == "KillShell") then
+        $running - [$in.tool_input.task_id // $in.tool_input.shell_id]
+      elif $event == "UserPromptSubmit" and $notice then $running - [$prompt | scan("<task-id>([^<]*)</task-id>") | .[0]]
+      elif $event == "Stop" and ($in.background_tasks | type) == "array" then
+        [$in.background_tasks[] | select(.status == "running") | .id | id]
+      else $running end | unique) as $background
+   | ($in.agent_id != null and ($event == "PostToolUse" or $event == "PostToolUseFailure")) as $subagentTool
+   | if $state == "track" or ($subagentTool and $previous.state != "waiting") then
+       ($previous // {state: "working", sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event,
+          updatedAt: $updatedAt, since: $updatedAt})
+       | del(.background) + (if $background != [] then {background: $background} else {} end)
+     else
+       (if $subagentTool then $previous.beforeWait // "idle" else $state end) as $state
+       | ($event == "UserPromptSubmit" or ($state == "working" and ($previous.state // "idle") == "idle" and ($subagentTool | not))) as $newTurn
+       | (if $newTurn then $updatedAt else $previous.turnStartedAt end) as $turnStartedAt
+       | (if $key != "" then {key: $key, sha: $sha, deliveredAt: $updatedAt}
+          elif $state == "working" or $event == "SessionStart" then null
+          else $previous.delivery end) as $delivery
+       | (if $event == "StopFailure" then
+            {type: ($in.error | word)}
+            + (($in.resets_at // $in.reset_at) as $at
+               | if ($at | type) == "number" or ($at | type == "string" and test("^[0-9T:.+Z-]{10,35}$")) then {resetsAt: $at} else {} end)
+          elif $state == "working" or $event == "SessionStart" then null
+          else $previous.failure end) as $failure
+       # Milliseconds, to be compared with the moment MI pasted.
+       | (if $event == "UserPromptSubmit" and ($notice | not) then now * 1000 | floor else $previous.promptedAt end) as $promptedAt
+       | (if $state != "waiting" then null
+          elif $previous.state == "waiting" then $previous.beforeWait
+          elif $previous.state == "working" then "working"
+          else null end) as $beforeWait
+       | {state: $state, sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event, updatedAt: $updatedAt,
+          since: (if $previous.state == $state then $previous.since // $updatedAt else $updatedAt end)}
+         + (if $notification != "" then {notification: $notification} else {} end)
+         + (if $turnStartedAt then {turnStartedAt: $turnStartedAt} else {} end)
+         + (if $delivery then {delivery: $delivery} else {} end)
+         + (if $background != [] then {background: $background} else {} end)
+         + (if $failure then {failure: $failure} else {} end)
+         + (if $promptedAt then {promptedAt: $promptedAt} else {} end)
+         + (if $beforeWait then {beforeWait: $beforeWait} else {} end)
+         + (if $state == "ended" then {endReason: ($in.reason | word)} else {} end)
+     end' > "$tmp_file" \
   && mv "$tmp_file" "$state_file"; then
   tmp_file=""
 else

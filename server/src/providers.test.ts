@@ -33,6 +33,8 @@ const HOOK_EVENTS = [
   "StopFailure",
   "SessionStart",
   "SessionEnd",
+  "SubagentStart",
+  "SubagentStop",
 ];
 
 // The --settings value as the shell hands it to claude: run through the shell's own un-quoting.

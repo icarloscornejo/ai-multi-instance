@@ -98,6 +98,10 @@ and end your turn. It exits when a child needs you, one line each: `<id> <label>
 that wait on the human as arguments to skip them.
 
 - `waiting`: a permission or a dialog. The human answers it in that child's terminal.
+- `blocked_by_dialog`: a dialog before any hook (`dialog` has its first line). The human answers it.
+- `limited`: a usage limit, `resetsAt` when known. Wait for it, then send the child on. `error`: the turn died on an
+  API error; send it on once.
+- `ended`: the agent exited (`endReason`). `mi child close` it and launch again.
 - `idle`, `stalled`, `unknown`: read the last line of `<child folder>/.doer/tickets/<KEY>/to-orchestrator.md`
   (`mi child list --json` gives `locationPath`). Answer a question with `mi child send <id> "<text>"`. No line and no
   work: a dialog may hold it, tell the human.
