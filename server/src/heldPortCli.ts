@@ -13,7 +13,7 @@ const [stateFile, ...portArguments] = process.argv.slice(2);
 const ports = portArguments.map(Number);
 const SERVER_PORT = 3001;
 const RETRY_MS = 10_000;
-const buzonPath = process.env.MI_BUZON ?? join(homedir(), "Desktop/Work/Orquestador/eventos/buzon-drvr.log");
+const buzonPath = process.env.MI_BUZON ?? join(homedir(), "Work/Orquestador/eventos/buzon-drvr.log");
 
 const holders = ports.flatMap((port) => findHolders(port));
 let previous: AlertState = { firstHeldAt: null, lastAlertAt: null };
