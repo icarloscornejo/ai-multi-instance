@@ -55,6 +55,24 @@ Things worth knowing:
 - On a clean machine `setup.sh` adds `brew shellenv` to your `~/.zprofile` if
   needed, because launchd's login shell would otherwise not find `npm`.
 
+### Ports MI uses
+
+Keep other projects (docker compose included) off these:
+
+| Port | Used by |
+| --- | --- |
+| 3001 | the dashboard server (Express, API and the built frontend) |
+| 5173 | the Vite dev server |
+| 80 | Caddy, proxying `ai.local` and `claude.local` to 3001 |
+
+If another process holds 3001 or 5173, the dev service does not start and does
+not kill it. It logs who holds the port (pid, command, and the container name
+from `docker ps` for Docker or OrbStack) in `data/dev-service.log`, answers
+`503` on :3001 with that reason while 3001 is free (so the page behind Caddy
+shows it instead of "Start it with: npm run dev"), and after one minute adds
+one line to KESTRA's buzon (`MI_BUZON`, default
+`~/Desktop/Work/Orquestador/eventos/buzon-drvr.log`), repeated at most hourly.
+
 ### Running it by hand
 
 If you skipped the service, or want to run the dashboard in a terminal, stop

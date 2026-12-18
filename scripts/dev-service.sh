@@ -139,14 +139,15 @@ run_service() {
   mkdir -p "${DATA_DIR}"
   cap_logs
 
-  local port
-  for port in "${SERVER_PORT}" "${VITE_PORT}"; do
-    if [[ -n "$(listeners_on "${port}")" ]]; then
-      log_line "port ${port} is held by a process that is not this service, not starting (will retry)"
-      sleep 10
-      exit 1
-    fi
-  done
+  # Exit 1 means a port is held: the helper already logged who holds it (pid, command, docker
+  # container), alerted when due, and served the reason on :3001 for the 10 s retry interval.
+  # Any other status (helper missing or broken) must not block the start.
+  local held_status=0 held_command
+  held_command="$(printf 'cd %q/server && npx tsx src/heldPortCli.ts %q %s %s' "${REPO_ROOT}" "${DATA_DIR}/dev-service-held.json" "${SERVER_PORT}" "${VITE_PORT}")"
+  /bin/zsh -lic "${held_command}" </dev/null || held_status=$?
+  if (( held_status == 1 )); then
+    exit 1
+  fi
 
   trap on_signal TERM INT HUP
   cd "${REPO_ROOT}" || exit 1
