@@ -9,6 +9,8 @@ export interface DashboardConfig {
   gitlabTokenEnv?: Record<string, string>;
   // Absent means the defaults of conversationFlags.
   conversation?: ConversationFlags;
+  // The script API (MI-110): absent means on.
+  scriptApi?: { enabled: boolean };
 }
 
 export interface InstanceRecord {

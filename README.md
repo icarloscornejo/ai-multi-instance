@@ -166,6 +166,53 @@ It never retries. A session that has not had a first prompt yet has no
 transcript, so type that one in the Terminal. A `/clear` or a kill in the split
 second before Enter cannot be caught.
 
+## Script API: type into a session from any script
+
+On by default, with the password you already use for MI (there is no user
+name: send any one). It needs that password to be set. Turn it off with
+`curl -X PUT -H 'content-type: application/json' -d '{"enabled":false}' http://localhost:3001/api/config/script-api`
+(`true` turns it back on). Every POST takes JSON only.
+
+Each MI server answers for its own sessions, so a script picks the Mac by the
+address it calls: `http://localhost:3001` on the Mac it runs on, and for the
+other one its LAN name and port (for example `http://macbook.local:3001` or
+`http://mac-studio.local:3001`). The target is a session id or its name
+(case does not matter); a name that matches none or several is refused with the
+list, and the work instance (the `.claude-in` profile) is never a target.
+
+```sh
+MI=http://localhost:3001/api   # or http://macbook.local:3001/api
+AUTH='-u any:YOUR_MI_PASSWORD'  # basic auth on each call
+
+# the sessions: id, name, mac and state. With q, only the names that contain the
+# text or are close to it (case and accents ignored), best match first
+curl $AUTH $MI/script/instances
+curl $AUTH -G --data-urlencode 'q=Future M4' $MI/script/instances
+
+# "raw": true types like your own keyboard, even while the agent is busy or
+# waits on a dialog; without it the checks below apply
+curl $AUTH -H 'content-type: application/json' -d '{"target":"Future","text":"sigue","raw":true}' $MI/script/send
+
+# text plus Enter (enter defaults to true; "enter": false types it and stops)
+curl $AUTH -H 'content-type: application/json' -d '{"target":"Future","text":"hola","enter":true}' $MI/script/send
+
+# Enter alone, and Escape
+curl $AUTH -H 'content-type: application/json' -d '{"target":"Future"}' $MI/script/enter
+curl $AUTH -H 'content-type: application/json' -d '{"target":"Future"}' $MI/script/escape
+
+# or log in once and reuse the cookie instead of basic auth
+echo '{"password":"YOUR_MI_PASSWORD"}' | curl -c mi.cookies -H 'content-type: application/json' -d @- $MI/auth/login
+curl -b mi.cookies $MI/script/instances
+```
+
+The answer says what happened: `{"ok":true,"action":"send","typed":{"chars":4,"enter":true}}`,
+or `{"ok":false,"error":"busy"|"needs-terminal"|"not-ready"|"invalid-payload"|...,"message":"..."}`.
+Text and Enter are refused while the agent is working or waits on a dialog,
+unless `raw` is true (the text rules and the session lock still apply);
+Escape goes through while it works. Text is one line, up to 4000 bytes, with no
+control characters and no trailing `;`. It is never logged or echoed back. Five
+wrong passwords from one address lock that address out for 15 minutes.
+
 ## Screen tests
 
 Playwright renders the real web app against a mocked API and a stub terminal

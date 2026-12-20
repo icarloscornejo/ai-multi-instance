@@ -53,6 +53,7 @@ export interface DashboardConfig {
   // GitLab host to the NAME of the variable holding its token, never a token value.
   gitlabTokenEnv?: Record<string, string>;
   conversation?: import("../../server/src/conversationFlags").ConversationFlags;
+  scriptApi?: { enabled: boolean };
   configured: boolean;
 }
 

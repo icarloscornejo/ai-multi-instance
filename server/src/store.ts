@@ -106,6 +106,7 @@ interface LegacyDashboardState {
     locations?: string[];
     enabledProviders?: string[];
     gitlabTokenEnv?: unknown;
+    scriptApi?: { enabled?: unknown };
     conversation?: unknown;
   };
   instances: Array<
@@ -158,6 +159,7 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
       enabledProviders: normalizeEnabledProviders(rawState.config.enabledProviders),
       ...(gitlabTokenEnv !== undefined ? { gitlabTokenEnv } : {}),
       ...(rawState.config.conversation !== undefined ? { conversation: conversationFlags(rawState.config.conversation) } : {}),
+      ...(rawState.config.scriptApi?.enabled === false ? { scriptApi: { enabled: false } } : {}),
     },
     instances,
     // Present (even empty) means the copy already ran: a revoked entry must not come back.

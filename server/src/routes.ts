@@ -55,6 +55,7 @@ import { applyFlagsPatch, conversationFlags, type ConversationFlags } from "./co
 import { conversationHistory, historyError,type HistoryReply } from "./conversationHistory";
 import { conversationSender } from "./conversationSend";
 import { conversationAnswers } from "./conversationAnswers";
+import { isWorkInstance, resolveTarget, scriptSender, scriptStates, scriptView, searchInstances } from "./scriptApi";
 import {
   branchUpstream,
   currentBranch,
@@ -826,10 +827,53 @@ apiRouter.post(
   })
 );
 
+// The script API (MI-110). Basic auth on each call with the dashboard password (the user name is
+// ignored: MI has no users), or the cookie POST /auth/login returns, which requireAuth checks below.
+// Its own failure counter, local requests included: a script on the LAN is no reason to let it guess.
+apiRouter.use("/script", (request: Request, response: Response, next: NextFunction): void => {
+  void (async () => {
+    const state: DashboardState = await loadState();
+    if (state.config.scriptApi?.enabled === false) {
+      response.status(404).json({ error: "The script API is off." });
+      return;
+    }
+    if (!isAuthEnabled()) {
+      response.status(403).json({ error: "Set a dashboard password before using the script API." });
+      return;
+    }
+    if (request.method === "POST" && !request.is("application/json")) {
+      response.status(415).json({ error: "Send application/json." });
+      return;
+    }
+    const basicMatch: RegExpMatchArray | null = (request.headers.authorization ?? "").match(/^Basic\s+(\S+)$/i);
+    if (basicMatch === null) {
+      next();
+      return;
+    }
+    const clientKey = `script:${clientAddressOf(request)}`;
+    if (isLoginLocked(clientKey, Date.now(), true)) {
+      response.status(429).json({ error: "Too many attempts, try again later." });
+      return;
+    }
+    const decoded: string = Buffer.from(basicMatch[1], "base64").toString("utf8");
+    if (!checkPassword(decoded.slice(decoded.indexOf(":") + 1))) {
+      recordFailedLogin(clientKey);
+      response.status(401).json({ error: "Incorrect password" });
+      return;
+    }
+    resetFailedLogins(clientKey);
+    response.locals.scriptAuthed = true;
+    next();
+  })().catch(() => {
+    // Not logged: the cause can echo the request.
+    response.status(500).json({ error: "Internal error" });
+  });
+});
+
 // Only requests that passed a token check (locals.orchestrator) skip the password.
 apiRouter.use(["/orchestrator/children", "/orchestrator/locations"], requireOrchestratorToken);
 apiRouter.use((request: Request, response: Response, next: NextFunction): void => {
-  if (response.locals.orchestrator !== undefined) {
+  if (response.locals.orchestrator !== undefined || response.locals.scriptAuthed === true) {
     next();
     return;
   }
@@ -903,6 +947,82 @@ apiRouter.put(
     response.json(flags);
   })
 );
+
+// On by default; this is the switch that turns the script API off (and back on).
+apiRouter.put(
+  "/config/script-api",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    const { enabled } = request.body as { enabled?: unknown };
+    if (typeof enabled !== "boolean") {
+      response.status(400).json({ error: "Provide enabled as true or false." });
+      return;
+    }
+    await updateState(async (draft) => {
+      draft.config.scriptApi = { enabled };
+      return { result: null, nextState: draft };
+    });
+    response.json({ enabled });
+  })
+);
+
+// The sessions a script can reach, and the three things it can do to one. A target that matches
+// none or several is refused with the matches, so the script can pick an id.
+async function scriptTarget(
+  request: Request,
+  response: Response
+): Promise<{ instance: InstanceRecord } | undefined> {
+  const reference: unknown = (request.body as { target?: unknown }).target;
+  if (typeof reference !== "string" || reference.trim() === "") {
+    response.status(400).json({ ok: false, error: "invalid-payload", message: "target must be a session id or name" });
+    return undefined;
+  }
+  const resolution = resolveTarget((await loadState()).instances, reference);
+  if (resolution.status === "one") return { instance: resolution.instance };
+  const states: Record<string, string> = await scriptStates(resolution.matches);
+  response.status(resolution.status === "none" ? 404 : 409).json({
+    ok: false,
+    error: resolution.status === "none" ? "no-match" : "ambiguous-name",
+    message: resolution.status === "none" ? "No session matches the target." : "Several sessions match: use an id.",
+    matches: resolution.matches.map((match) => scriptView(match, states[match.id])),
+  });
+  return undefined;
+}
+
+apiRouter.get(
+  "/script/instances",
+  wrapAsync(async (request, response) => {
+    const query: unknown = request.query.q;
+    const visible: InstanceRecord[] = searchInstances(
+      (await loadState()).instances.filter((instance) => !isWorkInstance(instance)),
+      typeof query === "string" ? query : ""
+    );
+    const states: Record<string, string> = await scriptStates(visible);
+    response.json({ instances: visible.map((instance) => scriptView(instance, states[instance.id])) });
+  })
+);
+
+apiRouter.post(
+  "/script/send",
+  wrapAsync(async (request, response) => {
+    const found = await scriptTarget(request, response);
+    if (found === undefined) return;
+    const answer = await scriptSender.send(found.instance, request.body);
+    response.status(answer.status).json(answer.body);
+  })
+);
+
+for (const key of ["Enter", "Escape"] as const) {
+  apiRouter.post(
+    `/script/${key.toLowerCase()}`,
+    wrapAsync(async (request, response) => {
+      const found = await scriptTarget(request, response);
+      if (found === undefined) return;
+      const answer = await scriptSender.press(found.instance, key);
+      response.status(answer.status).json(answer.body);
+    })
+  );
+}
 
 const MAX_GITLAB_TOKEN_ENV_ENTRIES = 20;
 
