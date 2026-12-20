@@ -1,10 +1,11 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 const miScript: string = fileURLToPath(new URL("../scripts/shims/mi", import.meta.url));
 const TOKEN = "t".repeat(64);
@@ -144,6 +145,49 @@ describe("mi child create", () => {
       locationPath: "/repos/app",
       label: "feature",
       branchAction: { type: "create", branch: "feature", baseBranch: "main" },
+    });
+  });
+
+  describe("--branch on a real repository", () => {
+    let workFolder: string;
+    let repoPath: string;
+
+    const git = (cwd: string, ...args: string[]): void => {
+      execFileSync("git", args, { cwd, stdio: "ignore", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+    };
+
+    beforeEach(async () => {
+      workFolder = await fs.mkdtemp(path.join(os.tmpdir(), "mi-branch-"));
+      const originPath: string = path.join(workFolder, "origin.git");
+      repoPath = path.join(workFolder, "repo");
+      git(workFolder, "init", "--bare", "-b", "main", originPath);
+      git(workFolder, "clone", originPath, repoPath);
+      git(repoPath, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "first");
+      git(repoPath, "push", "origin", "main");
+      reply = { status: 201, chunks: [doneLine] };
+    });
+
+    afterEach(async () => {
+      await fs.rm(workFolder, { recursive: true, force: true });
+    });
+
+    it("checks the branch out when it already exists locally", async () => {
+      git(repoPath, "branch", "GATE-81-reland-1");
+      await runMi(["child", "create", "--repo", repoPath, "--branch", "GATE-81-reland-1", "--base", "develop"]);
+      expect(requests[0].body).toMatchObject({ branchAction: { type: "checkout", branch: "GATE-81-reland-1" } });
+    });
+
+    it("checks the branch out when it exists only on origin, even if not fetched yet", async () => {
+      const otherClone: string = path.join(workFolder, "other");
+      git(workFolder, "clone", path.join(workFolder, "origin.git"), otherClone);
+      git(otherClone, "push", "origin", "main:remote-only");
+      await runMi(["child", "create", "--repo", repoPath, "--branch", "remote-only"]);
+      expect(requests[0].body).toMatchObject({ branchAction: { type: "checkout", branch: "remote-only" } });
+    });
+
+    it("creates the branch from --base when it exists nowhere", async () => {
+      await runMi(["child", "create", "--repo", repoPath, "--branch", "brand-new", "--base", "develop"]);
+      expect(requests[0].body).toMatchObject({ branchAction: { type: "create", branch: "brand-new", baseBranch: "develop" } });
     });
   });
 

@@ -3,6 +3,7 @@
 // /orchestrator routes (docs/orchestrator-api.md), authenticated with the MI_URL and
 // MI_TOKEN the dashboard puts in the orchestrator's terminal. Lives in shims/ so it is on PATH
 // in every dashboard pane; node built-ins only.
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -51,7 +52,8 @@ const USAGE = `Usage:
   mi conductor token revoke <name> [--json]
 
   <path>     existing folder with a git repository, added to MI's locations
-  --branch   new branch for the child (made from --base, default main); also its name
+  --branch   branch for the child, also its name: checked out when it already exists in the repo
+             (local or on origin), else made from --base (default main)
   --name     the child's name when there is no --branch
   --label    tag shown on the child (a ticket key); --link is the tag's URL
   --message  first message typed into the child's agent once it is idle
@@ -111,6 +113,24 @@ function buildLocationBody(rawPath) {
   return { path: folder === "~" || folder.startsWith("~/") ? folder : path.resolve(folder) };
 }
 
+function gitSucceeds(repo, args) {
+  return spawnSync("git", ["-C", repo, ...args], { stdio: "ignore" }).status === 0;
+}
+
+// An existing branch (local, or on origin) is checked out; only a missing one is created from --base.
+// A branch only origin has is fetched first, so a stale remote-tracking ref cannot hide it.
+// shortcut: a repo git cannot read, or an origin that is down, counts as "missing" and the server reports it, when that bites ask the server instead.
+function branchExists(repo, branch) {
+  const hasRef = (ref) => gitSucceeds(repo, ["show-ref", "--verify", "--quiet", ref]);
+  if (hasRef(`refs/heads/${branch}`)) return true;
+  gitSucceeds(repo, ["fetch", "--quiet", "origin", `refs/heads/${branch}:refs/remotes/origin/${branch}`]);
+  return hasRef(`refs/remotes/origin/${branch}`);
+}
+
+function branchActionFor(repo, branch, base) {
+  return branchExists(repo, branch) ? { type: "checkout", branch } : { type: "create", branch, baseBranch: base };
+}
+
 function buildCreateBody(flags) {
   const { repo, branch, base, name, label, link, message, command, model, effort } = flags;
   if (repo === undefined) throw new UsageError("create needs --repo.");
@@ -128,7 +148,7 @@ function buildCreateBody(flags) {
   return {
     locationPath: path.resolve(repo),
     ...(childName === undefined ? {} : { label: childName.trim() }),
-    ...(branch === undefined ? {} : { branchAction: { type: "create", branch: branch.trim(), baseBranch: base?.trim() || "main" } }),
+    ...(branch === undefined ? {} : { branchAction: branchActionFor(path.resolve(repo), branch.trim(), base?.trim() || "main") }),
     ...(label === undefined ? {} : { tag: { label: label.trim(), ...(link === undefined ? {} : { link }) } }),
     ...(message === undefined ? {} : { message }),
     ...(command === undefined ? {} : { command: command.trim() }),
