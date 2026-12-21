@@ -2,4 +2,6 @@
 
 ## Unreleased
 
+- MI-111: voice. The dev service now runs from a small MI app bundle with a microphone usage description, so macOS asks once and sessions started under a tmux server that starts after the switch can use Claude Code's /voice, also from the ai.local dashboard. Run `midev setup` once per Mac; see docs/services-and-remote.md, "Voice".
+
 - MI-110: script API. Any script with MI's password can list sessions and type text (with or without Enter), Enter or Escape into one by id or name, on each Mac's own server. On by default; `PUT /api/config/script-api` turns it off. The list takes a `q` search (contains or close, case and accents ignored, best first) and shows each session's Mac; `raw: true` on send types like the keyboard even while the agent is busy. See the README.

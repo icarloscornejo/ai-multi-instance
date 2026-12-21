@@ -51,9 +51,49 @@ Things worth knowing:
 - It also refuses to install if it would change the tmux socket dir (which
   kills live sessions) or run without a UTF-8 locale. If agent sessions work in
   `~/Desktop`, `~/Documents` or similar, macOS may block them under launchd
-  until `/bin/bash` has Full Disk Access; `setup.sh` runs a probe and says so.
+  until MI (see Voice below) has Full Disk Access; `setup.sh` runs a probe and says so.
 - On a clean machine `setup.sh` adds `brew shellenv` to your `~/.zprofile` if
   needed, because launchd's login shell would otherwise not find `npm`.
+
+### Voice (Claude Code's /voice)
+
+macOS gives the microphone to the app that owns a process, and a launchd job
+is no app, so sessions started under it recorded silence (about -91 dB) and
+never got a prompt. `midev setup` (or `midev install`) now builds a small app
+bundle of MI's own, `~/Library/Application Support/ai-multi-instance/MI.app`
+(ad-hoc signed, with a microphone usage description, no Dock icon), and makes
+its executable the main process of the service. It starts the original command
+as a child, so the server, the tmux server and every session under it belong
+to MI. macOS asks once for "MI"; the permission survives reboots and rebuilds
+only when the launcher or its plist change. The same bundle runs the setup
+probe, so the Desktop/Documents check tests what the service really has: if
+sessions in those folders fail, give Full Disk Access to MI (the probe says
+which program) instead of `/bin/bash`. If the bundle cannot be built (no Xcode
+command line tools), setup warns and keeps the old job: the dashboard works,
+voice does not.
+
+**Switching a Mac.** Run `midev setup` once on each Mac. Only the dashboard job
+restarts; the tmux server lives in its own session, so open sessions keep
+running. A tmux server that is already running keeps the permission it started
+with, so sessions get the microphone once a tmux server starts under MI: after
+a reboot, or when the last session ends and the next one starts a new server.
+Sessions started on the old server before that stay silent.
+
+**Check on each Mac.**
+
+1. From a session, record 2 s of the default input and look at the level:
+   `ffmpeg -f avfoundation -i ":default" -t 2 -af volumedetect -f null - 2>&1 | grep mean_volume`.
+   Silence is about -91 dB. The first time, macOS asks to allow "MI": allow it.
+2. In the session, run `/voice` and hold the key to dictate: it records and
+   transcribes. From a terminal and from the ai.local dashboard it is the same:
+   the dashboard terminal sends every key to the session unchanged (only
+   Cmd/Ctrl +/- zoom and Ctrl+Shift+. leave it), and the Mac's own microphone
+   records, not the browser's.
+
+If the prompt never appears or a rebuild lost the permission, reset it and
+repeat step 1: `tccutil reset Microphone com.ai-multi-instance.mi`. Checkouts
+on different versions of `scripts/mi-voice` share the one bundle on a Mac and
+rebuild it alternately, which can ask again.
 
 ### Ports MI uses
 

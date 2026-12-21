@@ -229,6 +229,19 @@ service_node() {
   service_eval 'cd "$DS_REPO" && node -e "$DS_JS"' DS_REPO="${REPO_ROOT}" DS_JS="$1"
 }
 
+# The job's main process is an executable inside MI.app (scripts/mi-voice-bundle.mjs), so macOS
+# asks for the microphone for MI and every session under the job inherits it. Empty when the build
+# failed: the plists then run /bin/bash directly, as before, and the dashboard still works.
+VOICE_EXECUTABLE=""
+ensure_voice_bundle() {
+  local result
+  result="$(service_node 'import("./scripts/mi-voice-bundle.mjs").then(m=>console.log("__DS__"+m.ensureBundleLine()))')"
+  case "${result}" in
+    ok:*) VOICE_EXECUTABLE="${result#ok:}"; ok "MI.app ready for the microphone prompt: ${VOICE_EXECUTABLE}" ;;
+    *) VOICE_EXECUTABLE=""; note "could not build MI.app (${result#fail:}): /voice will not get the microphone. Needs the Xcode command line tools (xcode-select --install)." ;;
+  esac
+}
+
 random_login_code() {
   curl -s -o /dev/null --max-time 3 -w '%{http_code}' -X POST -H 'content-type: application/json' \
     -d "{\"password\":\"$(openssl rand -hex 12)\"}" "http://127.0.0.1:${SERVER_PORT}/api/auth/login" 2>/dev/null || true
@@ -330,6 +343,8 @@ render_plist() {
   script_path="$(printf '%s' "${REPO_ROOT}/scripts/dev-service.sh" | xml_escape)"
   escaped_repo="$(printf '%s' "${REPO_ROOT}" | xml_escape)"
   escaped_output="$(printf '%s' "${output_path}" | xml_escape)"
+  local launcher_line=""
+  [[ -n "${VOICE_EXECUTABLE}" ]] && launcher_line="    <string>$(printf '%s' "${VOICE_EXECUTABLE}" | xml_escape)</string>"$'\n'
   cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -338,7 +353,7 @@ render_plist() {
   <key>Label</key><string>${label}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
+${launcher_line}    <string>/bin/bash</string>
     <string>${script_path}</string>
     <string>${subcommand}</string>
   </array>
@@ -418,6 +433,7 @@ install_service() {
   mkdir -p "${DATA_DIR}" "${HOME}/Library/LaunchAgents"
   chmod 0700 "${DATA_DIR}"
   envcheck "${skip_live_auth}"
+  ensure_voice_bundle
 
   local candidate_plist previous_pid
   candidate_plist="$(mktemp)"
@@ -528,6 +544,7 @@ probejob() {
   [[ "${subcommand}" == "tccprobe" || "${subcommand}" == "tmuxprobe" ]] || die "usage: probejob tccprobe|tmuxprobe"
   mkdir -p "${DATA_DIR}"
   SERVICE_LANG="$(detect_service_lang)"
+  ensure_voice_bundle
   : > "${PROBE_OUT_PATH}"
   render_plist "${PROBE_LABEL}" "${subcommand}" "${PROBE_OUT_PATH}" "probe" > "${PROBE_PLIST_PATH}"
   launchctl bootstrap "${USER_DOMAIN}" "${PROBE_PLIST_PATH}" || { rm -f "${PROBE_PLIST_PATH}"; die "probe bootstrap failed"; }
@@ -632,12 +649,13 @@ setup_service() {
   fi
 
   local probe_output probe_result
+  ensure_voice_bundle
   probe_output="$(bash "${SCRIPT_PATH}" probejob tccprobe 2>&1 || true)"
   probe_result="$(echo "${probe_output}" | grep -E '^tccprobe: ' | tail -n 1 | sed 's/^tccprobe: //')"
   case "${probe_result}" in
     ok) ok "launchd jobs can read ~/Desktop" ;;
     EPERM)
-      note "launchd jobs cannot read ~/Desktop (macOS privacy). Agent sessions in Desktop/Documents will fail until /bin/bash has Full Disk Access"
+      note "launchd jobs cannot read ~/Desktop (macOS privacy). Agent sessions in Desktop/Documents will fail until $([[ -n "${VOICE_EXECUTABLE}" ]] && echo "MI (${VOICE_EXECUTABLE})" || echo "/bin/bash") has Full Disk Access"
       echo "      (System Settings > Privacy & Security > Full Disk Access). This is a broad permission: your call."
       ;;
     timeout) note "the permission probe timed out (an unanswered macOS permission dialog, or a slow ~/.zshrc). Continuing." ;;
