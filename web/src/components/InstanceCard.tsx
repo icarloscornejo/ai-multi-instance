@@ -24,7 +24,31 @@ export const NETWORK_ICON = (
     <path d="M12 8v4M6 16v-4h12v4" />
   </>
 );
-const TERMINAL_ICON = (
+export const WHEEL_ICON = (
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="2.5" />
+    <path d="M12 3v6.5M4.2 16.5l5.6-3.2M19.8 16.5l-5.6-3.2" />
+  </>
+);
+export const SCREEN_ICON = (
+  <>
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M8 20h8M12 16v4" />
+  </>
+);
+
+// A leading ticket key is never cut: it is shown apart from the rest of the name.
+export function splitKey(name: string): [key: string, rest: string] {
+  const key: string = /^[A-Z][A-Z0-9]*-\d+/.exec(name)?.[0] ?? "";
+  return [key, name.slice(key.length)];
+}
+
+// Around a StatusLabel that gives way to the key: the word is cut, the icon stays in line.
+export const FITTED_STATE: string =
+  "min-w-0 [&>span]:block [&>span]:truncate [&>span>svg]:mr-[5px] [&>span>svg]:inline-block [&>span>svg]:align-[-2px]";
+
+export const TERMINAL_ICON = (
   <>
     <rect x="3" y="4" width="18" height="16" rx="3" />
     <path d="m7 9 3 3-3 3m6 0h4" />
@@ -65,6 +89,7 @@ export function InstanceCard({ instance, agentState, subtitle, prEventsPending, 
   // A worktree's own folder is named after the session, so the source repo is the useful name.
   const repo: string = worktreeLabel(instance)?.sourceName ?? instance.locationPath.split("/").filter(Boolean).pop() ?? instance.locationPath;
   const prBadge: string | null = prEventsBadgeText(prEventsPending);
+  const [key, rest] = splitKey(instance.label);
   const pressTimerRef = useRef<number | null>(null);
   const pressStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef<boolean>(false);
@@ -113,8 +138,16 @@ export function InstanceCard({ instance, agentState, subtitle, prEventsPending, 
       className="flex min-h-[74px] w-full items-center gap-[12px] rounded-[13px] border border-border bg-surface px-[13px] py-[16px] text-left leading-[normal] text-txt-primary active:bg-raised"
     >
       <LineIcon>{instance.orchestrator === undefined ? TERMINAL_ICON : NETWORK_ICON}</LineIcon>
-      <span className="min-w-0 flex-1">
-        <strong className="block text-[15px] font-bold [overflow-wrap:anywhere]">{instance.label}</strong>
+      {/* With a key, never narrower than it. */}
+      <span className={`flex-1 ${key === "" ? "min-w-0" : "min-w-min"}`}>
+        <strong className="block text-[15px] font-bold [overflow-wrap:anywhere]">
+          {key !== "" && (
+            <span data-ticket-key className="whitespace-nowrap">
+              {key}
+            </span>
+          )}
+          {rest}
+        </strong>
         <small className="mt-[5px] block text-[12px] text-txt-secondary [overflow-wrap:anywhere]">
           {subtitle ?? `${PROVIDER_LABELS[instance.provider]} · ${repo}`}
         </small>
@@ -124,7 +157,11 @@ export function InstanceCard({ instance, agentState, subtitle, prEventsPending, 
           PR {prBadge}
         </span>
       )}
-      {agentState !== undefined && <StatusLabel kind={agentState} instanceId={instance.id} />}
+      {agentState !== undefined && (
+        <span className={FITTED_STATE}>
+          <StatusLabel kind={agentState} instanceId={instance.id} />
+        </span>
+      )}
       <LineIcon>
         <path d="m9 6 6 6-6 6" />
       </LineIcon>

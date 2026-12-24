@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { conductorName, groupInstances, reorderNormal } from "./railGroups";
-import type { Instance } from "./types";
+import { childrenOf, conductorName, groupInstances, remoteLabel, reorderNormal } from "./railGroups";
+import type { Instance, ReportedConductor } from "./types";
 
 const make = (id: string, extra: Partial<Instance> = {}): Instance => ({
   id,
@@ -35,7 +35,7 @@ describe("groupInstances with a conductor", () => {
 describe("groupInstances", () => {
   it("given children of an orchestrator when grouped then they never appear as normal", () => {
     const grouped = groupInstances([make("c1", { parentId: "o1" }), make("n1"), orchestrator("o1"), orchestrator("o2")]);
-    expect(grouped.groups.map((group) => [group.orchestrator.id, ids(group.children)])).toEqual([
+    expect(grouped.groups.map((group) => [group.id, ids(group.children)])).toEqual([
       ["o1", ["c1"]],
       ["o2", []],
     ]);
@@ -46,6 +46,75 @@ describe("groupInstances", () => {
     const grouped = groupInstances([make("detached", { tag: { label: "MI-1" } }), make("dangling", { parentId: "gone" })]);
     expect(grouped.groups).toEqual([]);
     expect(ids(grouped.normal)).toEqual(["detached", "dangling"]);
+  });
+});
+
+describe("groupInstances with reported conductors", () => {
+  const boss = make("o1", { label: "Atlas", orchestrator: orchestrator("o1").orchestrator });
+  const kid = (id: string, conductor: string): Instance => make(id, { parentId: `conductor:${conductor}` });
+  const reported = (name: string, extra: Partial<ReportedConductor> = {}): ReportedConductor => ({
+    name,
+    orchestrator: { name: "Atlas", computer: "desk", sameComputer: true },
+    children: [],
+    reportAgeMs: 0,
+    ...extra,
+  });
+  const remote = { name: "Atlas", computer: "Studio Laptop", sameComputer: false };
+  const tree = (grouped: ReturnType<typeof groupInstances>) => ({
+    groups: grouped.groups.map((group) => [
+      group.orchestrator?.id ?? remoteLabel(group.remote!),
+      group.conductors.map((one) => [one.name, ids(one.children)]),
+      ids(group.children),
+    ]),
+    loose: grouped.conductors.map((one) => [one.name, ids(one.children)]),
+    normal: ids(grouped.normal),
+  });
+
+  it("puts drivers, busy or free, under their orchestrator with their children inside", () => {
+    const grouped = groupInstances([boss, kid("c1", "north")], [reported("north"), reported("south")]);
+    expect(tree(grouped)).toEqual({ groups: [["o1", [["north", ["c1"]], ["south", []]], []]], loose: [], normal: [] });
+  });
+
+  it("keeps an orchestrator's own instances beside its drivers", () => {
+    const grouped = groupInstances([boss, make("own", { parentId: "o1" }), kid("c1", "north")], [reported("north")]);
+    expect(tree(grouped).groups).toEqual([["o1", [["north", ["c1"]]], ["own"]]]);
+    expect(childrenOf(grouped.groups[0]).map((child) => child.id)).toEqual(["c1", "own"]);
+  });
+
+  it("claims for a driver the children the report names, never a detached one", () => {
+    const grouped = groupInstances(
+      [boss, make("c1", { parentId: "o1" }), make("detached")],
+      [reported("north", { children: ["c1", "detached"] })],
+    );
+    expect(tree(grouped)).toEqual({ groups: [["o1", [["north", ["c1"]]], []]], loose: [], normal: ["detached"] });
+  });
+
+  it("shows one row per orchestrator of another computer, by name and computer", () => {
+    const grouped = groupInstances(
+      [boss],
+      [
+        reported("north", { orchestrator: remote }),
+        reported("south", { orchestrator: remote }),
+        reported("east", { orchestrator: { ...remote, computer: "Attic" } }),
+      ],
+    );
+    expect(tree(grouped).groups).toEqual([
+      ["o1", [], []],
+      ["Atlas (Studio Laptop)", [["north", []], ["south", []]], []],
+      ["Atlas (Attic)", [["east", []]], []],
+    ]);
+    expect(new Set(grouped.groups.map((group) => group.id)).size).toBe(3);
+  });
+
+  it("leaves a driver on its own when no session here has the reported name", () => {
+    const grouped = groupInstances([boss], [reported("north", { orchestrator: { name: "Other", computer: "desk", sameComputer: true } })]);
+    expect(tree(grouped)).toEqual({ groups: [["o1", [], []]], loose: [["north", []]], normal: [] });
+  });
+
+  it("says a driver is silent after five minutes, and not one that never reported", () => {
+    const silent = (age: number): boolean => groupInstances([boss], [reported("north", { reportAgeMs: age })]).groups[0].conductors[0].silent;
+    expect([silent(300_000), silent(300_001), silent(-1)]).toEqual([false, true, true]);
+    expect(groupInstances([kid("c1", "north")]).conductors[0].silent).toBe(false);
   });
 });
 

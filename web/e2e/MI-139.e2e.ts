@@ -147,7 +147,6 @@ for (const theme of THEMES) {
 
   test(`child in the side panel on a phone, ${theme}`, async ({ page }) => {
     await openApp(page, theme, true);
-    await page.locator("summary", { hasText: "north" }).click();
     await page.getByRole("button", { name: /^kid-a\b/ }).first().click();
     const side = page.getByRole("dialog", { name: "kid-a", exact: true });
     await side.getByRole("tab", { name: "Details", exact: true }).click();

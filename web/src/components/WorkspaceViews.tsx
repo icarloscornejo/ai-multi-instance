@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { onTabListKeyDown } from "./ExternalData";
-import { LineIcon } from "./InstanceCard";
+import { remoteLabel, type RemoteOrchestrator } from "../railGroups";
+import { LineIcon, SCREEN_ICON } from "./InstanceCard";
 import { MetricRow, SectionHeader } from "./primitives";
 
 export type SessionTabKey = "terminal" | "conversation" | "details";
@@ -108,6 +109,37 @@ interface ViewTopbarProps {
   mobile?: { onBack: () => void; needCount: number; onNeedsClick: () => void; onSettingsClick: () => void };
   // Desktop only.
   inspector?: { open: boolean; onToggle: () => void };
+}
+
+// An orchestrator of another computer: only text, nothing here can act on it. Back only on a phone,
+// which has no menu to leave by.
+export function RemoteOrchestratorView({ remote, onBack }: { remote: RemoteOrchestrator; onBack?: () => void }) {
+  const name: string = remoteLabel(remote);
+  return (
+    <>
+      <div className="grid h-[48px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-[6px] border-b border-line bg-panel px-[12px]">
+        {onBack && (
+          <button type="button" aria-label="Back" onClick={onBack} className={`${topbarButton} justify-self-start`}>
+            <LineIcon>
+              <path d="m15 6-6 6 6 6" />
+            </LineIcon>
+          </button>
+        )}
+        <span className="col-start-2 min-w-0 truncate text-[14px] font-[650] text-txt-bright">{name}</span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-[10px] px-[24px] text-center text-txt-secondary">
+        <LineIcon>{SCREEN_ICON}</LineIcon>
+        <h2 className="text-[18px] font-[650] text-txt-bright">
+          {remote.name} runs on {remote.computer}
+        </h2>
+        <p className="text-[13px] leading-[1.6]">
+          Go to that computer to see it.
+          <br />
+          This one only runs its drivers.
+        </p>
+      </div>
+    </>
+  );
 }
 
 // V4's .topbar for Workspace, Needs you and History.

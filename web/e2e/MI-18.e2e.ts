@@ -56,7 +56,7 @@ const header = (page: Page) => page.getByRole("banner");
 
 test("rail counts the needs and the view lists them oldest first", async ({ page }) => {
   await openApp(page);
-  await entry(page, 2).click();
+  await entry(page, 1).click();
 
   await expect(rows(page)).toHaveCount(2);
   await expect(rows(page).first()).toContainText("stalled-child");
@@ -74,10 +74,10 @@ test("rail counts the needs and the view lists them oldest first", async ({ page
 
 test("mobile: the top bar's Back returns home and the row action opens the terminal", async ({ page }) => {
   await openApp(page, 390);
-  await entry(page, 2).click();
+  await entry(page, 1).click();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(view(page)).toHaveCount(0);
-  await entry(page, 2).click();
+  await entry(page, 1).click();
   await rows(page).first().getByRole("button", { name: "Inspect" }).click();
   // A child opens in the side panel, over the list.
   await expect(page.getByRole("dialog", { name: "stalled-child" })).toBeVisible();

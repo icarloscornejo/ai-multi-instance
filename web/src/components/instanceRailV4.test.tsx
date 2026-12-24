@@ -31,6 +31,9 @@ function render(extra: { agentStates?: Record<string, ChildState>; onWorkspaceCl
   const noop = (): void => {};
   return renderToStaticMarkup(
     <InstanceRail
+      collapsedIds={[]}
+      onToggleGroup={noop}
+      onOpenRemote={noop}
       instances={[BASE, ORCHESTRATOR, CHILD]}
       activeInstanceId={null}
       agentStates={{ "c-1": "idle" }}

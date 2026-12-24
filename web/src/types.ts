@@ -213,6 +213,14 @@ export type ChildState =
   | AgentState | ReportedState | "background" | "stalled"
   | "limited" | "error" | "blocked_by_dialog" | "ended" | "unknown";
 
+// Mirrors ReportedConductor in server/src/conductorReports.ts.
+export interface ReportedConductor {
+  name: string;
+  orchestrator: { name: string; computer: string; sameComputer: boolean };
+  children: string[];
+  reportAgeMs: number;
+}
+
 // pending: a request is proven open. possible: the agent said it waits, nothing confirms it still does.
 export type WaitEvidence = "pending" | "possible";
 
@@ -233,13 +241,6 @@ export type AgentStatesResponse = Record<
     reported?: ReportedChild;
   }
 >;
-
-// The fields of a reported conductor that Details reads.
-export interface ReportedConductor {
-  name: string;
-  orchestrator: { name: string; sameComputer: boolean };
-  children: string[];
-}
 
 // The fields of server/src/history.ts's HistoryRecord that the history view reads.
 export interface HistoryRecord {

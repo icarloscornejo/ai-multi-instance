@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Need } from "../needsYou";
-import type { AgentState, Instance } from "../types";
+import type { AgentState, Instance, ReportedConductor } from "../types";
 import { MobileHome } from "./MobileHome";
+import { RemoteOrchestratorView } from "./WorkspaceViews";
 
 const INSTANCE: Instance = {
   id: "i-1",
@@ -24,10 +25,19 @@ const ORCHESTRATOR: Instance = {
 };
 const CHILD: Instance = { ...INSTANCE, id: "c-1", label: "child-one", parentId: "o-1" };
 
-function renderHome(instances: Instance[], needs: Need[] = [], agentStates: Record<string, AgentState> = {}): string {
+function renderHome(
+  instances: Instance[],
+  needs: Need[] = [],
+  agentStates: Record<string, AgentState> = {},
+  conductors: ReportedConductor[] = [],
+): string {
   const noop = (): void => {};
   return renderToStaticMarkup(
     <MobileHome
+      conductors={conductors}
+      collapsedIds={[]}
+      onToggleGroup={noop}
+      onOpenRemote={noop}
       instances={instances}
       agentStates={agentStates}
       needs={needs}
@@ -43,7 +53,7 @@ function renderHome(instances: Instance[], needs: Need[] = [], agentStates: Reco
   );
 }
 
-const need = (instance: Instance, parent?: Instance): Need => ({ instance, parent, kind: "stalled", state: "stalled", since: "2026-03-02T12:00:00.000Z" });
+const need = (instance: Instance, parent?: Instance): Need => ({ instance, parent, kind: "waiting", state: "waiting", since: "2026-03-02T12:00:00.000Z" });
 
 describe("MobileHome", () => {
   it("heads the workspace with the live count and a single New instance button", () => {
@@ -55,14 +65,35 @@ describe("MobileHome", () => {
     expect(markup).not.toContain("fixed bottom");
   });
 
-  it("summarizes the orchestrator and keeps its children off the home", () => {
+  it("summarizes the orchestrator and lists its instances under it", () => {
     const markup: string = renderHome([INSTANCE, ORCHESTRATOR, CHILD], [need(CHILD, ORCHESTRATOR)]);
     expect(markup).toContain("1 child sessions · 1 need you");
     expect(markup.indexOf(">Orchestrators<")).toBeLessThan(markup.indexOf(">Instances<"));
     expect(markup).toContain("Claude Code · shop");
-    // Only the attention list names the child.
-    expect(markup.split(">child-one<")).toHaveLength(2);
+    expect(markup.slice(markup.indexOf(">Orchestrators<"), markup.indexOf(">Instances<"))).toContain(">child-one<");
     expect(markup).toContain("All sessions →");
+  });
+
+  it("gives another computer's orchestrator a card with no state, which drivers sit under", () => {
+    const remote: ReportedConductor = {
+      name: "north",
+      orchestrator: { name: "Atlas", computer: "Studio Laptop", sameComputer: false },
+      children: [],
+      reportAgeMs: 0,
+    };
+    const markup: string = renderHome([{ ...INSTANCE, id: "d-1", label: "driven", parentId: "conductor:north" }], [], {}, [remote]);
+    const group: string = markup.slice(markup.indexOf(">Orchestrators<"), markup.indexOf(">Instances<"));
+    expect(group.indexOf("Atlas (Studio Laptop)")).toBeLessThan(group.indexOf(">north<"));
+    expect(group.indexOf(">north<")).toBeLessThan(group.indexOf(">driven<"));
+    expect(group).not.toContain("Unknown");
+  });
+
+  it("shows only text for another computer's orchestrator", () => {
+    const markup: string = renderToStaticMarkup(<RemoteOrchestratorView remote={{ name: "Atlas", computer: "Studio Laptop" }} />);
+    expect(markup).toContain("Atlas runs on Studio Laptop");
+    expect(markup).toContain("Go to that computer to see it.");
+    expect(markup).toContain("This one only runs its drivers.");
+    expect(markup).not.toMatch(/<button|<a |role="tab/);
   });
 
   it("keeps a child listed when its orchestrator is gone", () => {
@@ -72,10 +103,10 @@ describe("MobileHome", () => {
   it("groups a conductor's children with their count and waiting count, away from Instances", () => {
     const first: Instance = { ...INSTANCE, id: "d-1", label: "drvr-one", parentId: "conductor:drvr" };
     const second: Instance = { ...INSTANCE, id: "d-2", label: "drvr-two", parentId: "conductor:drvr" };
-    const markup: string = renderHome([first, second], [need(first)]);
-    const group: string = markup.slice(markup.indexOf("<details"), markup.indexOf("</details>"));
-    expect(markup.indexOf(">Orchestrators<")).toBeLessThan(markup.indexOf("<details"));
+    const markup: string = renderHome([first, second], [{ ...need(first), kind: "waiting", state: "waiting" }]);
+    const group: string = markup.slice(markup.indexOf(">Orchestrators<"), markup.indexOf(">Instances<"));
     expect(group).toContain(">drvr<");
+    expect(group).toContain(">Driver<");
     expect(group).toContain("2 child sessions · 1 need you");
     expect(group).toContain(">drvr-one<");
     expect(group).toContain(">drvr-two<");

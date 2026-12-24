@@ -45,7 +45,7 @@ A conductor token is its own entry in MI (`name`, sha256 `hash`, `createdAt`), n
 - `GET /conductor-tokens` lists `{name, createdAt}`, never a hash.
 - `DELETE /conductor-tokens/:name` removes it (404 if unknown) and answers `{revoked}`. A hash an orchestrator instance still holds for it goes too. Children it created keep their link to the name, so a new token with the same name takes them over.
 - `mi conductor token create|list|revoke` does the same from a terminal, logging in with `MI_PASSWORD` (not needed on a dashboard with no password).
-- Children created with it have `parentId` `conductor:<name>`: no instance has that id. They show in the rail under the name, and have no maxChildren limit.
+- Children created with it have `parentId` `conductor:<name>`: no instance has that id. They show in the rail inside the conductor's group, and have no maxChildren limit. The group goes under the orchestrator the conductor reports: with `sameComputer: true`, `orchestrator.name` must be exactly the name of its session in MI, else the group stands on its own.
 - On upgrade MI copies the token hash an orchestrator instance holds (`tokenHash`) to a conductor entry with the same hash, named after the instance, so configs holding those tokens keep working. While that orchestrator still exists the entry acts as it (same children); after it is deleted the entry acts as a conductor of that name.
 - Local requests only; through the tunnel it gets 403.
 - It acts on exactly these routes (the list is `CONDUCTOR_ROUTES` in `server/src/orchestrator.ts`):

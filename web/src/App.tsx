@@ -13,10 +13,10 @@ import { SessionActions } from "./components/SessionActions";
 import { ConversationBoundary } from "./components/ConversationBoundary";
 import { ConversationPanel } from "./components/ConversationPanel";
 import { canRead, conversationFlags } from "../../server/src/conversationFlags";
-import { DetailsTab, SessionTabs, ViewTopbar, WorkspaceInspector, type SessionTabKey } from "./components/WorkspaceViews";
+import { DetailsTab, RemoteOrchestratorView, SessionTabs, ViewTopbar, WorkspaceInspector, type SessionTabKey } from "./components/WorkspaceViews";
 import { NeedsYou } from "./components/NeedsYou";
-import { isOpenOldestKey, listNeeds, type Need } from "./needsYou";
-import { conductorName } from "./railGroups";
+import { isOpenOldestKey, listNeeds, reportedTurns, yourTurn, type Need } from "./needsYou";
+import { conductorName, remoteId, type RemoteOrchestrator } from "./railGroups";
 import { NewInstanceModal } from "./components/NewInstanceModal";
 import { RequiredUpdateBanner } from "./components/RequiredUpdateBanner";
 import { RestartConfirmModal } from "./components/RestartConfirmModal";
@@ -27,9 +27,11 @@ import { TerminalView, type TerminalViewHandle } from "./components/TerminalView
 import { UpdateScreen } from "./components/UpdateScreen";
 import { useIsMobile, useMediaQuery } from "./hooks/useIsMobile";
 import {
+  getHostCollapsedOrchestrators,
   getHostInspectorVisible,
   preferredView,
   removeBoardChoice,
+  setHostCollapsedOrchestrators,
   setHostInspectorVisible,
   setHostInstanceView,
 } from "./hostPrefs";
@@ -67,7 +69,7 @@ import {
 import { reconcileFetchedInstances, shouldApplyRefresh } from "./instanceSync";
 import { retryDelayMs } from "./retry";
 import { restartNotice, shouldApplyLateNotice, type RestartNotice } from "./restartAction";
-import { AgentEntriesContext, shownState, StatesStaleContext } from "./agentState";
+import { AgentEntriesContext, conductorsOf, shownState, StatesStaleContext } from "./agentState";
 import type {
   ChildState,
   CreateInstancePayload,
@@ -237,10 +239,24 @@ export function App() {
   // A hidden tab keeps polling only to notify, and never behind the password gate.
   const pollWhileHidden = useCallback((): boolean => !gateOpenRef.current && notificationsActive(), []);
   const { agentStates, agentEntries, loaded: agentStatesLoaded, stale: statesStale } = useAgentStates(instancesLoaded, pollWhileHidden);
-  const needs: Need[] = listNeeds(agentEntries, instances);
+  // Kept across polls, so a reported wait has one start. Running it twice changes nothing.
+  const turnsRef = useRef<Record<string, string>>({});
+  turnsRef.current = reportedTurns(turnsRef.current, agentEntries, Date.now());
+  const needs: Need[] = listNeeds(agentEntries, instances, turnsRef.current);
+  const needCount: number = yourTurn(needs).length;
+  const conductors = conductorsOf(agentEntries);
+  // Which orchestrators and conductors are closed, shared by the rail and both homes.
+  const [collapsedIds, setCollapsedIds] = useState<string[]>(getHostCollapsedOrchestrators);
+  const toggleGroup = (id: string): void => {
+    const next: string[] = collapsedIds.includes(id) ? collapsedIds.filter((other) => other !== id) : [...collapsedIds, id];
+    setCollapsedIds(next);
+    setHostCollapsedOrchestrators(next);
+  };
+  // The other computer's orchestrator on screen. Kept as data, so it stays if its drivers go away.
+  const [remote, setRemote] = useState<RemoteOrchestrator | null>(() => window.history.state?.remote ?? null);
   // The view covering the terminals. On mobile it owns a browser history entry, so Back closes it.
   // Read here to survive a reload.
-  const [view, setView] = useState<"needs" | "history" | "workspace" | null>(() => window.history.state?.view ?? null);
+  const [view, setView] = useState<"needs" | "history" | "workspace" | "remote" | null>(() => window.history.state?.view ?? null);
   const viewRef = useRef(view);
   viewRef.current = view;
   // The orchestrator whose Details opened History; undefined from the rail or the mobile home. Kept
@@ -673,7 +689,15 @@ export function App() {
   useEffect(() => {
     const handlePopState = (event: PopStateEvent): void => {
       const state = event.state as
-        | { mobileScreen?: unknown; instanceId?: unknown; view?: "needs" | "history"; historyParent?: string; panel?: string; settings?: boolean }
+        | {
+            mobileScreen?: unknown;
+            instanceId?: unknown;
+            view?: "needs" | "history" | "remote";
+            remote?: RemoteOrchestrator;
+            historyParent?: string;
+            panel?: string;
+            settings?: boolean;
+          }
         | null;
       const leftSettings: boolean = settingsOpenRef.current && state?.settings !== true;
       setSettingsOpen(state?.settings === true);
@@ -688,6 +712,7 @@ export function App() {
         return;
       }
       setView(state?.view ?? null);
+      setRemote(state?.remote ?? null);
       setHistoryParentId(state?.historyParent);
       setPanelId(state?.panel ?? null);
       if (state?.mobileScreen === "terminal") {
@@ -869,6 +894,12 @@ export function App() {
     window.history.pushState({ view: opened, historyParent: parentId }, "");
     setHistoryParentId(parentId);
     setView(opened);
+  };
+
+  const openRemote = (opened: RemoteOrchestrator): void => {
+    if (isMobile) window.history.pushState({ view: "remote", remote: opened }, "");
+    setRemote(opened);
+    setView("remote");
   };
 
   const openNeedsView = (): void => (isMobile ? openMobileView("needs") : setView("needs"));
@@ -1108,7 +1139,7 @@ export function App() {
           restartPending={restartingInstanceIds.has(activeInstance.id)}
           onRestartRequest={setRestartRequest}
           prEventsInfo={prEvents[activeInstance.id]}
-          needCount={needs.length}
+          needCount={needCount}
           onNeedsClick={() => openMobileView("needs")}
           onSettingsClick={openSettings}
           onSwitch={() => setSwitcherOpen(true)}
@@ -1153,15 +1184,20 @@ export function App() {
         {!isMobile && (
           <InstanceRail
             instances={instances}
-            activeInstanceId={view === "workspace" ? null : activeInstanceId}
+            activeInstanceId={view === "workspace" || view === "remote" ? null : activeInstanceId}
             agentStates={shownStates}
             prEvents={prEvents}
+            conductors={conductors}
+            collapsedIds={collapsedIds}
+            onToggleGroup={toggleGroup}
+            openRemoteId={view === "remote" && remote !== null ? remoteId(remote) : undefined}
+            onOpenRemote={openRemote}
             updateStatus={updateStatus}
             updateRequired={updateRequired}
             countdownMs={countdownMs}
             applying={applying}
             onSelect={openSession}
-            needCount={needs.length}
+            needCount={needCount}
             needsOpen={view === "needs"}
             onToggleNeeds={() => setView((open) => (open === "needs" ? null : "needs"))}
             historyOpen={view === "history"}
@@ -1210,11 +1246,15 @@ export function App() {
           {/* Covers the column; the terminals stay mounted underneath. Above MobileHome (z-10). */}
           {view !== null && (
             <main className="absolute inset-0 z-20 flex flex-col bg-app">
+              {view === "remote" && remote !== null ? (
+                <RemoteOrchestratorView remote={remote} onBack={isMobile ? closeView : undefined} />
+              ) : (
+              <>
               <ViewTopbar
                 title={view === "needs" ? "Needs you" : view === "history" ? (historyParent?.label ?? "History") : "Workspace"}
                 mobile={
                   isMobile
-                    ? { onBack: closeView, needCount: needs.length, onNeedsClick: openNeedsView, onSettingsClick: openSettings }
+                    ? { onBack: closeView, needCount, onNeedsClick: openNeedsView, onSettingsClick: openSettings }
                     : undefined
                 }
                 inspector={isMobile ? undefined : { open: inspectorOpen, onToggle: toggleInspector }}
@@ -1230,18 +1270,24 @@ export function App() {
                     instances={instances}
                     agentStates={shownStates}
                     prEvents={prEvents}
+                    conductors={conductors}
+                    collapsedIds={collapsedIds}
+                    onToggleGroup={toggleGroup}
+                    onOpenRemote={openRemote}
                     onOpenInstance={openSession}
                     onOpenChild={openPanel}
                     onNewInstance={() => setIsNewInstanceModalOpen(true)}
                     onSettingsClick={openSettings}
                     onDeleteRequest={setDeleteRequest}
                     needs={needs}
-                    needCount={needs.length}
+                    needCount={needCount}
                     onNeedsClick={openNeedsView}
                     onHistoryClick={() => openHistoryView()}
                   />
                 )}
               </div>
+              </>
+              )}
             </main>
           )}
           {isMobile && sessionTabs}
@@ -1393,13 +1439,17 @@ export function App() {
                   instances={instances}
                   agentStates={shownStates}
                   prEvents={prEvents}
+                  conductors={conductors}
+                  collapsedIds={collapsedIds}
+                  onToggleGroup={toggleGroup}
+                  onOpenRemote={openRemote}
                   onOpenInstance={enterMobileTerminal}
                   onOpenChild={openPanel}
                   onNewInstance={() => setIsNewInstanceModalOpen(true)}
                   onSettingsClick={openSettings}
                   onDeleteRequest={setDeleteRequest}
                   needs={needs}
-                  needCount={needs.length}
+                  needCount={needCount}
                   onNeedsClick={() => openMobileView("needs")}
                   onHistoryClick={() => openMobileView("history")}
                 />
@@ -1411,11 +1461,11 @@ export function App() {
         {/* Always a flex box so the inspector's own aside stretches to a bounded height and keeps
             its vertical scroll. The overlay starts under the top bar (48 px for a session, 58 for a
             view's own) so the toggle stays reachable. */}
-        {!isMobile && inspectorOpen && view !== null && !(view === "history" && historyParent !== undefined && historyParent.id === activeInstanceId) && (
+        {!isMobile && inspectorOpen && view !== null && view !== "remote" && !(view === "history" && historyParent !== undefined && historyParent.id === activeInstanceId) && (
           <div className={`flex min-h-0 ${isNarrowDesktop ? "absolute bottom-0 right-0 top-[58px] z-30 shadow-modal" : "col-start-3 row-start-2"}`}>
             <WorkspaceInspector
               active={instances.length}
-              needCount={needs.length}
+              needCount={needCount}
               orchestrators={instances.filter((candidate) => candidate.orchestrator !== undefined).length}
             />
           </div>

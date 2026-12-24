@@ -23,18 +23,14 @@ import {
 } from "@dnd-kit/sortable";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
-import type { ChildState, Instance, PrEventsResponse, UpdateStatus } from "../types";
+import type { ChildState, Instance, PrEventsResponse, ReportedConductor, UpdateStatus } from "../types";
 import { prEventsBadgeText, prEventsBadgeTitle } from "../prEvents";
 import { needsPerson, sortByWaiting } from "../agentState";
 import { THEME_LABELS, nextThemePreference, type Theme, type ThemePreference } from "../theme";
-import {
-  getHostCollapsedOrchestrators,
-  getHostRailWidth,
-  setHostCollapsedOrchestrators,
-  setHostRailWidth,
-} from "../hostPrefs";
-import { groupInstances, reorderNormal } from "../railGroups";
+import { getHostRailWidth, setHostRailWidth } from "../hostPrefs";
+import { groupInstances, remoteLabel, reorderNormal, type ConductorGroup, type RemoteOrchestrator } from "../railGroups";
 import { formatCountdown } from "../ui";
+import { FITTED_STATE, NETWORK_ICON, SCREEN_ICON, TERMINAL_ICON, WHEEL_ICON, splitKey } from "./InstanceCard";
 import { StatusLabel } from "./primitives";
 import { UpdatePopover } from "./UpdatePopover";
 
@@ -52,6 +48,12 @@ interface InstanceRailProps {
   activeInstanceId: string | null;
   agentStates: Record<string, ChildState>;
   prEvents?: PrEventsResponse;
+  conductors?: ReportedConductor[];
+  // The closed orchestrators and conductors, remembered by this device.
+  collapsedIds: string[];
+  onToggleGroup: (id: string) => void;
+  openRemoteId?: string;
+  onOpenRemote: (remote: RemoteOrchestrator) => void;
   updateStatus: UpdateStatus | null;
   updateRequired: boolean;
   countdownMs: number;
@@ -191,13 +193,7 @@ function RailRow({
           className="flex h-full min-w-0 flex-1 items-center gap-[8px] text-left"
         >
           <RailIcon name="terminal" />
-          <span
-            ref={labelSpanRef}
-            className="min-w-0 flex-1 truncate cursor-text select-none"
-            title={renameTitle(instance.label)}
-          >
-            {instance.label}
-          </span>
+          <RowName name={instance.label} title={renameTitle(instance.label)} spanRef={labelSpanRef} className="cursor-text" />
           <PrBadge pending={prEventsPending} provider={prEventsProvider} />
           {agentState !== undefined && <RailStatus kind={agentState} instanceId={instance.id} />}
         </button>
@@ -208,6 +204,30 @@ function RailRow({
 }
 
 const renameTitle = (name: string): string => `${name} (double-click to rename)`;
+
+// The name takes the free room. With a ticket key, the key keeps its width and the rest is cut.
+function RowName({ name, title, spanRef, className = "" }: { name: string; title: string; spanRef?: RefObject<HTMLSpanElement>; className?: string }) {
+  const [key, rest] = splitKey(name);
+  return (
+    <span
+      ref={spanRef}
+      title={title}
+      className={`flex-1 select-none ${key === "" ? "min-w-0 truncate" : "flex min-w-min"} ${className}`}
+    >
+      {key === "" ? (
+        name
+      ) : (
+        <>
+          <span data-ticket-key className="whitespace-nowrap">
+            {key}
+          </span>
+          {/* w-0: adds nothing to the name's minimum width, which is the key's. */}
+          <span className="w-0 flex-1 truncate whitespace-pre">{rest}</span>
+        </>
+      )}
+    </span>
+  );
+}
 
 function rowTone(isActive: boolean, kind: ChildState | undefined): string {
   const base: string = isActive ? "border-line font-[650]" : "border-transparent";
@@ -222,20 +242,10 @@ function rowTone(isActive: boolean, kind: ChildState | undefined): string {
 
 const ICON_PATHS = {
   inbox: <path d="M3 5h18v14H3zM3 13h5l2 3h4l2-3h5" />,
-  terminal: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="m7 9 3 3-3 3m6 0h4" />
-    </>
-  ),
-  network: (
-    <>
-      <rect x="9" y="3" width="6" height="5" rx="1" />
-      <rect x="3" y="16" width="6" height="5" rx="1" />
-      <rect x="15" y="16" width="6" height="5" rx="1" />
-      <path d="M12 8v4M6 16v-4h12v4" />
-    </>
-  ),
+  terminal: TERMINAL_ICON,
+  network: NETWORK_ICON,
+  wheel: WHEEL_ICON,
+  screen: SCREEN_ICON,
   panel: (
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -329,8 +339,9 @@ function GroupRow({
     <div
       data-row-id={rowId}
       data-rail-child={isChild ? "" : undefined}
-      className={`group flex min-w-0 shrink-0 items-center gap-[8px] rounded-[9px] border pr-[9px] ${
-        isChild ? "h-[32px] w-full text-[12px]" : "h-[37px] flex-1 text-[13px]"
+      // A child is two levels in: tighter, so its key and state icon fit the narrowest rail.
+      className={`group flex min-w-0 shrink-0 items-center gap-[8px] rounded-[9px] border ${
+        isChild ? "h-[32px] w-full pr-[5px] text-[12px]" : "h-[37px] flex-1 pr-[9px] text-[13px]"
       } ${rowTone(isActive, agentState)}`}
     >
       {isEditing ? (
@@ -358,12 +369,10 @@ function GroupRow({
             onKeyDown={(event) => {
               if (event.key === "F2") onRenameKey();
             }}
-            className={`flex h-full min-w-0 flex-1 items-center gap-[8px] text-left ${isChild ? "pl-[27px]" : "pl-[9px]"}`}
+            className={`flex h-full min-w-0 flex-1 items-center text-left ${isChild ? "gap-[5px] pl-[5px]" : "gap-[8px] pl-[9px]"}`}
           >
-            {!isChild && <RailIcon name="network" />}
-            <span className="min-w-0 flex-1 select-none truncate" title={fullName}>
-              {name}
-            </span>
+            <RailIcon name={isChild ? "terminal" : "network"} />
+            <RowName name={name} title={fullName} />
             {trailing}
           </button>
           {closeButton}
@@ -376,9 +385,61 @@ function GroupRow({
 function RailStatus({ kind, instanceId, isChild = false }: { kind: ChildState | undefined; instanceId: string; isChild?: boolean }) {
   const size: string = isChild ? "text-[10px] [&>span]:text-[10px]" : "text-[11px]";
   return (
-    <span className={`flex shrink-0 ${size}`}>
+    <span className={`${FITTED_STATE} !min-w-[13px] ${size}`}>
       <StatusLabel kind={kind ?? "unknown"} instanceId={instanceId} />
     </span>
+  );
+}
+
+// The line on the left that shows what belongs to the row above.
+function Level({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="ml-[8px] flex min-w-0 shrink-0 flex-col border-l border-border-strong pl-[3px]">
+      {children}
+    </div>
+  );
+}
+
+function Chevron({ expanded }: { expanded: boolean }) {
+  return <span aria-hidden="true">{expanded ? "⌄" : "›"}</span>;
+}
+
+function GroupToggle({ name, expanded, onToggle }: { name: string; expanded: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={expanded}
+      aria-label={`${expanded ? "Collapse" : "Expand"} ${name}`}
+      className="h-[30px] w-[25px] shrink-0 rounded-[9px] p-[3px] text-[13px] text-txt-bright hover:bg-soft"
+    >
+      <Chevron expanded={expanded} />
+    </button>
+  );
+}
+
+// A conductor (drvr) has no session of its own: its row only opens and closes.
+function ConductorRow({ conductor, expanded, onToggle }: { conductor: ConductorGroup; expanded: boolean; onToggle: () => void }) {
+  const { name, silent, children } = conductor;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      // A free one has nothing to open.
+      aria-expanded={children.length > 0 ? expanded : undefined}
+      className="flex min-h-[33px] w-full shrink-0 items-center gap-[8px] rounded-[9px] px-[6px] py-[2px] text-left text-[13px] text-txt-bright hover:bg-soft"
+    >
+      <Chevron expanded={expanded && children.length > 0} />
+      <RailIcon name="wheel" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate" title={name}>
+          {name}
+        </span>
+        {silent && <span className="block text-[10px] text-status-warn">Not reporting</span>}
+      </span>
+      <span className="shrink-0 rounded-sm border border-border-strong px-[4px] text-[10px] font-semibold text-txt-secondary">Driver</span>
+      <span className="shrink-0 text-[11px] font-[650] tabular-nums text-txt-secondary">{children.length === 0 ? "Free" : children.length}</span>
+    </button>
   );
 }
 
@@ -395,6 +456,11 @@ export function InstanceRail({
   activeInstanceId,
   agentStates,
   prEvents,
+  conductors: reported,
+  collapsedIds,
+  onToggleGroup,
+  openRemoteId,
+  onOpenRemote,
   updateStatus,
   updateRequired,
   countdownMs,
@@ -542,17 +608,8 @@ export function InstanceRail({
     setEditingInstanceId(null);
   };
 
-  const { groups, conductors, normal } = groupInstances(instances);
+  const { groups, conductors, normal } = groupInstances(instances, reported);
   const normalIds: string[] = normal.map((instance) => instance.id);
-  const [collapsedIds, setCollapsedIds] = useState<string[]>(getHostCollapsedOrchestrators);
-
-  const toggleCollapsed = (orchestratorId: string): void => {
-    const next: string[] = collapsedIds.includes(orchestratorId)
-      ? collapsedIds.filter((id) => id !== orchestratorId)
-      : [...collapsedIds, orchestratorId];
-    setCollapsedIds(next);
-    setHostCollapsedOrchestrators(next);
-  };
 
   const keyboard: RowKeyboard = {
     onRenameKey: (instance) => {
@@ -615,83 +672,79 @@ export function InstanceRail({
     <PrBadge pending={prEvents?.[instance.id]?.pending} provider={prEvents?.[instance.id]?.provider} />
   );
 
-  const orchestratorRows = groups.map(({ orchestrator, children }) => {
-    const expanded: boolean = !collapsedIds.includes(orchestrator.id);
+  const childRow = (child: Instance) => (
+    <GroupRow
+      key={child.id}
+      {...groupRowProps(child)}
+      isChild
+      name={child.tag?.label ?? child.label}
+      fullName={renameTitle(child.tag === undefined ? child.label : `${child.tag.label} · ${child.label}`)}
+      trailing={
+        <>
+          {prBadge(child)}
+          <RailStatus kind={agentStates[child.id]} instanceId={child.id} isChild />
+        </>
+      }
+      closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}
+    />
+  );
+
+  const conductorRow = (conductor: ConductorGroup) => {
+    const expanded: boolean = !collapsedIds.includes(conductor.id);
     return (
-      <Fragment key={orchestrator.id}>
+      <Fragment key={conductor.id}>
+        <ConductorRow conductor={conductor} expanded={expanded} onToggle={() => onToggleGroup(conductor.id)} />
+        {expanded && conductor.children.length > 0 && (
+          <Level label={`Sessions of ${conductor.name}`}>{sortByWaiting(conductor.children, agentStates).map(childRow)}</Level>
+        )}
+      </Fragment>
+    );
+  };
+
+  const orchestratorRows = groups.map((group) => {
+    const expanded: boolean = !collapsedIds.includes(group.id);
+    const name: string = group.orchestrator !== undefined ? group.orchestrator.label : remoteLabel(group.remote);
+    const state: ChildState | undefined = group.orchestrator && agentStates[group.orchestrator.id];
+    return (
+      <Fragment key={group.id}>
         <div className="flex w-full shrink-0 items-center">
-          <button
-            type="button"
-            onClick={() => toggleCollapsed(orchestrator.id)}
-            aria-expanded={expanded}
-            aria-label={`${expanded ? "Collapse" : "Expand"} ${orchestrator.label}`}
-            className="h-[30px] w-[25px] shrink-0 rounded-[9px] p-[3px] text-[13px] text-txt-bright hover:bg-soft"
-          >
-            {expanded ? "⌄" : "›"}
-          </button>
-          <GroupRow
-            {...groupRowProps(orchestrator)}
-            isChild={false}
-            name={orchestrator.label}
-            fullName={renameTitle(orchestrator.label)}
-            trailing={
-              <>
-                {prBadge(orchestrator)}
-                <span title={`${children.length} child sessions`} className="shrink-0 text-[11px] font-[650] tabular-nums text-txt-secondary">
-                  {children.length}
-                </span>
-              </>
-            }
-          />
-        </div>
-        {expanded &&
-          sortByWaiting(children, agentStates).map((child) => (
+          <GroupToggle name={name} expanded={expanded} onToggle={() => onToggleGroup(group.id)} />
+          {group.orchestrator !== undefined ? (
             <GroupRow
-              key={child.id}
-              {...groupRowProps(child)}
-              isChild
-              name={child.tag?.label ?? child.label}
-              fullName={renameTitle(child.tag === undefined ? child.label : `${child.tag.label} · ${child.label}`)}
+              {...groupRowProps(group.orchestrator)}
+              isChild={false}
+              name={name}
+              fullName={renameTitle(name)}
               trailing={
                 <>
-                  {prBadge(child)}
-                  <RailStatus kind={agentStates[child.id]} instanceId={child.id} isChild />
+                  {prBadge(group.orchestrator)}
+                  {state !== undefined && <RailStatus kind={state} instanceId={group.id} />}
                 </>
               }
-              closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}
             />
-          ))}
+          ) : (
+            <button
+              type="button"
+              aria-current={openRemoteId === group.id || undefined}
+              onClick={() => onOpenRemote(group.remote as RemoteOrchestrator)}
+              className={`flex h-[37px] min-w-0 flex-1 items-center gap-[8px] rounded-[9px] border px-[9px] text-left text-[13px] ${rowTone(openRemoteId === group.id, undefined)}`}
+            >
+              <RailIcon name="screen" />
+              <span className="min-w-0 flex-1 truncate" title={name}>
+                {name}
+              </span>
+            </button>
+          )}
+        </div>
+        {expanded && group.conductors.length + group.children.length > 0 && (
+          <Level label={`Under ${name}`}>
+            {group.conductors.map(conductorRow)}
+            {sortByWaiting(group.children, agentStates).map(childRow)}
+          </Level>
+        )}
       </Fragment>
     );
   });
-
-  // A conductor (drvr) has no session of its own: its name is a header over what it started.
-  const conductorRows = conductors.map(({ name, children }) => (
-    <Fragment key={`conductor:${name}`}>
-      <div className="flex h-[30px] w-full shrink-0 items-center gap-[8px] px-[9px] text-[13px] text-txt-bright">
-        <span className="min-w-0 flex-1 truncate font-[650]">{name}</span>
-        <span title={`${children.length} child sessions`} className="shrink-0 text-[11px] font-[650] tabular-nums text-txt-secondary">
-          {children.length}
-        </span>
-      </div>
-      {sortByWaiting(children, agentStates).map((child) => (
-        <GroupRow
-          key={child.id}
-          {...groupRowProps(child)}
-          isChild
-          name={child.tag?.label ?? child.label}
-          fullName={renameTitle(child.tag === undefined ? child.label : `${child.tag.label} · ${child.label}`)}
-          trailing={
-            <>
-              {prBadge(child)}
-              <RailStatus kind={agentStates[child.id]} instanceId={child.id} isChild />
-            </>
-          }
-          closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}
-        />
-      ))}
-    </Fragment>
-  ));
 
   return (
     <aside
@@ -746,7 +799,7 @@ export function InstanceRail({
           <>
             <RailLabel>Orchestrators</RailLabel>
             {orchestratorRows}
-            {conductorRows}
+            {conductors.map(conductorRow)}
           </>
         )}
         <RailLabel>Instances</RailLabel>
