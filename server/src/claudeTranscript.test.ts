@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { claudeHistoryParser } from "./claudeAdapter";
 import { createClaudeParser } from "./claudeTranscript";
 import { parseConversationEvent, type ConversationEvent } from "./conversationContract";
 import type { TranscriptRecord } from "./transcriptReader";
@@ -275,5 +276,75 @@ describe("the active thread", () => {
     stream.push([say("hi"), record({ type: "queue-operation", version: undefined })]);
     expect(stream.limited).toBe(false);
     expect(stream.events()).toHaveLength(1);
+  });
+});
+
+// What reopening reads: one record, a parser of its own.
+const alone = (entry: TranscriptRecord): ConversationEvent[] =>
+  claudeHistoryParser((entry as Extract<TranscriptRecord, { type: "record" }>).value, { conversationKey: "key", eventId: "p", timestamp: AT });
+
+describe("an answered question", () => {
+  const questions = [{ question: "Which color?" }, { question: "Which sizes?" }, { question: "Why?" }, { question: "Which shapes?" }];
+  const answers = { "Which color?": "Red", "Which sizes?": "S, M", "Which shapes?": ["Square", "Round"], "Why?": "Because I say so" };
+
+  it("keeps each question with its answer, also read on its own", () => {
+    const call = toolUse("q1", "AskUserQuestion", { questions });
+    const answered = toolResult("q1", "User has answered", { toolUseResult: { questions, answers } });
+    const expected = [
+      { question: "Which color?", answer: "Red" },
+      { question: "Which sizes?", answer: "S, M" },
+      { question: "Why?", answer: "Because I say so" },
+      { question: "Which shapes?", answer: "Square, Round" },
+    ];
+    expect(parse(call, answered)).toMatchObject([
+      { kind: "tool_call", summary: "Which color?\nWhich sizes?\nWhy?\nWhich shapes?" },
+      { kind: "tool_result", answers: expected },
+    ]);
+    expect(alone(answered)).toMatchObject([{ kind: "tool_result", answers: expected }]);
+  });
+
+  it("has no answers when the question was dismissed", () => {
+    const [result] = alone(toolResult("q1", "dismissed", { toolUseResult: "User rejected tool use" }, true));
+    expect(result).toMatchObject({ kind: "tool_result", status: "error" });
+    expect(result).not.toHaveProperty("answers");
+  });
+});
+
+describe("what was said to a permission prompt", () => {
+  const decided = (permissionDecision: Fields, extra: Fields = {}): TranscriptRecord =>
+    toolResult("t1", "out", { permissionDecision, ...extra });
+  const labels = (entry: TranscriptRecord): string[] =>
+    alone(entry).flatMap((event) => (event.kind === "approval" ? [event.summary] : []));
+
+  it.each([
+    ["Allowed once", { decision: "accept", source: "user_temporary", grantScope: "once" }],
+    ["Allowed for this session", { decision: "accept", source: "user_temporary", grantScope: "session" }],
+    ["Allowed", { decision: "accept", source: "user_temporary" }],
+    ["Always allowed", { decision: "accept", source: "user_permanent" }],
+    ["Denied", { decision: "reject", source: "user_reject" }],
+  ])("is %s, with the call it was about", (label, decision) => {
+    const events = alone(decided(decision));
+    expect(events).toMatchObject([
+      { kind: "approval", requestId: "t1", summary: label },
+      { kind: "tool_result", callId: "t1" },
+    ]);
+    expect(events[0].eventId).not.toBe(events[1].eventId);
+  });
+
+  it.each([
+    ["a saved rule", decided({ decision: "accept", source: "user_permanent", reasonType: "rule" })],
+    ["the settings", decided({ decision: "accept", source: "config" })],
+    ["another hook", decided({ decision: "accept", source: "hook" })],
+    ["an interrupted tool", toolResult("t1", "out", { toolDenialKind: "user-rejected" }, true)],
+  ])("is nothing when %s decided", (_, entry) => {
+    expect(labels(entry)).toEqual([]);
+  });
+
+  it("comes from the record of an answer given through a hook", () => {
+    const hook = (decision: string, hookEvent = "PermissionRequest"): TranscriptRecord =>
+      record({ type: "attachment", attachment: { type: "hook_permission_decision", hookEvent, decision, toolUseID: "t1" } });
+    expect(alone(hook("allow"))).toMatchObject([{ kind: "approval", requestId: "t1", summary: "Allowed" }]);
+    expect(labels(hook("deny"))).toEqual(["Denied"]);
+    expect(alone(hook("allow", "PreToolUse"))).toEqual([]);
   });
 });

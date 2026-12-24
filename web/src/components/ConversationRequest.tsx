@@ -71,17 +71,20 @@ interface RequestProps {
   sent: boolean;
   // The page is not up to date.
   disabled: boolean;
+  // Nothing else on screen offers the way to Terminal.
+  terminal: boolean;
   onOpenTerminal: (focusTerminal?: boolean) => void;
   onSend: () => void;
   onResult: (outcome: AnswerOutcome, refusal?: Refusal) => void;
 }
 
 const cardClassName: string =
-  "mx-auto my-[8px] flex max-h-[60%] w-[calc(100%-40px)] max-w-[820px] flex-none flex-col gap-[10px] overflow-auto rounded-md border border-line2 bg-panel2 p-[12px] text-[13px] text-txt-secondary max-md:w-[calc(100%-28px)]";
+  "mx-auto mt-[8px] flex max-h-[60%] w-[calc(100%-40px)] max-w-[820px] flex-none flex-col gap-[10px] overflow-auto rounded-lg border border-line2 bg-panel p-[12px] text-[14px] text-txt-primary max-md:w-[calc(100%-28px)]";
 const detailClassName: string =
-  "max-h-[30vh] min-h-[40px] overflow-auto whitespace-pre-wrap break-all rounded-sm bg-terminal p-[8px] text-txt-primary";
+  "max-h-[30vh] min-h-[40px] flex-none overflow-auto whitespace-pre-wrap break-all rounded-sm p-[12px] font-mono text-[12.5px] text-txt-primary";
 const row: string = "flex flex-wrap items-center gap-[8px]";
-const choiceRow: string = "flex items-start gap-[8px] py-[2px] pointer-coarse:min-h-[44px] pointer-coarse:items-center";
+const choiceRow: string = "flex min-h-[44px] items-center gap-[10px] py-[2px]";
+const small: string = "text-[12px] text-txt-secondary";
 
 const labelOf = (request: PendingRequest): string => (request.kind === "question" ? "Claude is asking" : "Permission request");
 
@@ -91,9 +94,11 @@ interface QuestionProps {
   answer: Answer;
   disabled: boolean;
   onChange: (answer: Answer) => void;
+  // Drawn beside the written answer.
+  children?: ReactNode;
 }
 
-function Question({ name, question, answer, disabled, onChange }: QuestionProps): ReactNode {
+function Question({ name, question, answer, disabled, onChange, children }: QuestionProps): ReactNode {
   const { header, multiSelect, options } = question;
   // A single choice is one option or one text, never both.
   const pick = (label: string, checked: boolean): void =>
@@ -118,24 +123,28 @@ function Question({ name, question, answer, disabled, onChange }: QuestionProps)
           />
           <span className="min-w-0 break-words">
             <span className="text-txt-primary">{label}</span>
-            {description !== undefined && <span className="block text-[12px]">{description}</span>}
+            {description !== undefined && <span className={`block ${small}`}>{description}</span>}
           </span>
         </label>
       ))}
-      <input
-        type="text"
-        aria-label={`Other answer to: ${question.question}`}
-        placeholder="Other…"
-        value={answer.other}
-        onChange={(event) => onChange({ selected: multiSelect ? answer.selected : [], other: event.target.value })}
-        className={`${inputClassName} mt-[4px] w-full pointer-coarse:min-h-[44px] pointer-coarse:text-[16px]`}
-      />
+      <div className={`${row} mt-[6px]`}>
+        <input
+          type="text"
+          aria-label={`Other answer to: ${question.question}`}
+          placeholder="Other…"
+          value={answer.other}
+          onChange={(event) => onChange({ selected: multiSelect ? answer.selected : [], other: event.target.value })}
+          className={`${inputClassName} min-w-[180px] flex-1 pointer-coarse:min-h-[44px] pointer-coarse:text-[16px]`}
+        />
+        {children}
+      </div>
     </fieldset>
   );
 }
 
 // No button here looks or acts as the default one: approving takes a deliberate press.
-export function ConversationRequest({ instanceId, request, sent, disabled, onOpenTerminal, onSend, onResult }: RequestProps): ReactNode {
+export function ConversationRequest(props: RequestProps): ReactNode {
+  const { instanceId, request, sent, disabled, terminal, onOpenTerminal, onSend, onResult } = props;
   const [confirming, setConfirming] = useState<number>();
   const [answers, setAnswers] = useState<Answer[]>(() => (request.questions ?? []).map(() => ({ selected: [], other: "" })));
   const [armed, setArmed] = useState(false);
@@ -163,21 +172,28 @@ export function ConversationRequest({ instanceId, request, sent, disabled, onOpe
     });
   };
 
-  const openTerminal = <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>;
   const asking: boolean = request.kind === "question";
-  const readable: boolean = !asking || (request.questions?.length ?? 0) > 0;
+  const questions: RequestQuestion[] = request.questions ?? [];
+  const readable: boolean = !asking || questions.length > 0;
   const complete: boolean = answers.every(({ selected, other }) => selected.length > 0 || other.trim() !== "");
   const effect: string | undefined = request.always.find(({ index }) => index === confirming)?.effect;
+  // Only when it cannot be answered here.
+  const openTerminal = terminal && (disabled || (asking ? !readable : !request.allowable)) && (
+    <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>
+  );
+  const number = (index: number): string => (request.always.length > 1 ? ` (${index + 1})` : "");
 
   return (
     <section aria-label={labelOf(request)} className={cardClassName}>
-      <strong className="text-[15px] text-status-warn">{asking ? "Claude is asking" : `Claude wants to use ${request.toolName}`}</strong>
-      <span className="break-words">
-        In <span className="break-all text-txt-primary">{request.cwd}</span>
-        {!asking && ". Allow once covers only this request."}
-      </span>
+      {!asking && (
+        <div className="flex flex-wrap items-baseline gap-x-[10px]">
+          <strong>{`Allow Claude to use ${request.toolName}?`}</strong>
+          <span className={`break-all ${small}`}>{request.cwd}</span>
+        </div>
+      )}
+      {asking && !readable && <span>Claude is asking something that cannot be shown here.</span>}
       {asking ? (
-        (request.questions ?? []).map((question, position) => (
+        questions.map((question, position) => (
           <Question
             key={question.question}
             name={`${request.requestId}-${position}`}
@@ -185,7 +201,13 @@ export function ConversationRequest({ instanceId, request, sent, disabled, onOpe
             answer={answers[position]}
             disabled={off}
             onChange={(answer) => setAnswers(answers.map((entry, index) => (index === position ? answer : entry)))}
-          />
+          >
+            {position === questions.length - 1 && (
+              <Button variant="primary" disabled={off || !complete} onClick={() => void send({ type: "answers", answers })}>
+                {questions.length > 1 ? "Send answers" : "Send answer"}
+              </Button>
+            )}
+          </Question>
         ))
       ) : (
         <pre tabIndex={0} className={detailClassName}>
@@ -193,7 +215,16 @@ export function ConversationRequest({ instanceId, request, sent, disabled, onOpe
         </pre>
       )}
       {!asking && !request.allowable && <span>This is too long to show in full here. Allow it from the terminal.</span>}
-      {!asking && <span>The terminal may offer more options.</span>}
+      {/* What each option covers, before anything is pressed. */}
+      {!asking && effect === undefined && (
+        <div className={`break-words ${small}`}>
+          <p>Allow once covers only this request.</p>
+          {request.always.map(({ index, effect }) => (
+            <p key={index}>{`${number(index).trim()} ${effect}`.trim()}</p>
+          ))}
+        </div>
+      )}
+      {!asking && <span className={small}>The terminal may offer more options.</span>}
       {effect !== undefined ? (
         // Keyed: a reused button would not take the focus Cancel asks for.
         <div key="confirm" role="group" aria-label="Confirm always allow" className={row}>
@@ -207,29 +238,26 @@ export function ConversationRequest({ instanceId, request, sent, disabled, onOpe
           </Button>
         </div>
       ) : (
-        <div key="choices" className={row}>
-          {!asking && (
-            <>
-              <Button disabled={off || !request.allowable} onClick={() => void send({ type: "allow" })}>
-                Allow once
-              </Button>
-              {request.always.map(({ index }) => (
-                <Button key={index} disabled={off} onClick={() => setConfirming(index)}>
-                  Always allow{request.always.length > 1 ? ` (${index + 1})` : ""}…
+        (!asking || openTerminal) && (
+          <div key="choices" className={row}>
+            {!asking && (
+              <>
+                <Button disabled={off || !request.allowable} onClick={() => void send({ type: "allow" })}>
+                  Allow once
                 </Button>
-              ))}
-              <Button variant="danger" disabled={off} onClick={() => void send({ type: "deny" })}>
-                Deny
-              </Button>
-            </>
-          )}
-          {asking && readable && (
-            <Button variant="primary" disabled={off || !complete} onClick={() => void send({ type: "answers", answers })}>
-              Send answers
-            </Button>
-          )}
-          {openTerminal}
-        </div>
+                {request.always.map(({ index }) => (
+                  <Button key={index} disabled={off} onClick={() => setConfirming(index)}>
+                    Always allow{number(index)}…
+                  </Button>
+                ))}
+                <Button variant="danger" disabled={off} onClick={() => void send({ type: "deny" })}>
+                  Deny
+                </Button>
+              </>
+            )}
+            {openTerminal}
+          </div>
+        )
       )}
     </section>
   );
@@ -240,15 +268,22 @@ export const CLOSED_TITLE: Record<"resolved" | "expired", string> = { resolved: 
 interface ClosedProps {
   request: PendingRequest;
   phase: "resolved" | "expired";
+  terminal: boolean;
   onOpenTerminal: (focusTerminal?: boolean) => void;
   onDismiss: (button: HTMLElement) => void;
 }
 
+const CLOSED_DETAIL: Record<"resolved" | "expired", string> = {
+  resolved: "It was answered in another view, or the agent no longer needs it.",
+  expired: "It can no longer be answered here.",
+};
+
 // What became of a card that was up. It has nothing that answers.
-export function ClosedRequest({ request, phase, onOpenTerminal, onDismiss }: ClosedProps): ReactNode {
+export function ClosedRequest({ request, phase, terminal, onOpenTerminal, onDismiss }: ClosedProps): ReactNode {
   return (
     <section aria-label={labelOf(request)} className={cardClassName}>
-      <strong className="text-[15px] text-txt-primary">{CLOSED_TITLE[phase]}</strong>
+      <strong>{CLOSED_TITLE[phase]}</strong>
+      <span className={small}>{CLOSED_DETAIL[phase]}</span>
       {request.kind === "question" ? (
         (request.questions ?? []).map(({ question }) => (
           <span key={question} className="break-words">
@@ -261,7 +296,7 @@ export function ClosedRequest({ request, phase, onOpenTerminal, onDismiss }: Clo
         </pre>
       )}
       <div className={row}>
-        <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>
+        {terminal && phase === "expired" && <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>}
         <Button onClick={(event) => onDismiss(event.currentTarget)}>Dismiss</Button>
       </div>
     </section>

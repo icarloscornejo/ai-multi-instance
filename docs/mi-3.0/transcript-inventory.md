@@ -38,8 +38,8 @@ readiness and hooks are in [send-readiness.md](send-readiness.md).
 | Tool call and result | `tool_use` block; `tool_result` in a `user` record, `is_error` on failure | `custom_tool_call` / `function_call` and their `_output`; `item_completed` `CommandExecution` with `status` | `tool_use` blocks (`name`, `input`, no id); no results seen in 8 JSONL files, `store.db` not examined ([MI-99](cursor-transcripts.md)) |
 | Turn status | `system` `stop_hook_summary` and `turn_duration` at the end | `task_started`, then `task_complete` or `turn_aborted` | `turn_ended` |
 | Interrupt | before any output: no marker at all. At a permission prompt: `toolDenialKind: user-rejected` and a `[Request interrupted by user for tool use]` text | `turn_aborted` with `reason: interrupted` | unknown |
-| Approvals | no record for the prompt itself; only the outcome | no record; a pending call may be running or waiting | unknown |
-| Questions | `AskUserQuestion` `tool_use`, answer in its `tool_result` | `request_user_input` call (read by MI's code, not trialed) | unknown |
+| Approvals | no record for the prompt itself; only the outcome: `permissionDecision` on the `tool_result` record (terminal) or a `hook_permission_decision` attachment (hook, allow or deny with no scope) | no record; a pending call may be running or waiting | unknown |
+| Questions | `AskUserQuestion` `tool_use`, answer in its `tool_result` (`toolUseResult.questions` and `.answers`) | `request_user_input` call (read by MI's code, not trialed) | unknown |
 | Attachments | `attachment` record (`type: file`) for `@file` | not trialed | not trialed |
 | Messages sent mid-turn | `queue-operation` enqueue, then `dequeue` (new `user` record after the turn) or `remove` plus a `queued_command` attachment (no `user` record) | injected into the running turn | unknown |
 | Resume | same id, same file, appended | same id, same file, appended | unknown |

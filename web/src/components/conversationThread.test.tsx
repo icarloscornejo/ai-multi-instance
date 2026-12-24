@@ -52,6 +52,45 @@ describe("a question in the history", () => {
   }));
 });
 
+describe("what was answered, in the history", () => {
+  const asked = call("q1", "AskUserQuestion", { summary: "Which color?" });
+  const answer = (extra: object = {}): ConversationEvent =>
+    event({ kind: "tool_result", callId: "q1", status: "success", output: "User has answered", ...extra });
+  const hook = (requestId: string): ConversationEvent => event({ kind: "approval", requestId, summary: "Allowed" });
+  const answers = [{ question: "Which color?", answer: "<b>Red</b>" }];
+
+  it("shows the question and its answer once, as text with nothing to press", () => {
+    const html = render([asked, hook("q1"), answer({ answers })]);
+    expect(count(html, "Which color?")).toBe(1);
+    expect(count(html, "&lt;b&gt;Red&lt;/b&gt;")).toBe(1);
+    expect(rows(html)).toEqual([]);
+    expect(html).not.toContain("Allowed");
+    expect(html).not.toMatch(/<(button|input|select|textarea)/);
+  });
+
+  it("never reads a permission label as the answer", () => {
+    for (const events of [[asked, hook("q1")], [asked, hook("q1"), answer()]]) {
+      expect(render(events)).not.toContain("Allowed");
+    }
+  });
+
+  it("says a cut answer is cut", () => {
+    expect(render([asked, answer({ answers, truncated: true })])).toContain("Cut by the source.");
+  });
+
+  it("shows a permission's answer once, with its command", () => {
+    const html = render([call("t1", "Bash", { summary: "npm test" }), hook("t1"), result("t1", "success", "ok")]);
+    expect(count(html, "Allowed")).toBe(1);
+    expect(rows(html)).toHaveLength(1);
+    expect(rows(html)[0]).toContain("npm test");
+    expect(count(html, "<article")).toBe(1);
+  });
+
+  it("shows an answer whose call is not loaded on its own", () => {
+    expect(render([hook("gone")])).toContain("Allowed");
+  });
+});
+
 // What each provider's transcript looks like once normalized: only the values differ.
 const PROVIDERS = [
   {

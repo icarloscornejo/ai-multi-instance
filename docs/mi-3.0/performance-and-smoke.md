@@ -67,7 +67,8 @@ Run on 2026-12-14, Claude Code 2.1.347, Codex 0.177.4:
 ## Browser gate
 
 The Conversation states and the terminal contracts are covered by unit tests; MI-102 removed their
-per-ticket browser specs. The browser suite keeps only the critical flows listed in the README.
+per-ticket browser specs. The browser suite keeps only the critical flows listed in the README;
+the request cards are one of them (`web/e2e/MI-119.e2e.ts`).
 
 ## Found while running it
 

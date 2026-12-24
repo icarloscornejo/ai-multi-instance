@@ -10,6 +10,8 @@ type Of<K extends ConversationEvent["kind"]> = Extract<ConversationEvent, { kind
 
 interface ToolRow extends ToolProps {
   key: string;
+  // What the person said to its permission prompt.
+  decision?: string;
 }
 interface EventRow {
   key: string;
@@ -112,15 +114,22 @@ export function toTurns(events: ConversationEvent[]): Turn[] {
     return row;
   };
   const rowsOf = (agentId: string | undefined): Row[] => (agentId === undefined ? mainRows() : agentRow(agentId).rows);
+  const calls = new Set<string>(
+    events.flatMap((event) => (event.kind === "tool_call" || event.kind === "tool_result" ? [event.callId] : [])),
+  );
+  // An answered permission is said on its call. Without the call it is a line of its own.
+  const decisions = new Map<string, string>(
+    events.flatMap((event) => (event.kind === "approval" && calls.has(event.requestId) ? [[event.requestId, event.summary]] : [])),
+  );
 
   for (const item of toItems(events)) {
     if (!("event" in item)) {
       const first: Of<"tool_call"> | Of<"tool_result"> = item.call ?? item.result;
-      rowsOf(first.agentId).push({ key: rowKey(first, shared), ...item });
+      rowsOf(first.agentId).push({ key: rowKey(first, shared), ...item, decision: decisions.get(first.callId) });
       continue;
     }
     const { event } = item;
-    if (!shown(event)) continue;
+    if (!shown(event) || (event.kind === "approval" && decisions.has(event.requestId))) continue;
     if (event.kind === "message" && event.role === "user" && event.agentId === undefined) {
       turns.push({ user: true, rows: [{ key: rowKey(event, shared), event }] });
       agentTurn = null;
@@ -234,10 +243,41 @@ function Subagent({ row }: { row: AgentRow }): ReactElement {
   );
 }
 
+// What the person answered: not a message of theirs, so not an article.
+const answered = (text: string): ReactNode => (
+  <div className="border-l-[3px] border-line2 pl-[14px]">
+    {caption("Answer")}
+    <p className="[overflow-wrap:anywhere]">{text}</p>
+  </div>
+);
+
+function ToolView({ call, result, decision }: Omit<ToolRow, "key">): ReactNode {
+  if (result?.answers) {
+    return (
+      <div className="flex flex-col gap-[8px]">
+        {result.answers.map(({ question, answer }, index) => (
+          <div key={index} className="flex flex-col gap-[4px]">
+            <p className="[overflow-wrap:anywhere]">{question}</p>
+            {answered(answer)}
+          </div>
+        ))}
+        {result.truncated && muted("Cut by the source.")}
+      </div>
+    );
+  }
+  return (
+    <>
+      <Tool call={call} result={result} />
+      {/* A question's hook record says "Allowed", which is not what was answered. */}
+      {decision !== undefined && call?.name !== "AskUserQuestion" && answered(decision)}
+    </>
+  );
+}
+
 function RowView({ row }: { row: Row }): ReactNode {
   if ("plan" in row) return <Plan plan={row.plan} active={row.active} />;
   if ("rows" in row) return <Subagent row={row} />;
-  if (!("event" in row)) return <Tool {...row} />;
+  if (!("event" in row)) return <ToolView call={row.call} result={row.result} decision={row.decision} />;
   const { event } = row;
   // Only a subagent's task gets here: the person's own messages open a turn of their own.
   const task: boolean = event.kind === "message" && event.role === "user" && event.agentId !== undefined;

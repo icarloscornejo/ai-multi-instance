@@ -12,6 +12,7 @@ const MAX_HELD_BYTES: number = 2 * 1024 * 1024;
 const MAX_ID = 256;
 const MAX_PATH = 1024;
 const MAX_ERROR = 4 * 1024;
+const MAX_QUESTIONS = 20;
 
 type Fields = Record<string, unknown>;
 type ToolKind = "read" | "search" | "edit" | "command" | "unknown";
@@ -33,6 +34,18 @@ const fields = (value: unknown): Fields =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : {};
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const string = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+
+// What the person said to a permission prompt. Most calls are decided by a rule, a classifier or
+// another hook: those are not answers. `user-rejected` alone is not one either: an interrupted tool has it.
+function decisionOf(record: Fields): string | undefined {
+  const { decision, source, grantScope, reasonType } = fields(record.permissionDecision);
+  if (decision === "reject") return source === "user_reject" ? "Denied" : undefined;
+  if (decision !== "accept") return undefined;
+  // With a reason type it is a rule saved earlier that answered.
+  if (source === "user_permanent") return reasonType === undefined ? "Always allowed" : undefined;
+  if (source !== "user_temporary") return undefined;
+  return grantScope === "once" ? "Allowed once" : grantScope === "session" ? "Allowed for this session" : "Allowed";
+}
 
 export interface ClaudeParser {
   // The events of these records; after a rewind, every event still standing.
@@ -150,6 +163,21 @@ export function createClaudeParser(
     };
   }
 
+  // What was answered to the questions of one call, as the CLI kept it in the result.
+  function answersOf(result: unknown, flags: { truncated?: true }): { question: string; answer: string }[] | undefined {
+    const { questions, answers } = fields(result);
+    const given: Fields = fields(answers);
+    const found = list(questions).flatMap((entry) => {
+      const question: string | undefined = string(fields(entry).question);
+      // The keys are free text: only the object's own.
+      if (question === undefined || !Object.hasOwn(given, question)) return [];
+      const value: unknown = given[question];
+      const answer: string | undefined = string(Array.isArray(value) ? value.join(", ") : value);
+      return answer === undefined ? [] : [{ question: cut(question, MAX_ERROR, flags), answer: cut(answer, MAX_ERROR, flags) }];
+    });
+    return found.length === 0 ? undefined : found.slice(0, MAX_QUESTIONS);
+  }
+
   function toolResult(block: Fields, record: Fields, base: Fields, eventId: string): void {
     const callId: string | undefined = string(block.tool_use_id);
     if (callId === undefined) return;
@@ -170,6 +198,12 @@ export function createClaudeParser(
     const change: ConversationFileChange | undefined = report ? undefined : fileChange(record.toolUseResult, flags);
     // Claude Code opens the result of a failed command with its code.
     const exit: RegExpExecArray | null = block.is_error === true ? /^Exit code (\d+)(?:\n|$)/.exec(output) : null;
+    const answers = answersOf(record.toolUseResult, flags);
+    const summary: string | undefined = answers === undefined ? decisionOf(record) : undefined;
+    // An event of its own, so a page that starts at this record has it too.
+    if (summary !== undefined) {
+      emit({ ...base, eventId: `${eventId}p`, kind: "approval", requestId: callId.slice(0, MAX_ID), summary });
+    }
     const event: Fields = {
       ...base,
       eventId,
@@ -179,6 +213,7 @@ export function createClaudeParser(
       ...(exit !== null && { exitCode: Number(exit[1]) }),
       ...(output !== "" && { output: cut(output, MAX_TEXT, flags) }),
       ...(change !== undefined && { changes: [change] }),
+      ...(answers !== undefined && { answers }),
     };
     // Counted in bytes, as the message is: escaping can make the two cut fields far bigger.
     if (change?.diff !== undefined && Buffer.byteLength(JSON.stringify(event)) > MAX_TOOL_RESULT_BYTES) {
@@ -236,9 +271,16 @@ export function createClaudeParser(
       const input: Fields = fields(block.input);
       const subagent: boolean = SUBAGENT_TOOLS.has(name);
       if (subagent) subagentCalls.add(callId);
+      // A question's summary is what it asked, so a dismissed one still says it.
+      const asked: string = list(input.questions)
+        .map((entry) => string(fields(entry).question) ?? "")
+        .filter((question) => question !== "")
+        .join("\n");
       const summary: string | undefined = subagent
         ? string(input.description)
-        : (string(input.command) ?? string(input.file_path) ?? string(input.notebook_path) ?? string(input.pattern) ?? string(input.description));
+        : name === "AskUserQuestion"
+          ? string(asked)
+          : (string(input.command) ?? string(input.file_path) ?? string(input.notebook_path) ?? string(input.pattern) ?? string(input.description));
       emit({
         ...base,
         eventId,
@@ -279,8 +321,16 @@ export function createClaudeParser(
     else if (type === "system" && record.subtype === "turn_duration") {
       emit({ ...base, eventId: `${id}:0`, kind: "status", value: "completed" });
     } else if (type === "attachment") {
-      // A prompt sent while a turn runs and absorbed by it has no user record.
       const attachment: Fields = fields(record.attachment);
+      // A permission answered through a hook: the result does not say what was decided.
+      if (attachment.type === "hook_permission_decision") {
+        const { hookEvent, decision, toolUseID } = attachment;
+        const requestId: string | undefined = string(toolUseID)?.slice(0, MAX_ID);
+        if (hookEvent !== "PermissionRequest" || requestId === undefined || (decision !== "allow" && decision !== "deny")) return;
+        emit({ ...base, eventId: `${id}:0`, kind: "approval", requestId, summary: decision === "allow" ? "Allowed" : "Denied" });
+        return;
+      }
+      // A prompt sent while a turn runs and absorbed by it has no user record.
       if (attachment.type !== "queued_command" || attachment.commandMode !== "prompt") return;
       // Another agent's message is queued the same way; the person did not type it.
       if (attachment.isMeta === true || fields(attachment.origin).kind === "peer") return;

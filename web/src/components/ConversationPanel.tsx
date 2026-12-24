@@ -150,8 +150,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
   const closed = card?.phase === "resolved" || card?.phase === "expired" ? { request: card.request, phase: card.phase } : undefined;
   const view = conversationView(state, clockTime, request === undefined ? wait : undefined, sent.length > 0);
   const { thread } = view;
-  // The card says it better than the wait or read-only notice, and has its own Open Terminal. One
-  // about the connection stays.
+  // The card says it better than the wait or read-only notice. One about the connection stays.
   const notice = request === undefined || state.stale || view.notice?.retry ? view.notice : undefined;
   // With its instance: the panel is not remounted for another one.
   const [refused, setRefused] = useState<{ instanceId: string; result: Refusal; requestId?: string }>();
@@ -162,6 +161,9 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
     if (ended) setRefused(undefined);
   }, [ended]);
   const refusal: Refusal | undefined = refused?.instanceId === instanceId && !ended ? refused.result : undefined;
+  // One way to Terminal on screen: the notice's, else the refused answer's, else the card's.
+  const noticeTerminal: boolean = notice?.terminal === true;
+  const cardTerminal: boolean = !noticeTerminal && refusal === undefined;
   const { scroller, content, atEnd, onScroll, toEnd, follow } = useThreadScroll(instanceId, state.generation, () => {
     if (!state.pageFailed) void store.loadOlder();
   });
@@ -210,6 +212,8 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
       >
         {notice && <Notice notice={notice} docked={thread} onRetry={store.retry} onOpenTerminal={onOpenTerminal} />}
       </div>
+      {/* Above the card, so the card is what sits on the composer. */}
+      <SendRefusal refusal={refusal} onOpenTerminal={noticeTerminal ? undefined : onOpenTerminal} />
       {request !== undefined && (
         <ConversationRequest
           key={request.requestId}
@@ -217,6 +221,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
           request={request}
           sent={card?.phase === "sent"}
           disabled={!sensitiveActionsAllowed(state)}
+          terminal={cardTerminal}
           onOpenTerminal={onOpenTerminal}
           onSend={() => {
             setRefused(undefined);
@@ -232,6 +237,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
         <ClosedRequest
           key={closed.request.requestId}
           {...closed}
+          terminal={cardTerminal}
           onOpenTerminal={onOpenTerminal}
           onDismiss={(button) => {
             keepFocus(button, "tabpanel");
@@ -243,16 +249,16 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
       <p aria-live="polite" className="sr-only">
         {closed && `Request: ${CLOSED_TITLE[closed.phase]}`}
       </p>
-      <SendRefusal refusal={refusal} onOpenTerminal={onOpenTerminal} />
       {canCompose(state) && (
         <ConversationComposer
           key={state.identity!.conversationKey}
           instanceId={instanceId}
           state={state}
-          wait={wait}
+          // The wait can end before the card does, and a draft sent then would land in the dialog.
+          wait={request === undefined ? wait : (wait ?? "pending")}
           turn={turn}
           onOpenTerminal={onOpenTerminal}
-          refused={refusal !== undefined}
+          hideTerminal={noticeTerminal || refusal !== undefined || request !== undefined || closed?.phase === "expired"}
           onResult={(result) => setRefused(result && { instanceId, result })}
           onSent={follow}
         />

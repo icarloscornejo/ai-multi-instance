@@ -47,6 +47,11 @@ describe("a card", () => {
     expect(seen(answered(sent, "a", "dispatched")).card).toBeUndefined();
   });
 
+  it("takes one answer only, however often it is pressed", () => {
+    const sent = sending(pending());
+    expect(sending(sent)).toBe(sent);
+  });
+
   it("never re-opens a request that was sent or refused as closed", () => {
     const done = seen(answered(sending(pending()), "a", "dispatched"));
     expect(seen(done, request("a")).card).toBeUndefined();

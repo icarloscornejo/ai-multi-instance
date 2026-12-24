@@ -288,6 +288,12 @@ describe("persistent options", () => {
     ]);
   });
 
+  it("are not taken along by a one time allow", async () => {
+    const requestId = await publish({ suggestions });
+    expect(await outcome(answers(), body(requestId, ALLOW))).toEqual(["dispatched", undefined]);
+    expect(await decision(requestId)).toEqual({ behavior: "allow" });
+  });
+
   it("need the confirmation and are sent back to Claude as it gave them", async () => {
     const requestId = await publish({ suggestions });
     expect(await outcome(answers(), body(requestId, { type: "always", index: 0 }))).toEqual(["failed", "invalid-payload"]);

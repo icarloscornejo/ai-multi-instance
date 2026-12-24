@@ -142,7 +142,8 @@ sessions started (or restarted) after MI had this. While Claude waits, the tab
 shows the request the terminal is showing: allow once or deny, the "allow for
 this session" options Claude itself suggests (with a confirmation), or the
 answers to its questions. A request answered elsewhere, or out of time, stays
-on screen as closed until you dismiss it. The terminal dialog stays usable all along, and
+on screen as closed until you dismiss it. What was answered then stays in the
+thread, taken from Claude's transcript. The terminal dialog stays usable all along, and
 nothing is ever approved by a timeout or a disconnect: after 5 minutes only the
 terminal can answer.
 
@@ -219,7 +220,7 @@ Playwright renders the real web app against a mocked API and a stub terminal
 socket (no server, no tmux). The suite is small on purpose: only the critical
 flows (open the board and create an instance, an orchestrator child from Needs
 you to close, notification settings, the history view, the full view of an
-action, the phone layout).
+action, answering a permission or a question in Conversation, the phone layout).
 Everything else is covered by the fast unit tests (`npm test`). It starts its
 own Vite on port 5199 (`E2E_PORT` to change it) and never touches your running
 dashboard.

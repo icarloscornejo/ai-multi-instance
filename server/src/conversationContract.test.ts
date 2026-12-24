@@ -338,6 +338,14 @@ describe("tool fields", () => {
     expect(code(eventWith({ ...result, changes: [{ ...change, path: "a".repeat(1025) }] }))).toBe("invalid-payload");
     expect(code(eventWith({ ...result, exitCode: 1.5 }))).toBe("invalid-payload");
   });
+
+  it("round trips the answers to questions, within their limits", () => {
+    const answer = { question: "Which color?", answer: "Red" };
+    const event = { ...result, answers: [answer] };
+    expect(parsedEvent(event)).toEqual(event);
+    expect(code(eventWith({ ...result, answers: Array(21).fill(answer) }))).toBe("invalid-payload");
+    expect(code(eventWith({ ...result, answers: [{ ...answer, answer: "a".repeat(4097) }] }))).toBe("invalid-payload");
+  });
 });
 
 describe("plans and subagents", () => {

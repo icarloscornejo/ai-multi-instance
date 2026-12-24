@@ -202,6 +202,9 @@ const fileChange = object({
 });
 export type ConversationFileChange = Infer<typeof fileChange>;
 
+// What the person answered to each question of a call that asked some.
+const questionAnswer = object({ question: text(MAX_ERROR_MESSAGE), answer: text(MAX_ERROR_MESSAGE) });
+
 const eventKinds = {
   // A final message replaces the partial ones of the same agentId and itemId.
   message: object({
@@ -220,6 +223,7 @@ const eventKinds = {
     output: optional(text()),
     exitCode: optional(integer(Number.MIN_SAFE_INTEGER)),
     changes: optional(list(fileChange, MAX_CHANGES)),
+    answers: optional(list(questionAnswer, MAX_OPTIONS)),
   }),
   status: object({ ...envelope, kind: literal("status"), value: status }),
   // Always the whole list in order, so no older page is needed to read it. `itemId` names the plan.

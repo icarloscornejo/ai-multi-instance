@@ -25,8 +25,8 @@ interface ComposerProps {
   wait?: WaitEvidence;
   turn?: string;
   onOpenTerminal: (focusTerminal?: boolean) => void;
-  // True while SendRefusal shows one, which has its own Open Terminal.
-  refused: boolean;
+  // Something else on screen has the Open Terminal button, or none is needed.
+  hideTerminal: boolean;
   onResult: (refusal: Refusal | undefined) => void;
   // A message was just put in the thread.
   onSent: () => void;
@@ -39,7 +39,7 @@ const column: string = "mx-auto w-full max-w-[860px] flex-none px-[20px] max-md:
 
 // Apart from the composer: the conversation can change under a send (/clear, a restart), and the
 // warning must outlive the composer it was sent from.
-export function SendRefusal({ refusal, onOpenTerminal }: { refusal?: Refusal; onOpenTerminal: ComposerProps["onOpenTerminal"] }): ReactNode {
+export function SendRefusal({ refusal, onOpenTerminal }: { refusal?: Refusal; onOpenTerminal?: ComposerProps["onOpenTerminal"] }): ReactNode {
   return (
     <div role="status" className={`${column} pt-[10px] empty:hidden`}>
       {refusal && (
@@ -48,7 +48,7 @@ export function SendRefusal({ refusal, onOpenTerminal }: { refusal?: Refusal; on
             <strong className="block text-status-warn">{refusal.title}</strong>
             {refusal.detail}
           </span>
-          <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>
+          {onOpenTerminal && <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>}
         </div>
       )}
     </div>
@@ -56,13 +56,15 @@ export function SendRefusal({ refusal, onOpenTerminal }: { refusal?: Refusal; on
 }
 
 // Keyed by conversation, so a draft never goes to another session.
-export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerminal, refused, onResult, onSent }: ComposerProps): ReactNode {
+export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerminal, hideTerminal, onResult, onSent }: ComposerProps): ReactNode {
   const conversationKey: string = state.identity!.conversationKey;
   // Outside the component, so it is still there after another view, tab or session.
   const { draft: text, files, sent } = useOutbox(conversationKey);
   const provider = state.identity!.provider;
   const canAttach: boolean = state.capabilities?.attachments.support === "supported";
-  const commands: SlashCommand[] = (state.capabilities?.slashCommands.support === "supported" && SLASH_COMMANDS[provider]) || [];
+  const known: SlashCommand[] = (state.capabilities?.slashCommands.support === "supported" && SLASH_COMMANDS[provider]) || [];
+  // Not while the agent may be waiting: these put the keyboard in the terminal, where its dialog is.
+  const commands: SlashCommand[] = wait === undefined ? known : known.filter((command) => command.runs !== "terminal");
   const [problem, setProblem] = useState<string>();
   const picker = useRef<HTMLInputElement>(null);
   const listId: string = useId();
@@ -177,7 +179,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
       {blocked !== undefined && (
         <div className={note}>
           <span className="min-w-0 flex-[1_1_180px]">{blocked}</span>
-          {!refused && openTerminal}
+          {!hideTerminal && openTerminal}
         </div>
       )}
       <div role="status" className={`${note} empty:hidden`}>
@@ -202,7 +204,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
           >
             Cancel
           </Button>
-          {openTerminal}
+          {!hideTerminal && openTerminal}
         </div>
       ) : null}
       <div role="status" className={`${note} empty:hidden`}>
