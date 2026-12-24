@@ -403,7 +403,8 @@ export async function pasteToSession(
     if (before === undefined) return { submitted: false, untouched: true };
     if (!(await attach(sessionName, attachments, target, before))) return { submitted: false };
   }
-  await bracketedPaste(sessionName, text, target);
+  // tmux makes no buffer of an empty text, so images sent alone skip this paste.
+  if (attachments.length === 0 || text.trim() !== "") await bracketedPaste(sessionName, text, target);
   await sleep(ENTER_DELAY_MS);
   try {
     if (beforeEnter !== undefined && !(await beforeEnter())) return { submitted: false };

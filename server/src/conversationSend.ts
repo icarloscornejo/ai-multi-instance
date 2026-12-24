@@ -98,9 +98,10 @@ function readRequest(body: unknown): SendRequest | SendError {
   const { actionId, conversationKey, text, images = [] } = (body ?? {}) as Record<string, unknown>;
   if (typeof actionId !== "string" || !ACTION_ID.test(actionId)) return "invalid-payload";
   if (typeof conversationKey !== "string" || conversationKey === "") return "invalid-payload";
-  if (typeof text !== "string" || text.trim() === "") return "invalid-payload";
+  if (typeof text !== "string") return "invalid-payload";
   if (!Array.isArray(images) || images.length > MAX_IMAGES) return "invalid-payload";
   if (!images.every((name): name is string => typeof name === "string" && PASTED_IMAGE_NAME.test(name))) return "invalid-payload";
+  if (text.trim() === "" && images.length === 0) return "invalid-payload";
   // Send is Claude only, so these are its commands. One takes no images.
   if (isComposerCommand("claude", text)) return images.length > 0 ? "invalid-payload" : { actionId, conversationKey, text, images };
   if (COMMAND.test(text)) return "unsupported-text";

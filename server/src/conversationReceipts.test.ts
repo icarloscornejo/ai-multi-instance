@@ -122,4 +122,38 @@ describe("a message with images", () => {
     withImage("action-1");
     expect(store.find({ ...request("action-1", "look"), images: ["b.png"] })?.error?.code).toBe("action-conflict");
   });
+
+  const imageOnly = (actionId: string, image: string): void => {
+    store.start({ ...request(actionId, ""), images: [image] });
+    store.finish(actionId, "dispatched");
+  };
+  const record = (eventId: string, seconds: number): ConversationEvent =>
+    said({ eventId, text: "[Image #1]\n[Image]", timestamp: new Date(START + seconds * 1000).toISOString() });
+
+  it("confirms an image-only message with its own record, not with one that has text", () => {
+    imageOnly("action-1", "a.png");
+    store.observe([said({ text: "[Image #1] look\n[Image]" })]);
+    expect(states()).toEqual([["action-1", "dispatched", undefined]]);
+    store.observe([record("u2:0", 1)]);
+    expect(states()).toEqual([["action-1", "confirmed", "u2:0"]]);
+  });
+
+  it("confirms two image-only messages in a row each with its own record, also read again", () => {
+    imageOnly("action-1", "a.png");
+    clock = START + 2000;
+    imageOnly("action-2", "b.png");
+    const records: ConversationEvent[] = [record("u1:0", 1), record("u2:0", 3)];
+    const confirmed = [["action-1", "confirmed", "u1:0"], ["action-2", "confirmed", "u2:0"]];
+    store.observe(records);
+    expect(states()).toEqual(confirmed);
+    store.observe(records);
+    expect(states()).toEqual(confirmed);
+  });
+
+  it("confirms neither of two open image-only messages from one record", () => {
+    imageOnly("action-1", "a.png");
+    imageOnly("action-2", "b.png");
+    store.observe([record("u1:0", 1)]);
+    expect(states()).toEqual([["action-1", "uncertain", "unconfirmed"], ["action-2", "uncertain", "unconfirmed"]]);
+  });
 });

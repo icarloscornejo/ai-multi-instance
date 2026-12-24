@@ -355,6 +355,26 @@ describe("pasteToSession with attachments", () => {
     await expect(pending).resolves.toEqual({ submitted: false });
     expect(typed).toEqual(["/i/a.png"]);
   });
+
+  it("pastes only the paths and presses Enter when the text is blank", async () => {
+    for (const text of ["", "  \n"]) {
+      typed = [];
+      const pending = pasteToSession("ccdash-abc", text, "%7", undefined, ["/i/a.png"]);
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(pending).resolves.toEqual({ submitted: true });
+      expect(typed).toEqual(["/i/a.png", "Enter"]);
+    }
+  });
+
+  it("never presses a bare Enter for an empty text with no images", async () => {
+    // tmux makes no buffer of an empty text, so there is none to paste.
+    runTmuxMock.mockImplementation(async (_file: string, args: string[]) => {
+      if (args[0] === "paste-buffer") throw new Error("no buffer");
+      return { stdout: "", stderr: "" };
+    });
+    await expect(pasteToSession("ccdash-abc", "", "%7")).rejects.toThrow(TmuxError);
+    expect(runTmuxMock.mock.calls.map((call) => (call[1] as string[])[0])).not.toContain("send-keys");
+  });
 });
 
 describe("pasteToSession", () => {

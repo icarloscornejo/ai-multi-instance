@@ -52,6 +52,7 @@ vi.mock("./agentState", async (importOriginal) => ({
 
 import { HISTORY_PARSERS } from "./conversationHistory";
 import { parseConversationMessage } from "./conversationContract";
+import { conversationReceipts } from "./conversationReceipts";
 import { apiRouter } from "./routes";
 import { loadState, updateState } from "./store";
 import { initializeInstanceSession } from "./terminal";
@@ -130,5 +131,44 @@ describe("GET /instances/:id/conversation", () => {
   it("keeps the counters to the local network", async () => {
     const remote = await get("/conversation/counters", { ...COOKIE, "cf-connecting-ip": "203.0.113.9" });
     expect(remote.status).toBe(403);
+  });
+});
+
+describe("GET /instances/:id/conversation/receipts/:actionId", () => {
+  const url = (instanceId: string, actionId: string): string => `/instances/${instanceId}/conversation/receipts/${actionId}`;
+  const start = (actionId: string, instanceId = "inst"): void => {
+    conversationReceipts.start({ actionId, instanceId, conversationKey: "c".repeat(32), text: "hello" });
+  };
+
+  it("answers the current state of the receipt, never cached", async () => {
+    start("receipt-0001");
+    const pending = await fetch(`${baseUrl}${url("inst", "receipt-0001")}`, { headers: COOKIE });
+    expect(pending.headers.get("cache-control")).toBe("no-store");
+    expect(parseConversationMessage(await pending.text())).toMatchObject({ message: { actionId: "receipt-0001", state: "pending" } });
+    conversationReceipts.finish("receipt-0001", "dispatched");
+    expect(JSON.parse((await get(url("inst", "receipt-0001"))).text).state).toBe("dispatched");
+  });
+
+  it("answers 404 for an id it does not know and for another instance's", async () => {
+    start("receipt-0002", "other");
+    for (const [instanceId, actionId] of [["inst", "receipt-none"], ["inst", "receipt-0002"], ["nope", "receipt-0001"]]) {
+      const reply = await get(url(instanceId, actionId));
+      expect(reply.status).toBe(404);
+      expect(JSON.parse(reply.text)).toEqual({ error: "MI does not know that message." });
+    }
+  });
+
+  it("is closed without a session and to a token", async () => {
+    expect((await get(url("inst", "receipt-0001"), {})).status).toBe(401);
+    expect((await get(url("inst", "receipt-0001"), { ...COOKIE, authorization: "Bearer secret" })).status).toBe(403);
+  });
+
+  it("says nothing of a registry that cannot be read", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(loadState).mockRejectedValueOnce(new Error(`ENOENT ${root}/instances.json`));
+    const reply = await get(url("inst", "receipt-0001"));
+    expect(reply.status).toBe(500);
+    expect(reply.text).not.toContain(root);
+    spy.mockRestore();
   });
 });

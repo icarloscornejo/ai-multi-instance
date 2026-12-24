@@ -299,9 +299,36 @@ describe("sending images and commands", () => {
     expect(outcome(await sender.send(INSTANCE, request({ images: [NAME] })))).toEqual(["failed", "needs-terminal"]);
   });
 
-  it("needs the verified Claude version for <row> (every row)", async () => await eachRowAsync([{ text: "look", images: [NAME] }, { text: "/code-review" }], async (body) => {
+  it("needs the verified Claude version for <row> (every row)", async () => await eachRowAsync([{ text: "look", images: [NAME] }, { text: "", images: [NAME] }, { text: "/code-review" }], async (body) => {
     const { sender, paste } = setup({ ...extras, claudeVersion: async () => "2.1.346" });
     expect(outcome(await sender.send(INSTANCE, request(body)))).toEqual(["failed", "send-unsupported"]);
     expect(paste).not.toHaveBeenCalled();
   }));
+
+  it("types images with no text, <row> of them (every row)", async () => await eachRowAsync([1, 5], async (count) => {
+    const { sender, paste } = setup(extras);
+    expect((await sender.send(INSTANCE, request({ text: "", images: Array(count).fill(NAME) }))).state).toBe("dispatched");
+    expect(pasted(paste)).toEqual([["", Array(count).fill(`/private/images/${NAME}`)]]);
+  }));
+
+  it("still refuses blank text with an empty image list", async () => {
+    const { sender, paste } = setup(extras);
+    expect(outcome(await sender.send(INSTANCE, request({ text: "", images: [] })))).toEqual(["failed", "invalid-payload"]);
+    expect(paste).not.toHaveBeenCalled();
+  });
+
+  it("sends no images while sending is off", async () => {
+    const { sender, paste } = setup({ ...extras, flags: async () => conversationFlags(undefined) });
+    expect(outcome(await sender.send(INSTANCE, request({ text: "", images: [NAME] })))).toEqual(["failed", "send-disabled"]);
+    expect(paste).not.toHaveBeenCalled();
+  });
+
+  it("types a repeated image-only action once, and refuses its id for other images", async () => {
+    const { sender, paste } = setup(extras);
+    const body = request({ text: "", images: [NAME] });
+    const first: SendReceipt = await sender.send(INSTANCE, body);
+    expect(await sender.send(INSTANCE, body)).toEqual(first);
+    expect(outcome(await sender.send(INSTANCE, { ...body, images: [NAME, NAME] }))).toEqual(["failed", "action-conflict"]);
+    expect(paste).toHaveBeenCalledTimes(1);
+  });
 });

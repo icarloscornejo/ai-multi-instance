@@ -53,6 +53,7 @@ import { conversationTail } from "./restartCommand";
 import { conversationCounters } from "./conversationCounters";
 import { applyFlagsPatch, conversationFlags, type ConversationFlags } from "./conversationFlags";
 import { conversationHistory, historyError,type HistoryReply } from "./conversationHistory";
+import { conversationReceipts } from "./conversationReceipts";
 import { conversationSender } from "./conversationSend";
 import { conversationAnswers } from "./conversationAnswers";
 import { isWorkInstance, resolveTarget, scriptSender, scriptStates, scriptView, searchInstances } from "./scriptApi";
@@ -2165,6 +2166,26 @@ apiRouter.post(
   refuseToken,
   wrapAsync(async (request, response) => {
     response.json(await conversationSender.stop(await readableInstance(request.params.id, response), request.body));
+  })
+);
+
+// For a client that lost the answer. A 404 also covers a send refused before typing, but does not
+// prove nothing was typed: the receipt may have expired, MI may have restarted, or the send still
+// waits for the session lock.
+apiRouter.get(
+  "/instances/:id/conversation/receipts/:actionId",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    try {
+      const instance = await readableInstance(request.params.id, response);
+      const found = instance && conversationReceipts.list(instance.id).find((each) => each.actionId === request.params.actionId);
+      if (found) response.json(found);
+      else response.status(404).json({ error: "MI does not know that message." });
+    } catch (error) {
+      // Same as the history: a message can name a path.
+      console.error(`[server] conversation receipt failed: ${(error as Error).name}`);
+      response.status(500).json({ error: "MI could not check this session." });
+    }
   })
 );
 

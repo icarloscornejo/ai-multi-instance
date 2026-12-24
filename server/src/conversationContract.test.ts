@@ -136,6 +136,12 @@ describe("parseConversationMessage", () => {
     expect(parse({ ...snapshot, status: "paused" })).toMatchObject({ message: { status: "unknown" } });
   });
 
+  it("reads every receipt state back as it was sent", () => {
+    for (const state of ["pending", "dispatched", "confirmed", "failed", "uncertain"]) {
+      expect(parse({ schemaVersion: version, type: "receipt", actionId: "a", state })).toMatchObject({ message: { state } });
+    }
+  });
+
   it("rejects unknown identity, source, role and phase", () => {
     expect(code({ ...snapshot, identity: { ...identity, provider: "gemini" } })).toBe("invalid-payload");
     expect(code(eventWith({ ...textEvent, source: "guess" }))).toBe("invalid-payload");
