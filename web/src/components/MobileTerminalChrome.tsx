@@ -6,15 +6,13 @@ import { Modal } from "./Modal";
 import { shownState } from "../agentState";
 import { StatusLabel } from "./primitives";
 import { InspectorContent } from "./Sidebar";
-import { ViewSwitch, type WorkspaceView } from "./WorkspaceHeader";
 
 interface MobileTerminalChromeProps {
   instance: Instance;
   instances: Instance[];
   onBack: () => void;
-  // Only orchestrators have a board to switch to.
-  view?: WorkspaceView;
-  onViewChange: (view: WorkspaceView) => void;
+  // Opens the History of this orchestrator, from the Details dialog.
+  onOpenHistory: () => void;
   onUpdate: (instanceId: string, payload: UpdateInstancePayload) => void;
   onCloseRequest: (instance: Instance) => void;
   agentState: AgentState | undefined;
@@ -137,8 +135,7 @@ export function MobileTerminalChrome({
   instance,
   instances,
   onBack,
-  view,
-  onViewChange,
+  onOpenHistory,
   onUpdate,
   onCloseRequest,
   agentState,
@@ -162,6 +159,7 @@ export function MobileTerminalChrome({
     onRestartRequest,
     prEventsInfo,
     activeChildren,
+    onOpenHistory,
   };
 
   return (
@@ -197,7 +195,6 @@ export function MobileTerminalChrome({
         <HeaderButton label="Session actions" onClick={onActions}>
           ⋯
         </HeaderButton>
-        {view !== undefined &&<ViewSwitch view={view} onViewChange={onViewChange} />}
       </header>
 
       {detailsOpen && <DetailsDialog {...inspectorProps} onClose={() => setDetailsOpen(false)} />}

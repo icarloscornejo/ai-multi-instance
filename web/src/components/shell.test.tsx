@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentState, Instance } from "../types";
 import { InstanceRail } from "./InstanceRail";
 import { WorkspaceHeader } from "./WorkspaceHeader";
+import { SessionTabs } from "./WorkspaceViews";
 
 const INSTANCE: Instance = {
   id: "i-1",
@@ -129,41 +130,44 @@ describe("InstanceRail orchestrator groups", () => {
 
 describe("WorkspaceHeader", () => {
   const noop = (): void => {};
-
-  it("is 58 px tall with the name and an icon toggle, without the state word", () => {
-    const markup: string = renderToStaticMarkup(
-      <WorkspaceHeader label="api-gateway" agentState="working" inspectorOpen onToggleInspector={noop} />,
+  const bar = (detailsOpen: boolean, state?: "working"): string =>
+    renderToStaticMarkup(
+      <WorkspaceHeader label="api-gateway" state={state} tabs={<b>tabs</b>} detailsOpen={detailsOpen} onToggleDetails={noop} />,
     );
+
+  it("is one 48 px bar: tabs, then the name and its state, then the Details button", () => {
+    const markup: string = bar(true, "working");
     expect(markup).toContain("<header");
-    expect(markup).toContain("h-[58px]");
+    expect(markup).toContain("h-[48px]");
     expect(markup).toContain("font-[650]");
     expect(markup).toContain("api-gateway");
-    expect(markup).not.toContain("Working");
-    expect(markup).toContain('aria-label="Inspector"');
     expect(markup).toContain("<svg");
+    expect(markup).not.toContain("Board");
+    expect(markup).toContain('title="api-gateway"');
+    expect(markup).toContain("Working");
+    expect(markup.indexOf("tabs")).toBeLessThan(markup.indexOf("api-gateway"));
+    expect(markup.indexOf("api-gateway")).toBeLessThan(markup.indexOf('aria-label="Details"'));
     expect(markup).toContain('aria-expanded="true"');
   });
 
-  it("keeps the same toggle when the inspector is closed", () => {
-    const markup: string = renderToStaticMarkup(
-      <WorkspaceHeader label="scratch" agentState={undefined} inspectorOpen={false} onToggleInspector={noop} />,
-    );
-    expect(markup).toContain('aria-label="Inspector"');
+  it("shows no state word without a state, and says when Details is closed", () => {
+    const markup: string = bar(false);
+    expect(markup).not.toContain("Working");
     expect(markup).toContain('aria-expanded="false"');
   });
+});
 
-  it("puts the view switch right after the name, before the spacer", () => {
-    const markup: string = renderToStaticMarkup(
-      <WorkspaceHeader label="kestra" agentState="idle" inspectorOpen onToggleInspector={noop} view="board" onViewChange={noop} />,
-    );
-    expect(markup.indexOf("Terminal")).toBeLessThan(markup.indexOf('<div class="flex-1">'));
-  });
+describe("SessionTabs", () => {
+  const names = (inBar: boolean, conversation: boolean): string[] =>
+    [
+      ...renderToStaticMarkup(
+        <SessionTabs value="terminal" inBar={inBar} conversation={conversation} onChange={() => {}} onKeyboardFocus={() => {}} />,
+      ).matchAll(/role="tab"[^>]*>([^<]+)</g),
+    ].map((match) => match[1]);
 
-  it("renders no Terminal or Board switch yet", () => {
-    const markup: string = renderToStaticMarkup(
-      <WorkspaceHeader label="api-gateway" agentState="idle" inspectorOpen onToggleInspector={noop} />,
-    );
-    expect(markup).not.toContain("Board");
-    expect(markup).not.toContain("Terminal");
+  it("has no Details tab in the desktop bar, keeps it on a phone, and drops Conversation where there is none", () => {
+    expect(names(true, true)).toEqual(["Terminal", "Conversation"]);
+    expect(names(true, false)).toEqual(["Terminal"]);
+    expect(names(false, true)).toEqual(["Terminal", "Conversation", "Details"]);
   });
 });

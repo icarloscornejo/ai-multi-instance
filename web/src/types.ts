@@ -232,7 +232,7 @@ export type AgentStatesResponse = Record<
   }
 >;
 
-// The fields of server/src/history.ts's HistoryRecord that the board and the history view read.
+// The fields of server/src/history.ts's HistoryRecord that the history view reads.
 export interface HistoryRecord {
   recordId: string;
   id: string;

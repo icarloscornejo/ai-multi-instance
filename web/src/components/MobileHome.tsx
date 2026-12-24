@@ -14,7 +14,7 @@ interface MobileHomeProps {
   agentStates: Record<string, ChildState>;
   prEvents?: PrEventsResponse;
   onOpenInstance: (instanceId: string) => void;
-  // A conductor's child opens in the side panel, like an orchestrator's from its Board.
+  // A conductor's child opens in the side panel.
   onOpenChild: (instanceId: string) => void;
   onNewInstance: () => void;
   onSettingsClick: () => void;
@@ -154,7 +154,7 @@ export function MobileHome({
               {sortByWaiting(groups.map((group) => group.orchestrator), agentStates).map((orchestrator) =>
                 card(orchestrator, summary(childrenOf.get(orchestrator.id) ?? [])),
               )}
-              {/* A conductor has no session or Board to go to: its group opens in place. */}
+              {/* A conductor has no session to go to: its group opens in place. */}
               {conductors.map(({ name, children }) => (
                 <details key={`conductor:${name}`} className="group open:col-span-full">
                   <summary className="flex min-h-[74px] cursor-pointer list-none items-center gap-[12px] rounded-[13px] border border-border bg-surface px-[13px] py-[16px] leading-[normal] text-txt-primary active:bg-raised [&::-webkit-details-marker]:hidden">

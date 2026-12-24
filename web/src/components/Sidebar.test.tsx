@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sessionStatus } from "../liveStatusFormatting";
 import type { AgentProvider, AgentState, Instance, LiveStatus } from "../types";
 import { Sidebar } from "./Sidebar";
 
@@ -62,6 +63,65 @@ const claudeStatus: LiveStatus = {
   fiveHourResetsAt: NOW_SECONDS + 3 * 3600,
   updatedAt: NOW_ISO,
 };
+
+const noAgent: LiveStatus = { available: false, reason: "no-agent" };
+const ORCHESTRATOR: Partial<Instance> = { orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 7 } } };
+
+function homes(extra: Partial<Instance>, props: Partial<Parameters<typeof Sidebar>[0]> = {}, status: LiveStatus | null = null): string {
+  return renderToStaticMarkup(
+    <Sidebar
+      instance={{ ...instance("claude"), ...extra }}
+      liveStatus={status}
+      gitBranch={null}
+      onUpdate={() => undefined}
+      onDeleteRequest={() => undefined}
+      agentState={undefined}
+      restartPending={false}
+      onRestartRequest={() => undefined}
+      {...props}
+    />,
+  );
+}
+const restartButton = (markup: string): string => markup.match(/<button[^>]*>Restart<\/button>/)?.[0] ?? "";
+
+describe("Details has what only Board offered", () => {
+  it("restarts a stopped orchestrator, but not a stopped plain session or a pending one", () => {
+    const off = 'disabled=""';
+    expect(restartButton(homes(ORCHESTRATOR, {}, noAgent))).not.toContain(off);
+    expect(restartButton(homes({}, {}, noAgent))).toContain(off);
+    expect(restartButton(homes(ORCHESTRATOR, { restartPending: true }, noAgent))).toContain(off);
+  });
+
+  it("offers History only for an orchestrator that has somewhere to open it", () => {
+    const onOpenHistory = (): void => {};
+    expect(homes(ORCHESTRATOR, { onOpenHistory })).toContain(">History</button>");
+    expect(homes(ORCHESTRATOR)).not.toContain(">History</button>");
+    expect(homes({}, { onOpenHistory })).not.toContain(">History</button>");
+  });
+
+  it("links the issue of a tag only over http", () => {
+    const tagged = (link: string): string => homes({ parentId: "boss", tag: { label: "ABC-1", link } });
+    expect(tagged("https://tracker.example/ABC-1")).toContain('href="https://tracker.example/ABC-1"');
+    expect(tagged("javascript:alert(1)")).not.toContain("href=");
+  });
+
+  it("detaches a child, and only where the caller can do it", () => {
+    const onDetach = async (): Promise<void> => {};
+    expect(homes({ parentId: "boss" }, { onDetach })).toContain("Detach from orchestrator");
+    expect(homes({ parentId: "boss" })).not.toContain("Detach from orchestrator");
+    expect(homes({}, { onDetach })).not.toContain("Detach from orchestrator");
+  });
+
+  it("is named Details and never says Stopped for a plain terminal", () => {
+    expect(homes({})).toContain('aria-label="Details"');
+    expect(homes({ shellOnly: true }, {}, noAgent)).not.toContain("Stopped");
+    expect(homes({ provider: "custom" }, {}, noAgent)).not.toContain("Stopped");
+    expect(homes({}, {}, noAgent)).toContain("Stopped");
+    expect(sessionStatus({ ...instance("claude"), shellOnly: true }, noAgent, undefined)).toBeNull();
+    expect(sessionStatus(instance("claude"), noAgent, "idle")).toBe("stopped");
+    expect(sessionStatus(instance("claude"), null, "idle")).toBe("idle");
+  });
+});
 
 describe("Sidebar usage of Gemini", () => {
   it("says unknown without a quota, never 0, and shows the limits it has", () => {

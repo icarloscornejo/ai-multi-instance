@@ -4,6 +4,8 @@
 
 Estas decisiones mandan sobre cualquier cosa de este paquete que diga distinto.
 
+MI-136 quitó el tablero (Board). Los mockups, exports y auditorías de este paquete son registro y todavía lo dibujan.
+
 - Tickets chicos, uno por unidad; cada merge queda bajo 400 líneas y 15 archivos (tests y docs no cuentan). Si crece, se parte en partes a y b.
 - Acceso del orquestador a la API: un token interno aleatorio por orquestador, generado por MI, guardado solo como hash, pasado en el entorno del orquestador al lanzarlo, nunca escrito en un archivo del repo. Solo administra a sus propios hijos. Nada de GitHub ni de otra cuenta.
 - Una instancia es orquestador solo desde su creación y lo sigue siendo hasta cerrarla o borrarla. No se marca ni desmarca después (esto reemplaza lo que IMPLEMENTATION.md permitía desde settings). Borrar un orquestador pregunta: cerrar los hijos o desvincularlos.

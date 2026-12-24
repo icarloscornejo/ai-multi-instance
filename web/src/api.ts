@@ -143,8 +143,6 @@ export const api = {
   getInstanceLiveStatus: (instanceId: string, signal?: AbortSignal): Promise<LiveStatus> =>
     requestJson(`/api/instances/${instanceId}/live-status`, { signal }),
 
-  getHistoryToday: (signal?: AbortSignal): Promise<HistoryRecord[]> => requestJson("/api/history?from=today", { signal }),
-
   // For notifications: a close right before midnight is still there on the next poll.
   getHistorySinceYesterday: (signal?: AbortSignal): Promise<HistoryRecord[]> =>
     requestJson("/api/history?from=yesterday", { signal }),

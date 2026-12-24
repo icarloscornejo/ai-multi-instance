@@ -80,15 +80,16 @@ async function openApp(page: Page, { width = 1440, deleteWarning = "" } = {}): P
   return { stub, sent, requests, unmocked };
 }
 
-const board = (page: Page): Locator => page.getByRole("region", { name: "Board", exact: true });
-const card = (page: Page, name: string): Locator => board(page).locator("button[data-board-card]").filter({ hasText: name });
+const needsList = (page: Page): Locator => page.getByRole("region", { name: "Needs you" });
 const panel = (page: Page, name: string): Locator => page.getByRole("dialog", { name, exact: true });
 const button = (scope: Locator, name: string): Locator => scope.getByRole("button", { name, exact: true });
 const details = (scope: Locator): Promise<void> => scope.getByRole("tab", { name: "Details", exact: true }).click();
 
-async function openBoard(page: Page, width = 1440): Promise<void> {
-  if (width <= 767) await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
-  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Board" }).click();
+// child-b is the one that needs the person, child-a is its sibling.
+async function openChildA(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Needs you, 1 sessions" }).click();
+  await needsList(page).getByRole("button", { name: "Respond" }).click();
+  await button(panel(page, "child-b"), "Next session").click();
 }
 
 test("Needs you opens the panel without leaving the list, and Restart needs idle", async ({ page }) => {
@@ -118,8 +119,7 @@ test("Needs you opens the panel without leaving the list, and Restart needs idle
 
 test("Cancel session confirms, keeps its words with a warning, and closes the panel", async ({ page }) => {
   const { requests } = await openApp(page, { deleteWarning: "The worktree was kept." });
-  await openBoard(page);
-  await card(page, "child-a").click();
+  await openChildA(page);
   await details(panel(page, "child-a"));
   await button(panel(page, "child-a"), "Cancel session").click();
   const confirm = page.getByRole("dialog", { name: "Cancel session" });
@@ -130,13 +130,12 @@ test("Cancel session confirms, keeps its words with a warning, and closes the pa
   expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual(["DELETE /api/instances/child-a"]);
   await button(confirm, "Close").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(card(page, "child-a")).toHaveCount(0);
+  await expect(needsList(page)).toBeVisible();
 });
 
 test("mobile: full screen, key bar types into the child, above the keyboard, Back closes", async ({ page }) => {
   const { stub, sent } = await openApp(page, { width: 390 });
-  await openBoard(page, 390);
-  await card(page, "child-a").click();
+  await openChildA(page);
   const open = panel(page, "child-a");
   expect(await open.boundingBox()).toMatchObject({ x: 0, y: 0, width: 390, height: 844 });
   await expect.poll(() => stub.readyIds.has("child-a")).toBe(true);
@@ -154,5 +153,5 @@ test("mobile: full screen, key bar types into the child, above the keyboard, Bac
 
   await page.goBack();
   await expect(open).toHaveCount(0);
-  await expect(board(page)).toBeVisible();
+  await expect(needsList(page)).toBeVisible();
 });

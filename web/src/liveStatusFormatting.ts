@@ -2,7 +2,21 @@
 // (InstanceSettingsSheet.tsx), which render the same live-status fields in two different
 // layouts. Hoisted here instead of duplicated so a label or a usage-severity threshold only
 // needs to change in one place.
-import type { AgentProvider, BranchUpstream, LiveStatus, ReviewRequest } from "./types";
+import type { AgentProvider, BranchUpstream, Instance, LiveStatus, ReviewRequest } from "./types";
+import type { StatusKind } from "./ui";
+
+export const isStopped = (liveStatus: LiveStatus | null): boolean =>
+  liveStatus !== null && !liveStatus.unreachable && !liveStatus.available && liveStatus.reason === "no-agent";
+
+// A shell keeps the provider picked in the dialog, so the provider alone is not enough.
+export const isPlainTerminal = (instance: Instance): boolean => instance.shellOnly === true || instance.provider === "custom";
+
+// The one state word of the top bar and Details. A plain terminal has no agent to stop.
+export const sessionStatus = (
+  instance: Instance,
+  liveStatus: LiveStatus | null,
+  shown: StatusKind | undefined,
+): StatusKind | null => (isStopped(liveStatus) && !isPlainTerminal(instance) ? "stopped" : (shown ?? null));
 
 export const PROVIDER_LABELS = {
   claude: "Claude Code",

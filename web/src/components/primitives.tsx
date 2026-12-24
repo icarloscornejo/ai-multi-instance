@@ -8,8 +8,6 @@ import {
   btnPrimary,
   btnSecondary,
   iconBtnClassName,
-  segmentedButtonClassName,
-  segmentedClassName,
   statusTone,
   type StatusKind,
 } from "../ui";
@@ -39,39 +37,6 @@ export function IconButton({
   ...rest
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> & { label: string }): ReactElement {
   return <button type={type} aria-label={label} title={label} className={`${iconBtnClassName} ${className}`.trim()} {...rest} />;
-}
-
-export interface SegmentedOption<Value extends string> {
-  value: Value;
-  label: string;
-}
-
-export function SegmentedControl<Value extends string>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: SegmentedOption<Value>[];
-  value: Value;
-  onChange: (value: Value) => void;
-}): ReactElement {
-  return (
-    <div role="group" aria-label={label} className={segmentedClassName}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={option.value === value}
-          onClick={() => onChange(option.value)}
-          className={segmentedButtonClassName(option.value === value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 // Word plus optional dot, colored by statusTone.

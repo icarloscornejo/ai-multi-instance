@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useActivity } from "./Board";
+import { useActivity } from "../hooks/useActivity";
 import { onTabListKeyDown } from "./ExternalData";
 import { LineIcon } from "./InstanceCard";
 import { MetricRow, SectionHeader } from "./primitives";
@@ -20,15 +20,19 @@ interface SessionTabsProps {
   onKeyboardFocus: (held: boolean) => void;
   // False while reading is turned off for this session.
   conversation: boolean;
+  // Inside the desktop top bar: no Details tab (it is the right panel there) and no strip of its own.
+  inBar?: boolean;
 }
 
-// V4's .tabs bar above the terminal.
-export function SessionTabs({ value, onChange, onKeyboardFocus, conversation }: SessionTabsProps) {
-  const tabs = SESSION_TABS.filter((tab) => conversation || tab.key !== "conversation");
+// The session's views: in the top bar on desktop, V4's .tabs strip on a phone.
+export function SessionTabs({ value, onChange, onKeyboardFocus, conversation, inBar = false }: SessionTabsProps) {
+  const tabs = SESSION_TABS.filter(
+    (tab) => (conversation || tab.key !== "conversation") && !(inBar && tab.key === "details"),
+  );
   const index: number = tabs.findIndex((tab) => tab.key === value);
   return (
     // A landmark: the bar sits between the header and main.
-    <nav aria-label="Session tabs" className="shrink-0">
+    <nav aria-label="Session tabs" className={inBar ? "h-full" : "shrink-0"}>
     <div
       role="tablist"
       aria-label="Session views"
@@ -39,9 +43,10 @@ export function SessionTabs({ value, onChange, onKeyboardFocus, conversation }: 
         })
       }
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) onKeyboardFocus(false);
+        // Told after the focus lands: mid-blur it is on the body, and the terminal would take it.
+        if (!event.currentTarget.contains(event.relatedTarget)) setTimeout(() => onKeyboardFocus(false), 0);
       }}
-      className="flex h-[43px] gap-[4px] border-b border-line bg-panel px-[15px]"
+      className={inBar ? "flex h-full gap-[4px]" : "flex h-[43px] gap-[4px] border-b border-line bg-panel px-[15px]"}
     >
       {tabs.map((tab) => (
         <button
@@ -68,7 +73,6 @@ export function SessionTabs({ value, onChange, onKeyboardFocus, conversation }: 
 
 // The Details tab's body: the inspector the caller passes in, then this session's activity.
 export function DetailsTab({ instanceId, children }: { instanceId: string; children: ReactNode }) {
-  const events = useActivity().filter((entry) => entry.sessionId === instanceId).slice(0, 10);
   return (
     <div
       role="tabpanel"
@@ -77,17 +81,24 @@ export function DetailsTab({ instanceId, children }: { instanceId: string; child
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-[16px] overflow-auto bg-terminal p-[22px] *:shrink-0"
     >
       {children}
-      {events.length > 0 && (
-        <section className="flex flex-col gap-[9px] border-t border-border py-[15px] text-[13px] text-txt-primary">
-          <SectionHeader>Activity</SectionHeader>
-          {events.map((entry) => (
-            <p key={`${entry.at}-${entry.type}`}>
-              {new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })} · {entry.type}
-            </p>
-          ))}
-        </section>
-      )}
+      <SessionActivity instanceId={instanceId} />
     </div>
+  );
+}
+
+// One session's last events, in the phone's Details tab and the desktop panel.
+export function SessionActivity({ instanceId }: { instanceId: string }) {
+  const events = useActivity().filter((entry) => entry.sessionId === instanceId).slice(0, 10);
+  if (events.length === 0) return null;
+  return (
+    <section className="flex shrink-0 flex-col gap-[9px] border-t border-border py-[15px] text-[13px] text-txt-primary">
+      <SectionHeader>Activity</SectionHeader>
+      {events.map((entry) => (
+        <p key={`${entry.at}-${entry.type}`}>
+          {new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })} · {entry.type}
+        </p>
+      ))}
+    </section>
   );
 }
 

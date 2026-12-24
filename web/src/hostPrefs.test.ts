@@ -1,13 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  getHostBoardOrchestrators,
   getHostDefaultView,
   getHostFontSize,
   getHostInspectorVisible,
   preferredView,
+  removeBoardChoice,
   setHostDefaultView,
   setHostFontSize,
-  setHostBoardOrchestrators,
   setHostInspectorVisible,
   setHostInstanceView,
 } from "./hostPrefs";
@@ -41,13 +40,15 @@ describe("terminal font size scopes", () => {
   });
 });
 
-describe("board view preference", () => {
-  it("starts empty, round trips and reads junk as empty", () => {
-    expect(getHostBoardOrchestrators()).toEqual([]);
-    setHostBoardOrchestrators(["boss"]);
-    expect(getHostBoardOrchestrators()).toEqual(["boss"]);
-    storage.set("ccdash.boardOrchestrators", "{not json");
-    expect(getHostBoardOrchestrators()).toEqual([]);
+describe("saved Board choice", () => {
+  it("is removed whatever it holds, and touches nothing else", () => {
+    vi.stubGlobal("localStorage", { removeItem: (key: string): void => void storage.delete(key) });
+    for (const saved of ['["boss"]', "{not json", undefined]) {
+      storage.set("other", "1");
+      if (saved !== undefined) storage.set("ccdash.boardOrchestrators", saved);
+      expect(() => removeBoardChoice()).not.toThrow();
+      expect([...storage.keys()]).toEqual(["other"]);
+    }
   });
 });
 

@@ -112,13 +112,7 @@ export function setHostCollapsedOrchestrators(instanceIds: string[]): void {
   localStorage.setItem(COLLAPSED_ORCHESTRATORS_STORAGE_KEY, JSON.stringify(instanceIds));
 }
 
-// Orchestrators this device shows as Board instead of Terminal.
-const BOARD_ORCHESTRATORS_STORAGE_KEY = "ccdash.boardOrchestrators";
-
-export function getHostBoardOrchestrators(): string[] {
-  return readIdList(BOARD_ORCHESTRATORS_STORAGE_KEY);
-}
-
-export function setHostBoardOrchestrators(instanceIds: string[]): void {
-  localStorage.setItem(BOARD_ORCHESTRATORS_STORAGE_KEY, JSON.stringify(instanceIds));
+// Board is gone: a device that had chosen it drops that choice, whatever it holds.
+export function removeBoardChoice(): void {
+  localStorage.removeItem("ccdash.boardOrchestrators");
 }

@@ -6,7 +6,7 @@ Open `conversation-view.html` from this folder in a browser (`open docs/mi-3.0/u
 
 The bar on top switches theme, viewport (wide 1440x900, narrow 1024x768, phone portrait 390x844, phone landscape 844x390), view and state. `?bare=1` draws only the app at the window size, for a real phone; it also takes `layout`, `theme`, `view` and `state`. In bare mode the window width, not `layout`, picks the phone or desktop shell. Rotating the phone needs a reload. Picking a state also shows the conversation.
 
-Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype draws Light and Dark only; the product follows every theme). Terminal is the default view. The tabs are Terminal, Conversation, Details.
+Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype draws Light and Dark only; the product follows every theme). Terminal is the default view. The tabs are Terminal and Conversation, plus Details on phones (on desktop Details is the right panel).
 
 ## Composer
 

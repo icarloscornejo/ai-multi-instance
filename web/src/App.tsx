@@ -27,19 +27,18 @@ import { TerminalView, type TerminalViewHandle } from "./components/TerminalView
 import { UpdateScreen } from "./components/UpdateScreen";
 import { useIsMobile, useMediaQuery } from "./hooks/useIsMobile";
 import {
-  getHostBoardOrchestrators,
   getHostInspectorVisible,
   preferredView,
-  setHostBoardOrchestrators,
+  removeBoardChoice,
   setHostInspectorVisible,
   setHostInstanceView,
 } from "./hostPrefs";
-import { WorkspaceHeader,type WorkspaceView } from "./components/WorkspaceHeader";
-import { Board } from "./components/Board";
+import { WorkspaceHeader } from "./components/WorkspaceHeader";
+import { isPlainTerminal, sessionStatus } from "./liveStatusFormatting";
 import { SessionPanel } from "./components/SessionPanel";
 import { useFocusCycle } from "./focus";
 import { SendInputContext } from "./components/ExternalData";
-import { adjacentChild } from "./boardModel";
+import { adjacentChild } from "./childSession";
 import { useLiveStatus } from "./hooks/useLiveStatus";
 import { useAgentStates } from "./hooks/useAgentStates";
 import { useNotifications } from "./hooks/useNotifications";
@@ -243,7 +242,7 @@ export function App() {
   const [view, setView] = useState<"needs" | "history" | "workspace" | null>(() => window.history.state?.view ?? null);
   const viewRef = useRef(view);
   viewRef.current = view;
-  // The orchestrator whose Board opened History; undefined from the rail or the mobile home. Kept
+  // The orchestrator whose Details opened History; undefined from the rail or the mobile home. Kept
   // as an id in the history entry too, so a reload keeps the scope.
   const [historyParentId, setHistoryParentId] = useState<string | undefined>(() => window.history.state?.historyParent);
   const historyParent: Instance | undefined = instances.find((candidate) => candidate.id === historyParentId);
@@ -260,36 +259,24 @@ export function App() {
     Object.entries(agentEntries).map(([instanceId, entry]) => [instanceId, shownState(entry) as ChildState]),
   );
 
-  // Orchestrators this device shows as Board. The board only covers the terminal, never unmounts it.
-  const [boardIds, setBoardIds] = useState<string[]>(getHostBoardOrchestrators);
-  const setWorkspaceView = useCallback((instanceId: string, chosen: WorkspaceView): void => {
-    setBoardIds((ids) => {
-      const next: string[] = ids.filter((id) => id !== instanceId);
-      if (chosen === "board") next.push(instanceId);
-      setHostBoardOrchestrators(next);
-      return next;
-    });
-  }, []);
-  const activeOrchestrator: Instance | undefined = instances.find(
-    (candidate) => candidate.id === activeInstanceId && candidate.orchestrator !== undefined
-  );
-  const workspaceView: WorkspaceView | undefined =
-    activeOrchestrator === undefined ? undefined : boardIds.includes(activeOrchestrator.id) ? "board" : "terminal";
-  const boardShown: boolean = workspaceView === "board" && view === null && (!isMobile || mobileScreen === "terminal");
+  useEffect(removeBoardChoice, []);
 
   // The terminal screen of the active session, where the session tabs live.
   const sessionInstance: Instance | undefined = instances.find((candidate) => candidate.id === activeInstanceId);
   const sessionShown: boolean =
-    view === null && !boardShown && (!isMobile || mobileScreen === "terminal") && sessionInstance !== undefined;
+    view === null && (!isMobile || mobileScreen === "terminal") && sessionInstance !== undefined;
   const wantedTab: SessionTabKey =
     !sessionShown || sessionInstance === undefined
       ? "terminal"
-      : sessionTab?.instanceId === sessionInstance.id
+      : // Details is no tab on desktop: a carried one reads as the preferred view.
+        sessionTab?.instanceId === sessionInstance.id && (isMobile || sessionTab.key !== "details")
         ? sessionTab.key
         : preferredView(sessionInstance.id, sessionInstance.provider);
   // The server enforces the flags; this only keeps the tab of a turned off view out of sight.
   const conversationFlagsNow = conversationFlags(config?.conversation);
-  const readsSession: boolean = sessionInstance === undefined || canRead(conversationFlagsNow, sessionInstance.provider);
+  const readsSession: boolean =
+    sessionInstance === undefined ||
+    (canRead(conversationFlagsNow, sessionInstance.provider) && !isPlainTerminal(sessionInstance));
   const shownTab: SessionTabKey = wantedTab === "conversation" && !readsSession ? "terminal" : wantedTab;
   // A failed read leaves the tab: the server still refuses it.
   const refreshConfig = (): void => void api.getConfig().then(setConfig, () => undefined);
@@ -321,11 +308,11 @@ export function App() {
     setPendingFocusId(null);
   }, [pendingFocusId, panelChild, panelTerminalId, shownTab, activeInstanceId]);
 
-  // Single live-status poll for the active instance, shared by the inspector (Sidebar) and the
-  // board. Off on mobile unless the board shows: InstanceSettingsSheet runs its own scoped poll.
+  // Single live-status poll for the active instance, shared by the top bar and Details. Off on
+  // mobile unless the Details tab shows: InstanceSettingsSheet runs its own scoped poll.
   const { liveStatus: activeLiveStatus, gitBranch: activeGitBranch } = useLiveStatus(
     activeInstanceId ?? "",
-    activeInstanceId !== null && (!isMobile || boardShown || detailsShown)
+    activeInstanceId !== null && (!isMobile || detailsShown)
   );
   const prEvents = usePrEvents(instancesLoaded);
 
@@ -782,14 +769,13 @@ export function App() {
     [enterMobileTerminal]
   );
 
-  // Answering a need means its terminal, even for an orchestrator left on its board.
+  // Answering a need means its terminal.
   const openNeed = useCallback(
     (instanceId: string): void => {
-      setWorkspaceView(instanceId, "terminal");
       openSession(instanceId);
       setSessionTab({ instanceId, key: "terminal" });
     },
-    [setWorkspaceView, openSession]
+    [openSession]
   );
 
   // The session panel's "Open full": the same tab, full size. An external tab has no full view.
@@ -843,14 +829,12 @@ export function App() {
     if (document.querySelector("[aria-modal]:not([data-session-panel])") !== null) return;
     panelWasOpenRef.current = false;
     const opener: HTMLElement | null = panelOpenerRef.current;
-    const fallback = document.querySelector<HTMLElement>('[aria-label="Needs you"] h2, [aria-label="Board"] h2');
+    const fallback = document.querySelector<HTMLElement>('[aria-label="Needs you"] h2');
     // Safari does not focus a clicked button, so the opener can be the body.
     (opener?.isConnected && opener !== document.body ? opener : fallback)?.focus();
   }, [panelId, deleteRequest, restartRequest]);
 
-  const detachPanelChild = async (): Promise<void> => {
-    const childId: string | undefined = panelChild?.id;
-    if (childId === undefined) return;
+  const detachChild = async (childId: string): Promise<void> => {
     await trackMutation(() => api.detachInstance(childId));
     setInstances((previous) =>
       previous.map((candidate) => (candidate.id === childId ? { ...candidate, parentId: undefined } : candidate))
@@ -1073,6 +1057,21 @@ export function App() {
     (candidate) => candidate.id === activeInstanceId
   );
 
+  // In the top bar on desktop, a strip of their own on a phone.
+  const sessionTabs = sessionShown ? (
+    <SessionTabs
+      inBar={!isMobile}
+      value={shownTab}
+      onChange={(next, clicked) => {
+        if (activeInstanceId === null) return;
+        if (clicked && next !== "details") setHostInstanceView(activeInstanceId, next);
+        setSessionTab({ instanceId: activeInstanceId, key: next });
+      }}
+      onKeyboardFocus={setTabKeyboardFocus}
+      conversation={readsSession}
+    />
+  ) : null;
+
   return (
     <AgentEntriesContext.Provider value={agentEntries}>
     <SendInputContext.Provider value={sendToTerminal}>
@@ -1100,9 +1099,8 @@ export function App() {
           instance={activeInstance}
           instances={instances}
           onBack={closeMobileTerminal}
-          view={workspaceView}
-          onViewChange={(next) => setWorkspaceView(activeInstance.id, next)}
           onUpdate={updateInstance}
+          onOpenHistory={() => openHistoryView(activeInstance.id)}
           onCloseRequest={setDeleteRequest}
           agentState={agentStates[activeInstance.id]}
           restartPending={restartingInstanceIds.has(activeInstance.id)}
@@ -1134,11 +1132,19 @@ export function App() {
               if (closing.id === panelChild?.id) setDeleteFromPanel(true);
               setDeleteRequest(closing);
             }}
+            onDetach={detachChild}
             onClose={closeActions}
           />
         ))}
 
-      <div className="relative flex min-h-0 flex-1">
+      {/* Desktop is a grid so the top bar spans the session and Details; the menu keeps both rows. */}
+      <div
+        className={
+          isMobile
+            ? "relative flex min-h-0 flex-1"
+            : "relative grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)] [&>aside]:col-start-1 [&>aside]:row-span-2 [&>aside]:row-start-1"
+        }
+      >
         {/* Desktop rail and inspector are fixed sibling slots ({!isMobile && ...}), never a
             wrapper the terminal pool itself moves in or out of: see the pool's own comment
             below for why that distinction matters. */}
@@ -1177,39 +1183,32 @@ export function App() {
           />
         )}
 
-        {/* pt only on desktop: without a session bar above it anymore, the terminal was
-            sitting flush against the top edge. Mobile already has its own header
-            (MobileTerminalChrome) above the pool, so it doesn't need this. bg-terminal (not
-            the app background) so that top margin reads as part of the terminal's own white
-            surface instead of a gray strip borrowed from the app chrome behind it. */}
-        <div className="relative flex min-w-0 flex-1 flex-col">
+        {!isMobile && activeInstance !== undefined && view === null && (
+          <WorkspaceHeader
+            label={activeInstance.label}
+            instanceId={activeInstance.id}
+            state={
+              sessionStatus(activeInstance, activeLiveStatus, shownStates[activeInstance.id] ?? agentStates[activeInstance.id]) ??
+              undefined
+            }
+            tabs={sessionTabs}
+            detailsOpen={inspectorOpen}
+            onToggleDetails={toggleInspector}
+          />
+        )}
+        <div className={`relative flex min-w-0 flex-1 flex-col ${isMobile ? "" : "col-start-2 row-start-2 min-h-0"}`}>
           {/* Covers the column; the terminals stay mounted underneath. Above MobileHome (z-10). */}
           {view !== null && (
             <main className="absolute inset-0 z-20 flex flex-col bg-app">
-              {!isMobile && view === "history" && historyParent !== undefined ? (
-                // V4: an orchestrator's History keeps its header and switch; either option leaves History.
-                <WorkspaceHeader
-                  label={historyParent.label}
-                  agentState={agentStates[historyParent.id]}
-                  inspectorOpen={inspectorOpen}
-                  onToggleInspector={toggleInspector}
-                  view="board"
-                  onViewChange={(next) => {
-                    setWorkspaceView(historyParent.id, next);
-                    openSession(historyParent.id);
-                  }}
-                />
-              ) : (
-                <ViewTopbar
-                  title={view === "needs" ? "Needs you" : view === "history" ? (historyParent?.label ?? "History") : "Workspace"}
-                  mobile={
-                    isMobile
-                      ? { onBack: closeView, needCount: needs.length, onNeedsClick: openNeedsView, onSettingsClick: openSettings }
-                      : undefined
-                  }
-                  inspector={isMobile ? undefined : { open: inspectorOpen, onToggle: toggleInspector }}
-                />
-              )}
+              <ViewTopbar
+                title={view === "needs" ? "Needs you" : view === "history" ? (historyParent?.label ?? "History") : "Workspace"}
+                mobile={
+                  isMobile
+                    ? { onBack: closeView, needCount: needs.length, onNeedsClick: openNeedsView, onSettingsClick: openSettings }
+                    : undefined
+                }
+                inspector={isMobile ? undefined : { open: inspectorOpen, onToggle: toggleInspector }}
+              />
               <div className="min-h-0 flex-1">
                 {view === "needs" ? (
                   <NeedsYou needs={needs} onOpen={openPanel} onClose={closeView} />
@@ -1221,12 +1220,7 @@ export function App() {
                     instances={instances}
                     agentStates={shownStates}
                     prEvents={prEvents}
-                    onOpenInstance={(instanceId) => {
-                      if (instances.find((candidate) => candidate.id === instanceId)?.orchestrator !== undefined) {
-                        setWorkspaceView(instanceId, "board");
-                      }
-                      openSession(instanceId);
-                    }}
+                    onOpenInstance={openSession}
                     onOpenChild={openPanel}
                     onNewInstance={() => setIsNewInstanceModalOpen(true)}
                     onSettingsClick={openSettings}
@@ -1240,28 +1234,7 @@ export function App() {
               </div>
             </main>
           )}
-          {!isMobile && activeInstance !== undefined && view === null && (
-            <WorkspaceHeader
-              label={activeInstance.label}
-              agentState={agentStates[activeInstance.id]}
-              inspectorOpen={inspectorOpen}
-              onToggleInspector={toggleInspector}
-              view={workspaceView}
-              onViewChange={(next) => setWorkspaceView(activeInstance.id, next)}
-            />
-          )}
-          {sessionShown && (
-            <SessionTabs
-              value={shownTab}
-              onChange={(next, clicked) => {
-                if (activeInstanceId === null) return;
-                if (clicked && next !== "details") setHostInstanceView(activeInstanceId, next);
-                setSessionTab({ instanceId: activeInstanceId, key: next });
-              }}
-              onKeyboardFocus={setTabKeyboardFocus}
-              conversation={readsSession}
-            />
-          )}
+          {isMobile && sessionTabs}
           {/* bg-terminal only while there are terminals: the empty state sits on the app
               background. Only classes change here, the pool keeps its position in the tree. */}
           {/* Exactly one main: this container, or the view above while it covers it. */}
@@ -1338,7 +1311,7 @@ export function App() {
                     setDeleteFromPanel(true);
                     setDeleteRequest(panelChild);
                   }}
-                  onDetach={detachPanelChild}
+                  onDetach={() => detachChild(panelChild.id)}
                 />
               )}
               {instances.length === 0 && !isMobile ? (
@@ -1358,7 +1331,7 @@ export function App() {
                     visible={
                       panelChild !== undefined
                         ? instance.id === panelChild.id && instance.id === panelTerminalId
-                        : instance.id === activeInstanceId && view === null && !boardShown && shownTab === "terminal"
+                        : instance.id === activeInstanceId && view === null && shownTab === "terminal"
                     }
                     zoomScope={panelChild?.id === instance.id ? "panel" : "main"}
                     theme={theme}
@@ -1392,6 +1365,7 @@ export function App() {
                     onRestartRequest={setRestartRequest}
                     prEventsInfo={prEvents[activeInstance.id]}
                     activeChildren={instances.filter((candidate) => candidate.parentId === activeInstance.id).length}
+                    onOpenHistory={() => openHistoryView(activeInstance.id)}
                   />
                 </DetailsTab>
               )}
@@ -1399,26 +1373,6 @@ export function App() {
                 <MobileKeyBar prefs={keyBarPrefs} onSendKey={sendKeyToPanel} />
               )}
             </div>
-
-            {boardShown && activeOrchestrator !== undefined && (
-              <div className="absolute inset-0 z-10 bg-app">
-                <Board
-                  key={activeOrchestrator.id}
-                  orchestrator={activeOrchestrator}
-                  instances={instances}
-                  entries={agentEntries}
-                  needs={needs}
-                  liveStatus={activeLiveStatus}
-                  onOpen={openPanel}
-                  onOpenTerminal={() => setWorkspaceView(activeOrchestrator.id, "terminal")}
-                  onOpenHistory={() => openHistoryView(activeOrchestrator.id)}
-                  onOpenNeeds={openNeedsView}
-                  // No confirmation: nothing is running, so there is no turn to cut.
-                  onRestart={() => void runRestart(activeOrchestrator)}
-                  restarting={restartingInstanceIds.has(activeOrchestrator.id)}
-                />
-              </div>
-            )}
 
             {isMobile && mobileScreen === "home" && (
               <div className="absolute inset-0 z-10 bg-app">
@@ -1442,10 +1396,10 @@ export function App() {
         </div>
 
         {/* Always a flex box so the inspector's own aside stretches to a bounded height and keeps
-            its vertical scroll. The overlay starts under the 58 px header so the toggle stays
-            reachable. */}
+            its vertical scroll. The overlay starts under the top bar (48 px for a session, 58 for a
+            view's own) so the toggle stays reachable. */}
         {!isMobile && inspectorOpen && view !== null && !(view === "history" && historyParent !== undefined && historyParent.id === activeInstanceId) && (
-          <div className={`flex min-h-0 ${isNarrowDesktop ? "absolute bottom-0 right-0 top-[58px] z-30 shadow-modal" : ""}`}>
+          <div className={`flex min-h-0 ${isNarrowDesktop ? "absolute bottom-0 right-0 top-[58px] z-30 shadow-modal" : "col-start-3 row-start-2"}`}>
             <WorkspaceInspector
               active={instances.length}
               needCount={needs.length}
@@ -1455,7 +1409,11 @@ export function App() {
         )}
         {!isMobile && activeInstance !== undefined && inspectorOpen && (view === null || (view === "history" && historyParent?.id === activeInstance.id)) && (
           <div
-            className={`flex min-h-0 ${isNarrowDesktop ? "absolute bottom-0 right-0 top-[58px] z-20 shadow-modal" : ""}`}
+            className={`flex min-h-0 ${
+              isNarrowDesktop
+                ? `absolute bottom-0 right-0 z-20 shadow-modal ${view === null ? "top-[48px]" : "top-[58px]"}`
+                : "col-start-3 row-start-2"
+            }`}
           >
             <Sidebar
               instance={activeInstance}
@@ -1468,6 +1426,12 @@ export function App() {
               onRestartRequest={setRestartRequest}
               prEventsInfo={prEvents[activeInstance.id]}
               activeChildren={instances.filter((candidate) => candidate.parentId === activeInstance.id).length}
+              onOpenHistory={() => {
+                // The narrow overlay would cover the History it just opened.
+                setNarrowInspectorOpen(false);
+                openHistoryView(activeInstance.id);
+              }}
+              onDetach={detachChild}
             />
           </div>
         )}

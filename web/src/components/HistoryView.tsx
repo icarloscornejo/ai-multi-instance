@@ -154,6 +154,7 @@ function Metric({ label, value }: { label: string; value: string }) {
 // Everything the history keeps about one closed session. Nothing here can change it, only delete it.
 function RecordModal({ record, onDelete, onClose }: { record: HistoryRecord; onDelete: () => void; onClose: () => void }) {
   const link: string | undefined = record.result?.link;
+  const issue: string | undefined = record.tag?.link;
   return (
     <Modal title={recordKey(record)} onClose={onClose}>
      <div className="contents leading-[normal]">
@@ -170,6 +171,13 @@ function RecordModal({ record, onDelete, onClose }: { record: HistoryRecord; onD
         <p className="text-[13px]">
           <a href={link} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">
             Result link
+          </a>
+        </p>
+      )}
+      {issue !== undefined && /^https?:\/\//i.test(issue) && (
+        <p className="text-[13px]">
+          <a href={issue} target="_blank" rel="noopener noreferrer" className="underline underline-offset-[3px]">
+            Issue link
           </a>
         </p>
       )}
@@ -285,7 +293,7 @@ export function HistoryView({ onClose, parent }: { onClose: () => void; parent?:
             </div>
             <span className="flex-1" />
             <Button onClick={onClose}>
-              {parent === undefined ? "Workspace" : "Back to board"}
+              {parent === undefined ? "Workspace" : "Back to session"}
             </Button>
             <Button variant="danger" onClick={() => setTarget("all")} disabled={clearDisabled}>
               Clear history

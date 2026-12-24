@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { api } from "../api";
-import { cardStatus, costText, STATUS_WORDS, type CardStatus } from "../boardModel";
+import { childStatus, costText } from "../childSession";
 import type { PreferredView } from "../hostPrefs";
 import { dollars, externalCost, newestEvents } from "../externalData";
 import { repoName } from "../history";
@@ -10,7 +10,7 @@ import { useSessionData } from "../hooks/useSessionData";
 import { describeLiveStatus, formatCompactNumber, PROVIDER_LABELS } from "../liveStatusFormatting";
 import { restartBlockReason } from "../restartAction";
 import type { AgentStatesResponse, Instance, SessionTab } from "../types";
-import { errorTextClassName, type StatusKind } from "../ui";
+import { errorTextClassName } from "../ui";
 import { BranchGitLine } from "./BranchGitLine";
 import { ConversationBoundary } from "./ConversationBoundary";
 import { ConversationPanel } from "./ConversationPanel";
@@ -105,7 +105,7 @@ export function SessionPanel(props: SessionPanelProps) {
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, []);
 
-  const status: CardStatus = cardStatus(entry);
+  const status = childStatus(entry);
   const provider = liveStatus?.provider ?? child.provider;
   const hookWord = entry === undefined ? undefined : hookWords({ [child.id]: entry })[child.id];
   const restartBlocked: string | null = restartBlockReason(hookWord, restartPending, provider);
@@ -113,7 +113,7 @@ export function SessionPanel(props: SessionPanelProps) {
   const cost: string | null = costText(liveStatus ?? undefined, data);
 
   // The answer box goes by MI's own reading, or a reported state would hide an open question.
-  const seen: CardStatus = cardStatus(entry && { ...entry, reported: undefined });
+  const seen = childStatus(entry && { ...entry, reported: undefined });
   const since: string | undefined = seen === "waiting" ? (entry?.needSince ?? entry?.updatedAt) : entry?.updatedAt;
   const need =
     seen === "waiting" || seen === "stalled" ? { status: seen, minutes: since === undefined ? null : minutesSince(since) } : null;
@@ -173,7 +173,7 @@ export function SessionPanel(props: SessionPanelProps) {
       <>
         <h2 className="text-[16px] font-[650] tracking-[-.02em] text-txt-primary">Instance details</h2>
         <Section title="Session">
-          {status !== "none" && <StatusLabel kind={STATUS_WORDS[status] as StatusKind} instanceId={child.id} showDot />}
+          {status !== undefined && <StatusLabel kind={status} instanceId={child.id} showDot />}
           <MetricRow label="Provider" value={PROVIDER_LABELS[provider]} />
           {model !== null && <MetricRow label="Model" value={model} />}
           <MetricRow label="Uptime" value={`${minutesSince(child.createdAt)}m`} />
@@ -277,7 +277,7 @@ export function SessionPanel(props: SessionPanelProps) {
             {parentName !== undefined && ` · ${parentName}`}
           </div>
           <div className="mt-[7px] flex flex-wrap items-center gap-[10px] text-[12px] text-txt-secondary">
-            {status === "none" ? <span>No status</span> : <StatusLabel kind={STATUS_WORDS[status] as StatusKind} instanceId={child.id} showDot />}
+            {status === undefined ? <span>No status</span> : <StatusLabel kind={status} instanceId={child.id} showDot />}
             <span className="mt-[6px]">
               {PROVIDER_LABELS[provider]}
               {cost !== null && ` · ${cost}`}

@@ -230,7 +230,7 @@ wrong passwords from one address lock that address out for 15 minutes.
 
 Playwright renders the real web app against a mocked API and a stub terminal
 socket (no server, no tmux). The suite is small on purpose: only the critical
-flows (open the board and create an instance, an orchestrator child from Needs
+flows (open the dashboard and create an instance, an orchestrator child from Needs
 you to close, notification settings, the history view, the full view of an
 action, answering a permission or a question in Conversation, the
 Conversation states, the phone layout).

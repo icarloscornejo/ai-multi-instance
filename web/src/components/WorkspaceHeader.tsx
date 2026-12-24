@@ -1,65 +1,62 @@
-import type { AgentState } from "../types";
-import { SegmentedControl } from "./primitives";
+import type { ReactNode } from "react";
+import type { StatusKind } from "../ui";
+import { StatusLabel } from "./primitives";
 
 interface WorkspaceHeaderProps {
   label: string;
-  // The V4 header shows no state word; App still passes it.
-  agentState: AgentState | undefined;
-  inspectorOpen: boolean;
-  onToggleInspector: () => void;
-  // Only orchestrators have a board to switch to.
-  view?: WorkspaceView;
-  onViewChange?: (view: WorkspaceView) => void;
+  // Lets the state word name the session's orchestrator.
+  instanceId?: string;
+  state?: StatusKind;
+  tabs: ReactNode;
+  detailsOpen: boolean;
+  onToggleDetails: () => void;
 }
 
-export type WorkspaceView = "terminal" | "board";
-
-export function ViewSwitch({ view, onViewChange }: { view: WorkspaceView; onViewChange: (view: WorkspaceView) => void }) {
+// The one top bar of the desktop. It spans the session and the Details panel, so its center
+// stays put when the panel opens.
+export function WorkspaceHeader({ label, instanceId, state, tabs, detailsOpen, onToggleDetails }: WorkspaceHeaderProps) {
   return (
-    // On mobile the V4 switch spans the width with taller buttons.
-    <div className="max-md:w-full max-md:[&>*]:flex max-md:[&>*]:w-full [&_button]:min-w-[60px] max-md:[&_button]:min-h-[35px] max-md:[&_button]:flex-1">
-      <SegmentedControl
-        label="View"
-        options={[{ value: "terminal", label: "Terminal" }, { value: "board", label: "Board" }]}
-        value={view}
-        onChange={onViewChange}
-      />
-    </div>
-  );
-}
-
-export function WorkspaceHeader({ label, inspectorOpen, onToggleInspector, view, onViewChange }: WorkspaceHeaderProps) {
-  return (
-    <header className="flex h-[58px] shrink-0 items-center gap-[12px] border-b border-line bg-panel px-[20px]">
-      <span title={label} className="min-w-0 truncate text-[14px] font-[650] leading-[normal] text-txt-bright">
-        {label}
-      </span>
-      {view !== undefined && onViewChange !== undefined && <ViewSwitch view={view} onViewChange={onViewChange} />}
-      <div className="flex-1" />
-      <button
-        type="button"
-        aria-label="Inspector"
-        title="Inspector"
-        aria-expanded={inspectorOpen}
-        onClick={onToggleInspector}
-        className="flex h-[38px] w-[41px] shrink-0 items-center justify-center rounded-sm border border-transparent bg-transparent px-[11px] py-[8px] text-[13px] font-normal leading-[normal] text-txt-primary transition-colors hover:bg-soft"
-      >
-        <svg
-          aria-hidden="true"
-          className="shrink-0"
-          width="17"
-          height="17"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.65"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <rect x="3" y="4" width="18" height="16" rx="2" />
-          <path d="M15 4v16" />
-        </svg>
-      </button>
+    <header className="@container col-span-2 col-start-2 row-start-1 h-[48px] min-w-0 shrink-0 border-b border-line bg-panel">
+      {/* Equal side tracks keep the middle in the middle. A narrow bar gives that up to fit. */}
+      <div className="grid h-full grid-cols-[minmax(200px,1fr)_minmax(0,auto)_minmax(200px,1fr)] items-stretch gap-[10px] px-[12px] @max-[640px]:grid-cols-[auto_minmax(0,1fr)_auto]">
+        <div className="min-w-0">{tabs}</div>
+        <div className="flex min-w-0 items-center justify-center gap-[10px]">
+          <span title={label} className="min-w-0 truncate text-[14px] font-[650] leading-[normal] text-txt-bright">
+            {label}
+          </span>
+          {state !== undefined && (
+            <span className="shrink-0">
+              <StatusLabel kind={state} instanceId={instanceId} showDot />
+            </span>
+          )}
+        </div>
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            aria-label="Details"
+            title="Details"
+            aria-expanded={detailsOpen}
+            onClick={onToggleDetails}
+            className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-sm border border-transparent bg-transparent text-txt-primary transition-colors hover:bg-soft"
+          >
+            <svg
+              aria-hidden="true"
+              className="shrink-0"
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.65"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M15 4v16" />
+            </svg>
+          </button>
+        </div>
+      </div>
     </header>
   );
 }

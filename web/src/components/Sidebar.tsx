@@ -10,6 +10,8 @@ import {
   formatReview,
   formatShortResetTime,
   formatUpstream,
+  isStopped,
+  sessionStatus,
   upstreamFor,
 } from "../liveStatusFormatting";
 import type { AgentState, Instance, LiveStatus, PrEventsResponse, UpdateInstancePayload } from "../types";
@@ -20,7 +22,10 @@ import { prEventsHeading } from "../prEvents";
 import { restartBlockReason } from "../restartAction";
 import { PrEventsControl } from "./PrEventsControl";
 import { Button, MetricRow, SectionHeader, StatusLabel } from "./primitives";
-import { isStopped } from "./Board";
+import { safeLink } from "../externalData";
+import { DetachDialog } from "./DetachDialog";
+import { linkClassName } from "./Markdown";
+import { SessionActivity } from "./WorkspaceViews";
 
 interface SidebarProps {
   instance: Instance;
@@ -38,6 +43,10 @@ interface SidebarProps {
   prEventsInfo?: PrEventsResponse[string];
   // Open child sessions, read only for an orchestrator.
   activeChildren?: number;
+  // Opens the History of this orchestrator alone.
+  onOpenHistory?: () => void;
+  // Phones detach from Session actions instead.
+  onDetach?: (instanceId: string) => Promise<void>;
 }
 
 function Section({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
@@ -156,11 +165,20 @@ export function InspectorContent({
   prEventsInfo,
   activeChildren = 0,
   showHeading = true,
+  onOpenHistory,
+  onDetach,
 }: SidebarProps & { showHeading?: boolean }) {
+  const [detachOpen, setDetachOpen] = useState<boolean>(false);
+  const issueHref: string | null = safeLink(instance.tag?.link);
   const sessionData = useSessionData(instance.id);
   const maxChildren: number | undefined = instance.orchestrator?.config.maxChildren;
   // The pane's agent when known: it can differ from the one the instance was created with.
-  const restartBlocked: string | null = restartBlockReason(agentState, restartPending, liveStatus?.provider ?? instance.provider);
+  // A stopped orchestrator has no state to be idle in, and the server relaunches it.
+  const relaunches: boolean =
+    instance.orchestrator !== undefined && instance.provider === "claude" && isStopped(liveStatus) && !restartPending;
+  const restartBlocked: string | null = relaunches
+    ? null
+    : restartBlockReason(agentState, restartPending, liveStatus?.provider ?? instance.provider);
   const [commandDraft, setCommandDraft] = useState<string>(instance.command);
 
   // When switching tabs the sidebar shows a different instance: resync the draft
@@ -213,7 +231,7 @@ export function InspectorContent({
   }
 
   const shown: StatusKind | undefined = shownState(useContext(AgentEntriesContext)[instance.id]) ?? agentState;
-  const statusKind: StatusKind | null = isStopped(liveStatus) ? "stopped" : (shown ?? null);
+  const statusKind: StatusKind | null = sessionStatus(instance, liveStatus, shown);
   const upstream = displayedBranch === null ? null : upstreamFor(liveStatus, displayedBranch);
   let remote: { text: string; colorClass: string } | null = null;
   if (upstream !== null) {
@@ -286,6 +304,18 @@ export function InspectorContent({
             value={maxChildren === undefined ? `${activeChildren}` : `${activeChildren} / ${maxChildren}`}
             meterFraction={maxChildren === undefined ? undefined : activeChildren / maxChildren}
           />
+          {onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>}
+        </Section>
+      )}
+
+      {instance.tag !== undefined && (
+        <Section title="Issue">
+          <span className="font-mono">{instance.tag.label}</span>
+          {issueHref !== null && (
+            <a href={issueHref} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+              View issue link
+            </a>
+          )}
         </Section>
       )}
 
@@ -408,6 +438,12 @@ export function InspectorContent({
           Restart
         </Button>
         {restartBlocked !== null && <div className="text-[11px] text-txt-secondary">{restartBlocked}</div>}
+        {instance.parentId !== undefined && onDetach !== undefined && (
+          <Button onClick={() => setDetachOpen(true)}>Detach from orchestrator</Button>
+        )}
+        {detachOpen && onDetach !== undefined && (
+          <DetachDialog instance={instance} onDetach={onDetach} onClose={() => setDetachOpen(false)} />
+        )}
         <Button variant="danger" onClick={() => onDeleteRequest(instance)}>
           {instance.parentId !== undefined ? "Cancel session" : "Close instance"}
         </Button>
@@ -418,8 +454,10 @@ export function InspectorContent({
 
 export function Sidebar(props: SidebarProps) {
   return (
-    <aside aria-label="Inspector" className="flex w-[286px] flex-none flex-col overflow-y-auto border-l border-border bg-panel2 p-[22px_18px]">
-      <InspectorContent {...props} />
+    <aside aria-label="Details" className="flex w-[286px] flex-none flex-col overflow-y-auto border-l border-border bg-panel2 p-[22px_18px]">
+      {/* Keyed so a dialog left open never carries over to another session. */}
+      <InspectorContent key={props.instance.id} {...props} />
+      <SessionActivity instanceId={props.instance.id} />
     </aside>
   );
 }

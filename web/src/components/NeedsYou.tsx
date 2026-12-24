@@ -153,7 +153,7 @@ export function NeedsYou({ needs, onOpen, onClose }: { needs: Need[]; onOpen: (i
   );
 }
 
-// Shared by the global inbox and an orchestrator's board.
+// The rows of the inbox.
 export function NeedList({ needs, onOpen }: { needs: Need[]; onOpen: (instanceId: string) => void }) {
   return (
     <ul className="overflow-hidden rounded-[13px] border border-line bg-surface text-[13px] leading-[normal]">
