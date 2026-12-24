@@ -45,8 +45,18 @@ timing protections in `childMessage.ts` are not exercised. Shells were `bash` 3.
 | Idle and empty input | idle yes, **empty no** (since MI-114 yes, off the screen) | idle yes if claimed and no other Codex rollout in the same folder was written since this process started, **empty no** |
 | Which conversation receives the text | no: `/clear` can happen after the check | no |
 
-Also seen on Claude: Escape before any output fires no hook, so the state stays `working` until the
-next event. That fails closed. A grey prompt suggestion in an empty input looks like a draft on
+Also seen on Claude: Escape before any output fires no hook, so the state file stays `working` until
+the next event. That fails closed. Since MI-134 the status shown reads it off the screen and says
+Idle (an `Interrupted` line, or a conversation that did not move for 10 s with the input box back).
+Claude does have an `Interrupt` hook; MI does not use it.
+
+Two known limits of sending (MI-134):
+
+- After an Escape in Terminal the view says Idle, but a message sent from it stays "Queued" with no
+  reason until a new hook event ends the turn. The sender goes by the hook; its only exception is a
+  turn stopped with MI's own Stop.
+- A denied permission leaves the file `waiting` until `Stop`, so Stop and sends from the
+  Conversation view answer `needs-terminal` until then. Nothing is typed. A grey prompt suggestion in an empty input looks like a draft on
 screen, so screen scraping cannot decide "empty" either. (MI-114: with the capture's attributes it
 can, see "Claude's input box".)
 

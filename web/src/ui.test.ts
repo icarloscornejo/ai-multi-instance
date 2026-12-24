@@ -1,22 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCountdown, statusTone } from "./ui";
-
-describe("statusTone", () => {
-  it("colors only waiting, stalled, failed, stopped and completed", () => {
-    expect(statusTone("waiting")).toBe("text-status-warn");
-    expect(statusTone("stalled")).toBe("text-diff-removed");
-    expect(statusTone("failed")).toBe("text-diff-removed");
-    expect(statusTone("stopped")).toBe("text-diff-removed");
-    expect(statusTone("completed")).toBe("text-diff-added");
-  });
-
-  it("colors working and delivered, and keeps background and idle neutral", () => {
-    expect(statusTone("working")).toBe("text-status-info");
-    expect(statusTone("delivered")).toBe("text-diff-added");
-    expect(statusTone("background")).toBe("text-txt-secondary");
-    expect(statusTone("idle")).toBe("text-txt-secondary");
-  });
-});
+import { formatCountdown } from "./ui";
 
 describe("formatCountdown", () => {
   it("formats whole minutes", () => {

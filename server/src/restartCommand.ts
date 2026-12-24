@@ -273,7 +273,8 @@ export function looksBusy(paneText: string): boolean {
   const window = screenWindow(paneText);
   if (!window) return false;
   const nearBox = window.lines.slice(Math.max(0, window.topBorder - BUSY_LINES_ABOVE_BOX));
-  return nearBox.some((line) => /esc to interrupt/i.test(line));
+  // A narrow pane cuts the footer: "esc to i…".
+  return nearBox.some((line) => /esc to (interrupt|i[a-z]*…)/i.test(line));
 }
 
 // The same hint for Stop, also when a narrow pane cuts the footer: "esc to i…".

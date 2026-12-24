@@ -479,3 +479,62 @@ describe("agent state hook script: delivery marker", () => {
     expect(await readState()).toHaveProperty("delivery.key", "MI-67");
   });
 });
+
+describe("agent state hook script: waits, notices and background ends", () => {
+  const send = (payload: Record<string, unknown>) => runHook(JSON.stringify({ session_id: "s", ...payload }));
+  const bash = (event: string, command: string, extra: Record<string, unknown> = {}) =>
+    send({ hook_event_name: event, tool_name: "Bash", tool_input: { command }, ...extra });
+  const seed = (fields: Record<string, unknown>) =>
+    fs.writeFile(stateFile(), JSON.stringify({ sessionId: "s", paneJobPid: null, updatedAt: "2026-01-01T00:00:00Z", since: "2026-01-01T00:00:00Z", ...fields }));
+
+  it.each([
+    ["the main agent", {}],
+    ["another subagent", { agent_id: "a2" }],
+  ])("keeps a permission open when a command of %s ends, and clears it with its own", async (_name, extra) => {
+    send({ hook_event_name: "UserPromptSubmit", prompt: "go" });
+    bash("PermissionRequest", "make b");
+    const asked = await readState();
+    bash("PostToolUse", "make a", extra);
+    expect(await readState()).toMatchObject({ state: "waiting", since: asked?.since, updatedAt: asked?.updatedAt });
+    bash("PostToolUse", "make b");
+    expect(await readState()).toMatchObject({ state: "working" });
+    expect(await fs.readFile(stateFile(), "utf8")).not.toContain("make ");
+  });
+
+  it("clears a question whose input gained the answers", async () => {
+    send({ hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_input: { questions: [1] } });
+    send({ hook_event_name: "PostToolUse", tool_name: "AskUserQuestion", tool_input: { questions: [1], answers: { q: "yes" } } });
+    expect(await readState()).toMatchObject({ state: "working" });
+  });
+
+  it("still counts a background command that starts while a permission is open", async () => {
+    bash("PermissionRequest", "make b");
+    bash("PostToolUse", "make a", { tool_response: { backgroundTaskId: "b9" } });
+    expect(await readState()).toMatchObject({ state: "waiting", background: ["b9"] });
+  });
+
+  it.each(["<task-notification><task-id>b1</task-id></task-notification>", '<agent-message from="a1">done</agent-message>'])(
+    "keeps a delivery through the turn of the notice %s, and drops it on a person's prompt",
+    async (notice) => {
+      send({ hook_event_name: "Stop", last_assistant_message: "DONE MI-67 abc1234" });
+      send({ hook_event_name: "UserPromptSubmit", prompt: notice });
+      bash("PostToolUse", "ls");
+      send({ hook_event_name: "Stop" });
+      expect(await readState()).toHaveProperty("delivery.sha", "abc1234");
+      send({ hook_event_name: "UserPromptSubmit", prompt: "one more thing" });
+      expect(await readState()).not.toHaveProperty("delivery");
+    }
+  );
+
+  it.each([
+    ["the last subagent ends", { background: ["a1"] }, true],
+    ["one of two ends", { background: ["a1", "a2"] }, false],
+    ["an unknown one ends", {}, false],
+    ["the turn had failed", { background: ["a1"], failure: { type: "overloaded" } }, false],
+  ])("restarts since on an idle session when %s: %j", async (_name, fields, restarts) => {
+    await fs.mkdir(cacheDirectory(), { recursive: true });
+    await seed({ state: "idle", ...fields });
+    send({ hook_event_name: "SubagentStop", agent_id: "a1" });
+    expect((await readState())?.since !== "2026-01-01T00:00:00Z").toBe(restarts);
+  });
+});

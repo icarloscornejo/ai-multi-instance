@@ -99,6 +99,14 @@ previous=$(jq -c \
 [ -n "$previous" ] || previous=null
 updated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
+# Which command an event is about, as a checksum: only digits leave the payload. PermissionRequest
+# has no tool_use_id, so name and input are what tie it to its PostToolUse. A question's input
+# gains the answers, so its name is all that counts.
+tool=$(printf '%s' "$input" | jq -cS \
+  'if (.tool_name | type) == "string" and (.hook_event_name | IN("PermissionRequest", "PreToolUse", "PostToolUse", "PostToolUseFailure"))
+   then [.tool_name, (if .tool_name == "AskUserQuestion" then null else .tool_input end)] else empty end' 2>/dev/null)
+[ -n "$tool" ] && tool=$(printf '%s' "$tool" | cksum | tr -d ' ')
+
 # Delivery marker: a whole line of the last message. Only its last two words (key and sha) leave
 # this block. Same default and delivery.json as server/src/childDelivery.ts.
 default_marker='^DONE [A-Z][A-Z0-9]+-[0-9]+ [0-9a-f]{7,40}$'
@@ -134,6 +142,7 @@ if printf '%s' "$input" | jq \
   --arg updatedAt "$updated_at" \
   --arg key "$delivered_key" \
   --arg sha "$delivered_sha" \
+  --arg tool "$tool" \
   --argjson previous "$previous" \
   'def id: strings | select(test("^[A-Za-z0-9_-]{1,64}$"));
    def word: if type == "string" and test("^[a-z_]{1,40}$") then . else "other" end;
@@ -152,17 +161,25 @@ if printf '%s' "$input" | jq \
         [$in.background_tasks[] | select(.status == "running") | .id | id]
       else $running end | unique) as $background
    | ($in.agent_id != null and ($event == "PostToolUse" or $event == "PostToolUseFailure")) as $subagentTool
-   | if $state == "track" or ($subagentTool and $previous.state != "waiting") then
+   # Another command ending says nothing about the one that asked.
+   | (($event == "PostToolUse" or $event == "PostToolUseFailure") and $previous.state == "waiting"
+       and $tool != "" and $previous.asked != null and $previous.asked != $tool) as $otherTool
+   | if $state == "track" or $otherTool or ($subagentTool and $previous.state != "waiting") then
        ($previous // {state: "working", sessionId: $sessionId, paneJobPid: ($paneJobPid | tonumber? // null), event: $event,
           updatedAt: $updatedAt, since: $updatedAt})
+       # A stall counts from the end of the last background work, not from the start of the turn.
+       | (if .state == "idle" and .failure == null and (.background // []) != [] and $background == []
+          then .since = $updatedAt else . end)
        | del(.background) + (if $background != [] then {background: $background} else {} end)
      else
        (if $subagentTool then $previous.beforeWait // "idle" else $state end) as $state
        | ($event == "UserPromptSubmit" or ($state == "working" and ($previous.state // "idle") == "idle" and ($subagentTool | not))) as $newTurn
        | (if $newTurn then $updatedAt else $previous.turnStartedAt end) as $turnStartedAt
+       # A notice is finished background work of the turn that delivered, not a new message.
        | (if $key != "" then {key: $key, sha: $sha, deliveredAt: $updatedAt}
-          elif $state == "working" or $event == "SessionStart" then null
+          elif ($newTurn and ($notice | not)) or $event == "SessionStart" then null
           else $previous.delivery end) as $delivery
+       | (if $state != "waiting" then null elif $tool != "" then $tool else $previous.asked end) as $asked
        | (if $event == "StopFailure" then
             {type: ($in.error | word)}
             + (($in.resets_at // $in.reset_at) as $at
@@ -184,6 +201,7 @@ if printf '%s' "$input" | jq \
          + (if $failure then {failure: $failure} else {} end)
          + (if $promptedAt then {promptedAt: $promptedAt} else {} end)
          + (if $beforeWait then {beforeWait: $beforeWait} else {} end)
+         + (if $asked then {asked: $asked} else {} end)
          + (if $state == "ended" then {endReason: ($in.reason | word)} else {} end)
      end' > "$tmp_file" \
   && mv "$tmp_file" "$state_file"; then

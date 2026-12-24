@@ -207,7 +207,8 @@ export interface ReportedChild {
   orchestrator: string;
 }
 
-// Every state a chip can show: the server's child state (server/src/agentState.ts) or the reported one.
+// Every state a chip can show: the server's child state (server/src/agentState.ts), which covers
+// orchestrator children in full and other Claude sessions in part, or the reported one.
 export type ChildState =
   | AgentState | ReportedState | "background" | "stalled"
   | "limited" | "error" | "blocked_by_dialog" | "ended" | "unknown";
@@ -227,6 +228,7 @@ export type AgentStatesResponse = Record<
     wait?: WaitEvidence;
     childState?: ChildState;
     deliveredAt?: string;
+    standalone?: true;
     // While the child's conductor has a fresh report on it; it is what the chips show.
     reported?: ReportedChild;
   }

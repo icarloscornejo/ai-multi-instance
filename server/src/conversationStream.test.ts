@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+import type { AgentStateEntry } from "./agentState";
 import type { ConversationMessage } from "./conversationContract";
 import { createConversationCounters } from "./conversationCounters";
 import { conversationFlags } from "./conversationFlags";
@@ -48,6 +49,8 @@ let tickMs: number;
 // The stored conversation flags, undefined for the defaults.
 let flags: unknown;
 let receipts: ReceiptStore;
+// What the screen rules say of the session, undefined when the probe failed.
+let judged: AgentStateEntry | undefined;
 
 const line = (uuid: string, text: string): string =>
   `${JSON.stringify({ type: "user", uuid, timestamp: "2026-12-14T10:00:00.000Z", message: { content: text } })}\n`;
@@ -62,6 +65,7 @@ beforeEach(() => {
   key = "k1";
   clock = 1_000_000;
   hubs = [];
+  judged = undefined;
   failHistory = false;
   closedStreams = 0;
   tickMs = 0;
@@ -93,7 +97,7 @@ const resolve = async (): Promise<IdentityResolution> => ({
 
 function makeHub(): ConversationHub {
   const counters = createConversationCounters(() => clock, () => undefined);
-  const agentState = async (): Promise<undefined> => undefined;
+  const agentState = async () => judged;
   const registry = createLiveRegistry(resolve, async () => null);
   const readFlags = async () => conversationFlags(flags);
   const history = createConversationHistory({ ...defaultHistoryDeps, resolve, agentState, isReady: () => true, counters, flags: readFlags });
@@ -164,6 +168,24 @@ async function join(hub: ConversationHub, socket: FakeSocket = fakeSocket()): Pr
   await hub.tick();
   return socket;
 }
+
+describe("a turn stopped with Escape, on an open view", () => {
+  const entry = (state: "working" | "idle"): AgentStateEntry => ({ state, updatedAt: "2026-12-14T10:00:00.000Z" });
+  const statusesOf = (socket: FakeSocket): string[] =>
+    socket.messages.flatMap((message) => (message.type === "event" && message.event.kind === "status" ? [message.event.value] : []));
+
+  it("gets idle though no hook changed, and running again with the next prompt", async () => {
+    judged = entry("working");
+    const hub: ConversationHub = makeHub();
+    const socket: FakeSocket = await join(hub);
+    for (const state of ["working", "idle", "idle", "working"] as const) {
+      judged = entry(state);
+      clock += 10_000;
+      await hub.tick();
+    }
+    expect(statusesOf(socket)).toEqual(["idle", "running"]);
+  });
+});
 
 describe("receipts on the live stream", () => {
   const receiptsOf = (socket: FakeSocket): string[] =>

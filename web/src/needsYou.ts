@@ -1,3 +1,4 @@
+import type { StatusKind } from "./agentState";
 import { conductorName } from "./railGroups";
 import type { AgentStatesResponse, Instance } from "./types";
 
@@ -7,6 +8,8 @@ export interface Need {
   // The orchestrator's label, or the conductor's name when it has no instance.
   parentName?: string;
   kind: "waiting" | "possible" | "stalled";
+  // What the chip says: a limit or an error reads differently from a question.
+  state: StatusKind;
   since: string;
 }
 
@@ -18,14 +21,17 @@ export function listNeeds(entries: AgentStatesResponse, instances: Instance[]): 
     const instance: Instance | undefined = byId.get(instanceId);
     if (instance === undefined || entry.needSince === undefined) continue;
     const parent: Instance | undefined = byId.get(instance.parentId ?? "");
+    // A limit, an error or a dialog waits on the person; only an idle stretch is a stall.
+    const kind: Need["kind"] = entry.childState === "stalled" || (entry.childState === undefined && entry.state !== "waiting")
+      ? "stalled"
+      : entry.wait === "possible" ? "possible" : "waiting";
+    const blocked: boolean = entry.childState === "limited" || entry.childState === "error";
     needs.push({
       instance,
       parent,
       parentName: parent?.label ?? conductorName(instance.parentId),
-      // A limit, an error or a dialog waits on the person; only an idle stretch is a stall.
-      kind: entry.childState === "stalled" || (entry.childState === undefined && entry.state !== "waiting")
-        ? "stalled"
-        : entry.wait === "possible" ? "possible" : "waiting",
+      kind,
+      state: blocked ? (entry.childState as StatusKind) : kind,
       since: entry.needSince,
     });
   }

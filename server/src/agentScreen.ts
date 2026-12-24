@@ -27,6 +27,11 @@ export async function readRawScreen(instance: InstanceRecord): Promise<string> {
   return capturePane(await getOriginalPaneId(instance.tmuxSession), 0, true);
 }
 
+// The visible screen as plain text, what Claude's rules read. It stays in the server.
+export async function readScreen(instance: InstanceRecord): Promise<string> {
+  return capturePane(await getOriginalPaneId(instance.tmuxSession), 0);
+}
+
 // agy: its own notice line, its limit dialog, and the dialogs that ask something of the person.
 const GEMINI_PROMPT = /^> (?!\d+\.|Yes\b)/;
 const GEMINI_LIMIT = /^⚠ .*(quota|usage|rate) limit/i;

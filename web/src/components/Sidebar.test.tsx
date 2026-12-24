@@ -112,11 +112,11 @@ describe("Details has what only Board offered", () => {
     expect(homes({}, { onDetach })).not.toContain("Detach from orchestrator");
   });
 
-  it("is named Details and never says Stopped for a plain terminal", () => {
+  it("is named Details and never says Offline for a plain terminal", () => {
     expect(homes({})).toContain('aria-label="Details"');
-    expect(homes({ shellOnly: true }, {}, noAgent)).not.toContain("Stopped");
-    expect(homes({ provider: "custom" }, {}, noAgent)).not.toContain("Stopped");
-    expect(homes({}, {}, noAgent)).toContain("Stopped");
+    expect(homes({ shellOnly: true }, {}, noAgent)).not.toContain("Offline");
+    expect(homes({ provider: "custom" }, {}, noAgent)).not.toContain("Offline");
+    expect(homes({}, {}, noAgent)).toContain("Offline");
     expect(sessionStatus({ ...instance("claude"), shellOnly: true }, noAgent, undefined)).toBeNull();
     expect(sessionStatus(instance("claude"), noAgent, "idle")).toBe("stopped");
     expect(sessionStatus(instance("claude"), null, "idle")).toBe("idle");
@@ -275,7 +275,7 @@ describe("V4 inspector", () => {
   it("opens Session with the status and shows the uptime", () => {
     const createdAt: string = new Date(NOW.getTime() - 11 * 60 * 1000).toISOString();
     const markup: string = render("claude", claudeStatus, "working", { createdAt });
-    expect(markup).toContain("data-dot");
+    expect(markup).toContain("</svg>Working<");
     expect(markup.indexOf("Working")).toBeLessThan(markup.indexOf(">Provider<"));
     expect(markup).toMatch(/>Uptime<\/span><span[^>]*>11m</);
   });

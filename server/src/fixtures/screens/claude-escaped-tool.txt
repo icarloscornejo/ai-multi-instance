@@ -1,0 +1,23 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Plan
+ ▝▝   ▝▝   /work/probe
+
+
+❯ Use the Bash tool to run exactly: sleep 60
+
+  No result recorded for 1 call
+  ⎿  $ sleep 60
+  ⎿  Interrupted · What should Claude do instead?
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 (Medium) | 40k/1m (3%) | probe
+  ⏸ manual mode on · ↓ to resume subagent
+
+  ⏺ main
+  ◯ general-purpose  Sleeping 90 seconds via Bash                                       stopped · 40s · ↓ 26.2k tokens

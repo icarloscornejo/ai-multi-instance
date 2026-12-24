@@ -43,7 +43,7 @@ function renderHome(instances: Instance[], needs: Need[] = [], agentStates: Reco
   );
 }
 
-const need = (instance: Instance, parent?: Instance): Need => ({ instance, parent, kind: "stalled", since: "2026-03-02T12:00:00.000Z" });
+const need = (instance: Instance, parent?: Instance): Need => ({ instance, parent, kind: "stalled", state: "stalled", since: "2026-03-02T12:00:00.000Z" });
 
 describe("MobileHome", () => {
   it("heads the workspace with the live count and a single New instance button", () => {
@@ -90,9 +90,8 @@ describe("MobileHome", () => {
     expect(markup).toContain(">History<");
   });
 
-  it("writes the card state with a dot", () => {
+  it("writes the card state with an icon", () => {
     const markup: string = renderHome([INSTANCE], [], { "i-1": "idle" });
-    expect(markup).toContain("data-dot");
-    expect(markup).toContain("Idle</span>");
+    expect(markup).toContain("</svg>Idle</span>");
   });
 });

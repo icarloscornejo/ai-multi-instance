@@ -1,5 +1,3 @@
-import type { ReportedState } from "./types";
-
 // Shared className constants for the AI Multi-Instance design system. Centralized
 // here so every modal/screen picks
 // up style changes from one place instead of redefining these strings per file.
@@ -54,57 +52,6 @@ export function segmentedButtonClassName(selected: boolean): string {
   return selected
     ? `${base} bg-surface font-[650] text-txt-bright shadow-[0_1px_4px_rgba(0,0,0,.08)]`
     : `${base} bg-transparent font-normal text-txt-secondary hover:text-txt-bright`;
-}
-
-export type StatusKind =
-  | ReportedState
-  | "waiting"
-  | "possible"
-  | "stalled"
-  | "failed"
-  | "stopped"
-  | "completed"
-  | "delivered"
-  | "working"
-  | "background"
-  | "idle"
-  | "limited"
-  | "error"
-  | "blocked_by_dialog"
-  | "ended"
-  | "unknown";
-
-// Waiting ambar, stalled/failed/stopped rojo, completed/delivered verde, working azul suave.
-// Background (gris) e idle quedan neutros; el punto lleno o hueco los separa.
-export function statusTone(kind: StatusKind): string {
-  switch (kind) {
-    case "waiting":
-    case "limited":
-    case "blocked_by_dialog":
-    case "checking":
-    case "fixing":
-    case "waiting_answer":
-      return "text-status-warn";
-    case "error":
-    case "stalled":
-    case "failed":
-    case "stopped":
-    case "your_turn":
-    case "orchestrator_silent":
-    case "unattended":
-    case "attention":
-      return "text-diff-removed";
-    case "completed":
-    case "delivered":
-    case "testing":
-      return "text-diff-added";
-    case "working":
-    case "orchestrator_turn":
-    case "closing":
-      return "text-status-info";
-    default:
-      return "text-txt-secondary";
-  }
 }
 
 export function formatCountdown(ms: number): string {

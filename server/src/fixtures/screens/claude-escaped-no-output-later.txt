@@ -1,0 +1,16 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Plan
+ ▝▝   ▝▝   /work/probe
+
+
+
+
+
+
+                  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Think at length about whether 1000003 is prime, do not use tools.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 (Medium) | 0/1m (0%) | probe
+  ⏸ manual mode on

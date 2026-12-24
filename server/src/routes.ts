@@ -44,7 +44,7 @@ import {
   type CloseResult,
 } from "./orchestrator";
 import { checkModelAndEffort, findExecutable, findExecutableRecently } from "./agentCli";
-import { readRawScreen } from "./agentScreen";
+import { readRawScreen, readScreen } from "./agentScreen";
 import { ChildQueueFullError, enqueueChildMessage, listChildMessages, type ChildMessageView } from "./childMessage";
 import { DEFAULT_RETENTION_DAYS, historyStore, localCutoff, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter, type NewActivity } from "./history";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
@@ -87,7 +87,7 @@ import {
 import type { PaneAgent } from "./paneAgent";
 import { probePaneAgent, readAgentStateFile, resolveAgentStates } from "./agentState";
 import { readDeliveryFile } from "./childDelivery";
-import { readPaneBackground } from "./paneBackground";
+import { hasBackgroundFooter } from "./paneBackground";
 import { readCodexSnapshot } from "./codexState";
 import { getPrEventsStatus } from "./prEventsPoller";
 import { isValidGitlabHost, isValidTokenEnvName, normalizeGitlabHostKey } from "./prEventsGitlab";
@@ -1473,13 +1473,22 @@ apiRouter.get(
 // Read-only, behind requireAuth (the phone reads it over the tunnel) or a local conductor token.
 // What tells a delivered or busy-in-background child apart from an idle one. A child's
 // locationPath is its own worktree.
-const childLooks = {
-  readPaneBackground,
-  readDelivery: (instance: InstanceRecord, sinceMs: number) => readDeliveryFile(instance.locationPath, sinceMs),
-  // The visible screen only: it stays in the server.
-  readScreen: async (instance: InstanceRecord) => capturePane(await getOriginalPaneId(instance.tmuxSession), 0),
-  readRawScreen,
-};
+// One set per request: the dialog, stop and footer checks share each pane's capture.
+function childLooks() {
+  const panes = new Map<string, Promise<string>>();
+  const screen = (instance: InstanceRecord): Promise<string> => {
+    const pane: Promise<string> = panes.get(instance.id) ?? readScreen(instance);
+    panes.set(instance.id, pane);
+    return pane;
+  };
+  return {
+    readScreen: screen,
+    readPaneBackground: async (instance: InstanceRecord) => hasBackgroundFooter(await screen(instance)),
+    readDelivery: (instance: InstanceRecord, sinceMs: number) => readDeliveryFile(instance.locationPath, sinceMs),
+    readRawScreen,
+    sessionPresence: getSessionPresence,
+  };
+}
 
 // State is written by the hook script straight to disk, so no route accepts it.
 apiRouter.get(
@@ -1497,7 +1506,7 @@ apiRouter.get(
       caller === undefined
         ? withConductorParents(state)
         : [caller, ...state.instances.filter((instance) => instance.id !== caller.id && instance.parentId === caller.id)];
-    const states = await resolveAgentStates(instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent, ...childLooks });
+    const states = await resolveAgentStates(instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent, ...childLooks(), seesStop: caller === undefined });
     if (caller !== undefined) delete states[caller.id];
     // Conductor reports are for the browser only: a conductor would read back its own.
     if (caller === undefined && (state.conductors ?? []).length > 0) {
@@ -2820,7 +2829,7 @@ apiRouter.get(
       readState: readAgentStateFile,
       readCodexSnapshot,
       findAgent: probePaneAgent,
-      ...childLooks,
+      ...childLooks(),
     });
     response.json(
       await Promise.all(

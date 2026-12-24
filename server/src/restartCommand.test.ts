@@ -415,6 +415,10 @@ describe("screen helpers", () => {
     expect(looksBusy(screen("default", { above: ["● Reading files", "✻ Pondering… (12s · esc to interrupt)"] }))).toBe(true);
   });
 
+  it("looks busy when a narrow pane cuts the interrupt hint", () => {
+    expect(looksBusy(screen("default", { extraFooter: ["  · esc to i…"] }))).toBe(true);
+  });
+
   it("does not look busy for an idle screen", () => {
     expect(looksBusy(screen("default"))).toBe(false);
   });

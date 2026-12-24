@@ -7,7 +7,7 @@ import { readAgentStateFile, parseAgentStateFile, type AgentStateEntry } from ".
 import { claudeCommands, commandEnded } from "./claudeCommands";
 import { resumable } from "./claudePanels";
 import { canRead, canWrite, type ConversationFlags } from "./conversationFlags";
-import { claudeCanReceive, claudeHasExtras, claudeVersionOf, defaultHistoryDeps } from "./conversationHistory";
+import { claudeCanReceive, claudeHasExtras, claudeVersionOf, defaultHistoryDeps, reportedAgentState } from "./conversationHistory";
 import type { IdentityResolution, LiveIdentity } from "./conversationIdentity";
 import {
   conversationReceipts,
@@ -93,7 +93,7 @@ export interface ConversationSenderDeps {
 const defaultSenderDeps: ConversationSenderDeps = {
   flags: () => defaultHistoryDeps.flags(),
   resolve: (instance) => defaultHistoryDeps.resolve(instance),
-  agentState: (instance) => defaultHistoryDeps.agentState(instance),
+  agentState: (instance) => reportedAgentState(instance),
   readStateFile: (instanceId) => readAgentStateFile(instanceId),
   isReady: (instanceId) => defaultHistoryDeps.isReady(instanceId),
   isRestarting: (tmuxSession) => isRestartInProgress(tmuxSession),

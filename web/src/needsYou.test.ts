@@ -45,6 +45,12 @@ describe("listNeeds", () => {
     expect(needs.map((need) => [need.instance.id, need.parentName])).toEqual([["drvr1", "drvr"], ["kid", "boss"]]);
   });
 
+  it("says a limit or an error instead of a question", () => {
+    const entry = { state: "idle", updatedAt: "x", needSince: "2026-11-02T10:00:00Z" } as const;
+    const needs = listNeeds({ busy: { ...entry, childState: "limited" }, solo: { ...entry, childState: "error" } }, INSTANCES);
+    expect(needs.map((need) => need.state)).toEqual(["limited", "error"]);
+  });
+
   it("breaks a tie by id", () => {
     const since = "2026-11-02T10:00:00Z";
     const tied: AgentStatesResponse = {

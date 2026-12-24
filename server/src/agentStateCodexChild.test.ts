@@ -111,11 +111,12 @@ describe("Codex child states", () => {
 
   it("is never read off the screen when the session is not a child", async () => {
     let asked = false;
-    await resolveAgentStates([{ ...kid, parentId: undefined }], {
+    const result = await resolveAgentStates([{ ...kid, parentId: undefined }], {
       readState: async () => null,
       findAgent: async () => running,
       readRawScreen: async () => ((asked = true), INPUT),
     });
     expect(asked).toBe(false);
+    expect(result[kid.id]?.childState).toBeUndefined();
   });
 });

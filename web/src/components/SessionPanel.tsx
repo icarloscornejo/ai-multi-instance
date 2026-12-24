@@ -173,7 +173,7 @@ export function SessionPanel(props: SessionPanelProps) {
       <>
         <h2 className="text-[16px] font-[650] tracking-[-.02em] text-txt-primary">Instance details</h2>
         <Section title="Session">
-          {status !== undefined && <StatusLabel kind={status} instanceId={child.id} showDot />}
+          {status !== undefined && <StatusLabel kind={status} instanceId={child.id} />}
           <MetricRow label="Provider" value={PROVIDER_LABELS[provider]} />
           {model !== null && <MetricRow label="Model" value={model} />}
           <MetricRow label="Uptime" value={`${minutesSince(child.createdAt)}m`} />
@@ -277,7 +277,7 @@ export function SessionPanel(props: SessionPanelProps) {
             {parentName !== undefined && ` · ${parentName}`}
           </div>
           <div className="mt-[7px] flex flex-wrap items-center gap-[10px] text-[12px] text-txt-secondary">
-            {status === undefined ? <span>No status</span> : <StatusLabel kind={status} instanceId={child.id} showDot />}
+            {status === undefined ? <span>No status</span> : <StatusLabel kind={status} instanceId={child.id} />}
             <span className="mt-[6px]">
               {PROVIDER_LABELS[provider]}
               {cost !== null && ` · ${cost}`}

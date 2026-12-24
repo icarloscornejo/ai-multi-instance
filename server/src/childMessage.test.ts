@@ -36,6 +36,7 @@ vi.mock("./agentState", async (importOriginal) => ({
   resolveAgentStates: vi.fn(async (instances: InstanceRecord[]) => ({ [instances[0].id]: { ...world.agent } })),
 }));
 
+import { probePaneAgent, resolveAgentStates } from "./agentState";
 import { hasUnsubmittedPaste, isPaneInMode, lastClientInput, lastPasteAt, pasteToSession, submitPaste } from "./tmux";
 import {
   _resetChildMessageDeliveryForTests,
@@ -95,6 +96,19 @@ afterEach(async () => {
 });
 
 describe("queued child messages", () => {
+  it("pastes nothing into the pane of a child whose agent left, even with an empty box still on screen", async () => {
+    const actual = await vi.importActual<typeof import("./agentState")>("./agentState");
+    vi.mocked(resolveAgentStates).mockImplementation(actual.resolveAgentStates);
+    idleSince("2026-01-02T09:00:00Z");
+    vi.mocked(probePaneAgent).mockResolvedValue({ kind: "none" });
+
+    await enqueueChildMessage(child, parent, PRIVATE_TEXT);
+    await deliverQueuedMessages();
+
+    expect(pasted()).toEqual([]);
+    vi.mocked(resolveAgentStates).mockImplementation(async (instances) => ({ [instances[0].id]: { ...world.agent } }) as never);
+  });
+
   it("waits while the child works, however long, and delivers when it is idle", async () => {
     await enqueueChildMessage(child, parent, PRIVATE_TEXT);
     await deliverQueuedMessages();

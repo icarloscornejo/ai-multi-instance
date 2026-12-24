@@ -1,3 +1,4 @@
+import { inputRows } from "./restartCommand";
 import { capturePane, getOriginalPaneId } from "./tmux";
 import type { InstanceRecord } from "./types";
 
@@ -5,14 +6,25 @@ import type { InstanceRecord } from "./types";
 export const BACKGROUND_FOOTERS: readonly RegExp[] = [
   /·\s*\d+ (?:shells?|monitors?)\b/,
   /\b\d+ background (?:tasks?|shells?)\b/,
+  // A background subagent leaves only this; "↓ to resume subagent" means none is running.
+  /↓ to manage\b/,
 ];
 
-// Only the footer and the border above it, so conversation text quoting a footer does not count:
-// the input box takes the lines right over these.
+// Only the footer, so conversation text quoting it does not count. Under an input box it ends at the
+// first blank line: an agent panel can follow, whose rows hold free text. With no box, the footer
+// and the border above it.
 const FOOTER_LINES = 3;
 
 export function hasBackgroundFooter(paneText: string): boolean {
-  const footer: string[] = paneText.split("\n").filter((line) => line.trim() !== "").slice(-FOOTER_LINES);
+  const lines: string[] = paneText.split("\n");
+  const box = inputRows(paneText);
+  let footer: string[];
+  if (box === null) footer = lines.filter((line) => line.trim() !== "").slice(-FOOTER_LINES);
+  else {
+    const under: string[] = lines.slice(box.to + 1);
+    const blank: number = under.findIndex((line) => line.trim() === "");
+    footer = blank < 0 ? under : under.slice(0, blank);
+  }
   return footer.some((line) => BACKGROUND_FOOTERS.some((pattern) => pattern.test(line)));
 }
 

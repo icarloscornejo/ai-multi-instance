@@ -46,8 +46,8 @@ for (const viewport of PHONE_VIEWPORTS) {
       await openPhoneApp(page, viewport);
       await page.goto("/");
       await waitForCardData(page);
-      const cards = page.locator("button", { hasText: "Working" }).or(page.locator("button", { hasText: "Waiting" }));
-      const firstCard = page.locator("button", { hasText: "Waiting" });
+      const cards = page.locator("button", { hasText: "Working" }).or(page.locator("button", { hasText: "Your turn" }));
+      const firstCard = page.locator("button", { hasText: "Your turn" });
       for (const card of await cards.all()) {
         expect((await sizeOf(card)).height).toBeGreaterThanOrEqual(74);
       }
@@ -114,7 +114,7 @@ for (const viewport of PHONE_VIEWPORTS) {
 }
 
 async function openMobileTerminalOnly(page: Page, stub: SocketStub): Promise<void> {
-  await expect(page.getByText("Waiting")).toBeVisible();
+  await expect(page.getByText("Your turn")).toBeVisible();
   await page.getByText(MOBILE_TERMINAL_TARGET, { exact: true }).click();
   await expect(page.getByTitle("Back")).toBeVisible();
   await expect.poll(() => stub.readyIds.has(INSTANCES[1].id)).toBe(true);

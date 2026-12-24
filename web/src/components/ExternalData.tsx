@@ -265,7 +265,7 @@ export function SessionContext({ instanceId, data, unreachable, state, need }: S
       {need !== null ? (
         <div className="flex flex-col gap-[10px] border-b border-line bg-panel px-[20px] py-[14px] max-[767px]:px-[14px] max-[767px]:py-[12px]">
           <div className="flex items-center gap-[10px]">
-            <StatusLabel kind={need.status} showDot />
+            <StatusLabel kind={need.status} />
             {need.minutes !== null && (
               <span className="text-[12px] text-txt-secondary">
                 {need.minutes}m {need.status === "stalled" ? "idle" : "waiting"}

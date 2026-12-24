@@ -13,9 +13,9 @@ import {
   type ResultKind,
 } from "../history";
 import type { Instance } from "../types";
-import { errorTextClassName, inputClassName, statusTone } from "../ui";
+import { errorTextClassName, inputClassName } from "../ui";
 import { Modal } from "./Modal";
-import { Button } from "./primitives";
+import { Button, StatusLabel } from "./primitives";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 // The server's own default (server/src/history.ts), shown when no orchestrator says otherwise.
@@ -97,17 +97,6 @@ function ConfirmDelete({ target, parent, onDeleted, onClose }: { target: History
   );
 }
 
-function ResultStatus({ kind }: { kind: ResultKind }) {
-  const strong: boolean = kind === "completed" || kind === "failed";
-  return (
-    <span
-      className={`inline-flex items-center gap-[6px] whitespace-nowrap text-[11px] leading-[normal] ${strong ? `font-[750] ${statusTone(kind as "completed" | "failed")}` : "font-[650] text-txt-secondary"}`}
-    >
-      <span aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
-      {RESULT_LABELS[kind]}
-    </span>
-  );
-}
 
 function Row({ record, onOpen }: { record: HistoryRecord; onOpen: () => void }) {
   const repo: string = repoName(record.repo);
@@ -125,7 +114,7 @@ function Row({ record, onOpen }: { record: HistoryRecord; onOpen: () => void }) 
           </span>
         </span>
         <span className="flex max-[768px]:justify-self-end">
-          <ResultStatus kind={resultKind(record)} />
+          <StatusLabel kind={resultKind(record)} />
         </span>
         <span className="text-[11px] text-txt-secondary [overflow-wrap:anywhere] max-[768px]:hidden">{record.result?.text || "Closed"}</span>
         <span className="text-[11px] text-txt-secondary [overflow-wrap:anywhere]">
@@ -159,7 +148,7 @@ function RecordModal({ record, onDelete, onClose }: { record: HistoryRecord; onD
     <Modal title={recordKey(record)} onClose={onClose}>
      <div className="contents leading-[normal]">
       <div className="flex items-center gap-[10px]">
-        <ResultStatus kind={resultKind(record)} />
+        <StatusLabel kind={resultKind(record)} />
         <span className="text-[12px] text-txt-secondary">Read-only record</span>
       </div>
       <p className="text-[13px] text-txt-primary [overflow-wrap:anywhere]">{record.label}</p>

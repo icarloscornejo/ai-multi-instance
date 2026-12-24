@@ -15,7 +15,7 @@ import {
   upstreamFor,
 } from "../liveStatusFormatting";
 import type { AgentState, Instance, LiveStatus, PrEventsResponse, UpdateInstancePayload } from "../types";
-import type { StatusKind } from "../ui";
+import type { StatusKind } from "../agentState";
 import { ExternalData } from "./ExternalData";
 import { useSessionData } from "../hooks/useSessionData";
 import { prEventsHeading } from "../prEvents";
@@ -255,7 +255,7 @@ export function InspectorContent({
       <Section title="Session">
         {statusKind !== null && (
           <div className="flex">
-            <StatusLabel kind={statusKind} instanceId={instance.id} showDot />
+            <StatusLabel kind={statusKind} instanceId={instance.id} />
           </div>
         )}
         <MetricRow label="Provider" value={PROVIDER_LABELS[instance.provider]} />

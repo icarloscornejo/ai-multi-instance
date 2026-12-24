@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { parseAgentStateFile, resolveAgentStates, type AgentState } from "./agentState";
+import { parseAgentStateFile, resolveAgentStates, type AgentState, type AgentStateDeps } from "./agentState";
+import { hasBackgroundFooter } from "./paneBackground";
 import type { PaneAgent } from "./paneAgent";
 import type { InstanceRecord } from "./types";
 import { eachRow, eachRowAsync } from "../../test-support/eachRow";
@@ -229,7 +231,10 @@ describe("child states", () => {
     minutes?: number;
   }
 
+  let scenes = 0;
   async function childEntry({ file = {}, background = false, delivered = false, minutes = 1 }: Scene = {}) {
+    // A new child each time: MI remembers when a footer last showed work.
+    const child: InstanceRecord = instance(`child${(scenes += 1)}`, { parentId: "boss0000" });
     const result = await resolveAgentStates(
       [boss, child],
       {
@@ -406,5 +411,172 @@ describe("waiting requests", () => {
     });
     expect(result.aaaa1111.state).toBe("waiting");
     expect(result.aaaa1111.wait).toBeUndefined();
+  });
+});
+
+const screenFixture = (name: string): string => readFileSync(new URL(`./fixtures/screens/claude-${name}.txt`, import.meta.url), "utf8");
+const START_MS: number = Date.parse("2026-11-02T10:00:00Z");
+const solo: InstanceRecord = instance("solo0000");
+const orchestrating: InstanceRecord = instance("boss0000", { orchestrator: { config: { idleThresholdMinutes: 10, historyRetentionDays: 7 } } });
+const kid: InstanceRecord = instance("child111", { parentId: "boss0000" });
+const NO_AGENT: PaneAgent = { kind: "none" };
+
+let looks = 0;
+// One instance per case: the screen rules keep a record per instance.
+async function session(
+  file: Record<string, unknown> | null,
+  deps: Partial<AgentStateDeps> & { screen?: string; agent?: PaneAgent } = {},
+  secondsLater = 60,
+  target: InstanceRecord = { ...solo, id: `look${(looks += 1)}` }
+) {
+  const { screen, agent, ...rest } = deps;
+  const result = await resolveAgentStates(
+    target.parentId === undefined ? [target] : [orchestrating, target],
+    {
+      readState: async (id) => (file !== null && id === target.id ? stateFile({ state: "working", since: "2026-11-02T10:00:00Z", ...file }) : null),
+      findAgent: async () => agent ?? agentOf(4242),
+      ...(screen !== undefined && { readScreen: async () => screen, readPaneBackground: async () => hasBackgroundFooter(screen) }),
+      ...rest,
+    },
+    START_MS + secondsLater * 1000
+  );
+  return result[target.id];
+}
+
+describe("sessions with no parent", () => {
+  it.each([["a normal instance", solo], ["an orchestrator", orchestrating]])("shows background work on %s until it ends", async (_name, target) => {
+    expect(await session({ state: "idle", background: ["b1"] }, {}, 60, target)).toMatchObject({ state: "idle", childState: "background" });
+    expect(await session({ state: "idle" }, {}, 60, target)).not.toHaveProperty("childState");
+  });
+
+  it.each([
+    ["rate_limit", "limited"],
+    ["server_error", "error"],
+  ])("shows a turn that died on %s", async (type, childState) => {
+    expect(await session({ state: "idle", failure: { type } })).toMatchObject({ childState, needSince: "2026-11-02T10:00:00Z" });
+  });
+
+  it("shows a dialog no hook reported", async () => {
+    const dialog = " Accessing workspace:\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel";
+    expect(await session({ state: "idle" }, { screen: dialog })).toMatchObject({ childState: "blocked_by_dialog", needSince: "2026-11-02T10:00:00Z", standalone: true });
+  });
+
+  it.each(["codex", "gemini"] as const)("adds nothing to a %s session and never reads its raw screen", async (provider) => {
+    const readRawScreen = vi.fn(async () => "■ usage limit");
+    const entry = await session(
+      { state: "idle" },
+      { agent: { ...agentOf(4242), provider } as PaneAgent, readRawScreen, readCodexSnapshot: async () => null }
+    );
+    if (provider === "gemini") expect(entry).toEqual({ state: "idle", updatedAt: "2026-11-02T10:00:00Z" });
+    expect(readRawScreen).not.toHaveBeenCalled();
+  });
+});
+
+describe("a turn stopped with Escape", () => {
+  const seesStop = true;
+
+  it("is idle at the first look under the Interrupted line, dropping the hook's stale list", async () => {
+    expect(await session({}, { screen: screenFixture("escaped-tool"), seesStop })).toMatchObject({ state: "idle" });
+    expect(await session({ background: ["a1"] }, { screen: screenFixture("escaped-tool"), seesStop })).not.toHaveProperty("childState");
+  });
+
+  it.each([" · 1 shell", " · ↓ to manage"])("still shows the work the footer proves (%s)", async (footer) => {
+    const screen = screenFixture("escaped-tool").replace(" · ↓ to resume subagent", footer);
+    expect(await session({ background: ["a1"] }, { screen, seesStop })).toMatchObject({ state: "idle", childState: "background" });
+  });
+
+  it("is idle after 10 seconds of a still box with no hint, and stays stopped while a draft grows", async () => {
+    const target = { ...solo, id: "still000" };
+    let screen = screenFixture("escaped-no-output");
+    const look = (seconds: number) => session({}, { screen, seesStop }, seconds, target);
+    expect(await look(60)).toMatchObject({ state: "working" });
+    screen = screenFixture("escaped-no-output-later");
+    expect(await look(70)).toMatchObject({ state: "idle" });
+    screen = screen.replace("❯ Think", "one more line\n❯ Think");
+    expect(await look(80)).toMatchObject({ state: "idle" });
+  });
+
+  it.each([
+    ["the hint shows", screenFixture("running")],
+    ["the hint is cut by a narrow pane", screenFixture("running").replace("esc to interrupt · ← for agents", "esc to i…")],
+    ["the screen cannot be read", ""],
+  ])("stays working while %s", async (_name, screen) => {
+    const target = { ...solo, id: `busy-${_name}` };
+    for (const seconds of [60, 75]) expect(await session({}, { screen, seesStop }, seconds, target)).toMatchObject({ state: "working" });
+  });
+
+  it("stays working while the rows above the box move, or under 2 seconds after an event", async () => {
+    const target = { ...solo, id: "moving00" };
+    const screen = screenFixture("escaped-no-output");
+    await session({}, { screen, seesStop }, 60, target);
+    expect(await session({}, { screen: screen.replace("/work/probe", "/work/other"), seesStop }, 75, target)).toMatchObject({ state: "working" });
+    expect(await session({}, { screen: screenFixture("escaped-tool"), seesStop }, 1)).toMatchObject({ state: "working" });
+  });
+
+  it("does not stall a child stopped after a long turn", async () => {
+    expect(await session({}, { screen: screenFixture("escaped-tool"), seesStop }, 3600, { ...kid, id: "longturn" })).toMatchObject({ childState: "idle" });
+  });
+
+  it("ends a wait under the Interrupted line only for a caller that sees the stop", async () => {
+    const screen = screenFixture("escaped-tool").replace(" · ↓ to resume subagent", " · 1 shell");
+    const file = { state: "waiting" };
+    expect(await session(file, { screen, seesStop })).toMatchObject({ state: "idle", childState: "background" });
+    expect(await session(file, { screen })).toMatchObject({ state: "waiting", wait: "possible" });
+    expect(await session({}, { screen: screenFixture("escaped-tool") })).toMatchObject({ state: "working" });
+  });
+
+  it("reads a waiting file over a running turn as working on a narrow pane", async () => {
+    const screen = screenFixture("running").replace("esc to interrupt · ← for agents", "esc to i…");
+    expect(await session({ state: "waiting" }, { screen })).toMatchObject({ state: "working" });
+  });
+});
+
+describe("delivered, stalled and offline", () => {
+  const delivery = { key: "MI-1", sha: "abc1234", deliveredAt: "2026-11-02T09:59:00.000Z" };
+
+  it("keeps Delivered through the turn of a notice, and drops it on a person's turn", async () => {
+    const promptedAt = START_MS - 60_000;
+    const readDelivery = vi.fn(async () => delivery);
+    const notice = { turnStartedAt: "2026-11-02T10:00:00Z", promptedAt };
+    expect(await session({ delivery }, {}, 60, kid)).toMatchObject({ state: "working", childState: "delivered" });
+    expect(await session(notice, { readDelivery }, 60, kid)).toMatchObject({ childState: "delivered" });
+    expect(readDelivery).toHaveBeenCalledWith(expect.anything(), promptedAt);
+    readDelivery.mockClear();
+    expect(await session({ turnStartedAt: "2026-11-02T10:00:00Z", promptedAt: START_MS }, { readDelivery }, 60, kid)).toMatchObject({ childState: "working" });
+    expect(readDelivery).not.toHaveBeenCalled();
+  });
+
+  it("counts the stall from when the footer was last seen", async () => {
+    const target = { ...kid, id: "footer00" };
+    let footer = true;
+    const look = (minutes: number) => session({ state: "idle" }, { readPaneBackground: async () => footer }, minutes * 60, target);
+    expect(await look(60)).toMatchObject({ childState: "background" });
+    footer = false;
+    expect(await look(61)).toMatchObject({ childState: "idle" });
+    expect(await look(71)).toMatchObject({ childState: "stalled", needSince: "2026-11-02T11:10:00.000Z" });
+  });
+
+  const present = async () => "present" as const;
+  const absent = async () => "absent" as const;
+
+  it.each([
+    ["ended by SessionEnd", { state: "ended", endReason: "logout" }, "logout"],
+    ["killed with no SessionEnd", { state: "idle" }, "other"],
+  ])("shows a session %s as ended, only to a caller that asks", async (_name, file, endReason) => {
+    for (const target of [solo, { ...kid, id: "gone0000" }]) {
+      expect(await session(file, { agent: NO_AGENT, sessionPresence: present }, 60, target)).toMatchObject({ childState: "ended", endReason });
+    }
+    expect(await session(file, { agent: NO_AGENT })).toBeUndefined();
+  });
+
+  it("counts a probe that failed as ended only when the tmux session is gone", async () => {
+    const agent: PaneAgent = { kind: "unknown" };
+    expect(await session({ state: "idle" }, { agent, sessionPresence: absent })).toMatchObject({ childState: "ended" });
+    expect(await session({ state: "idle" }, { agent, sessionPresence: present })).toBeUndefined();
+  });
+
+  it("says nothing of a session that never wrote a valid file", async () => {
+    expect(await session(null, { agent: NO_AGENT, sessionPresence: present })).toBeUndefined();
+    expect(await session({ state: "bogus" }, { agent: NO_AGENT, sessionPresence: present })).toBeUndefined();
   });
 });

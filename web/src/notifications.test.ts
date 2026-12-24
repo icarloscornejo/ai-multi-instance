@@ -49,6 +49,7 @@ const need = (id: string, kind: Need["kind"], since: string): Need => ({
   instance: { id, label: `label-${id}` } as Instance,
   parent: undefined,
   kind,
+  state: kind,
   since,
 });
 

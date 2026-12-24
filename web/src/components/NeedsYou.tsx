@@ -61,8 +61,8 @@ function ChevronIcon() {
 
 // A possible wait keeps the color of waiting, broken: it is not confirmed.
 const BARS: Record<Need["kind"], string> = {
-  waiting: "bg-status-warn",
-  possible: "border-l-[3px] border-dashed border-status-warn",
+  waiting: "bg-diff-removed",
+  possible: "border-l-[3px] border-dashed border-diff-removed",
   stalled: "bg-diff-removed",
 };
 
@@ -81,7 +81,7 @@ function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) =>
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-[9px]">
           <strong className="text-txt-bright">{instance.tag?.label ?? instance.label}</strong>
-          <StatusLabel kind={kind} showDot />
+          <StatusLabel kind={need.state} />
           <span className="text-[12px] text-txt-secondary">{parent?.label ?? parentName ?? "Standalone"}</span>
         </div>
         {reason !== "" && <p className="mt-[5px] leading-[1.45] text-txt-primary [overflow-wrap:anywhere]">{reason}</p>}
@@ -138,7 +138,7 @@ export function NeedsYou({ needs, onOpen, onClose }: { needs: Need[]; onOpen: (i
         </div>
         <div>
           <h3 className="mb-[11px] text-[16px] font-[650] tracking-[-.02em] text-txt-bright">
-            Waiting and stalled <span className="text-[11px] tabular-nums text-txt-secondary">{needs.length}</span>
+            Your turn and stalled <span className="text-[11px] tabular-nums text-txt-secondary">{needs.length}</span>
           </h3>
           {needs.length === 0 ? (
             <p className="rounded-[13px] border border-dashed border-line2 p-[35px_18px] text-center leading-[1.6] text-txt-secondary">

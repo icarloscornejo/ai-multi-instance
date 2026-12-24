@@ -74,8 +74,8 @@ describe("InstanceRail shell", () => {
 
   it("writes the state as a word in sentence case", () => {
     const markup: string = renderRail();
-    // The word follows the state dot.
-    const stateSpan: string = /<span class="[^"]*"><span data-dot="[^>]*><\/span>Waiting<\/span>/.exec(markup)?.[0] ?? "";
+    // The word follows the state icon.
+    const stateSpan: string = /<span class="[^"]*"><svg [^>]*><path [^>]*><\/path><\/svg>Your turn<\/span>/.exec(markup)?.[0] ?? "";
     expect(stateSpan).not.toBe("");
     expect(stateSpan).not.toContain("uppercase");
   });
@@ -115,14 +115,13 @@ describe("InstanceRail orchestrator groups", () => {
     expect(markup).toContain('title="3 child sessions"');
   });
 
-  it("lists waiting children first, by tag or label, with a state word and a dot", () => {
+  it("lists waiting children first, by tag or label, with a state word and an icon", () => {
     const markup: string = renderRail([orchestrator, ...children], { "idle-child": "idle", "waiting-child": "waiting" });
     expect(markup.indexOf(">waiting-child<")).toBeLessThan(markup.indexOf(">MI-19<"));
     expect(markup.indexOf(">MI-19<")).toBeLessThan(markup.indexOf(">silent-child<"));
     expect(markup).toContain("h-[32px]");
-    expect(markup).toContain("data-dot");
     expect(markup).toContain(">Idle<");
-    expect(markup).toContain("></span>Waiting</span>");
+    expect(markup).toContain("</svg>Your turn</span>");
     expect(markup).toContain("Unknown");
     expect(markup).toContain('title="MI-19 · idle-child (double-click to rename)"');
   });

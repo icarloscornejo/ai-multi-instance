@@ -245,6 +245,8 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
 
   async function checkStatus(watcher: Watcher, instance: InstanceRecord): Promise<void> {
     const entry: AgentStateEntry | undefined = await deps.agentState(instance).catch(() => undefined);
+    // Claude's own stream reports its hook: a probe that failed adds nothing to it.
+    if (entry === undefined && watcher.provider === "claude") return;
     const status: ConversationStatus = entry === undefined ? "unknown" : STATUS[entry.state];
     if (watcher.status !== undefined && status !== watcher.status && !watcher.closed) {
       publish(watcher, {
@@ -303,7 +305,7 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
       // Whoever got a snapshot before this gets another: nothing between the two is lost.
       if (watcher.primed) reset(watcher);
     }
-    // Claude's stream already reports what its hook says.
+    // Claude's stream already reports what its hook says; turn() adds what only the screen shows.
     if (resolution.status === "resolved" && resolution.identity.provider !== "claude") await checkStatus(watcher, instance);
   }
 
@@ -328,6 +330,7 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     for (const event of read.events) {
       // A transcript may be old: only its interruption is sent (as the history does).
       if (event.kind === "status" && event.source === "transcript" && event.value !== "interrupted") continue;
+      if (event.kind === "status" && event.source === "hook") watcher.status = event.value;
       publish(watcher, event);
     }
   }
@@ -376,12 +379,17 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     }
     // Every turn, not only every check: nothing is read or sent once it is off.
     if (await stopIfTurnedOff(watcher)) return;
-    if (watcher.dirty || deps.now() - watcher.checkedAt >= CHECK_MS) {
+    const checking: boolean = watcher.dirty || deps.now() - watcher.checkedAt >= CHECK_MS;
+    if (checking) {
       watcher.dirty = false;
       await check(watcher);
     }
     if (watcher.closed) return;
     await pump(watcher);
+    // A turn stopped with Escape changes nothing in the state file, nor does the next prompt.
+    if (checking && !watcher.closed && watcher.resolved && watcher.provider === "claude" && watcher.instance !== undefined) {
+      await checkStatus(watcher, watcher.instance);
+    }
     // Before the newcomers, who get every receipt with their snapshot.
     if (!watcher.closed) report(watcher);
     if (watcher.joiners.size > 0) await welcome(watcher);

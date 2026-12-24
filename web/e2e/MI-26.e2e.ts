@@ -63,7 +63,7 @@ async function openSettings(page: Page): Promise<void> {
 test("settings: defaults, persistence, and permission only on click with denial explained", async ({ page }) => {
   await openApp(page, "default");
   await openSettings(page);
-  for (const name of ["Waiting", "Stalled", "Failed"]) await expect(page.getByRole("checkbox", { name })).toBeChecked();
+  for (const name of ["Your turn", "Stalled", "Failed"]) await expect(page.getByRole("checkbox", { name })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "Completed" })).not.toBeChecked();
   const asked = (): Promise<number> => page.evaluate(() => (window as unknown as { asked: number }).asked);
   expect(await asked()).toBe(0);

@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { agentStateLabel, agentStateTone, shownState, sortByWaiting } from "./agentState";
+import { shownState, sortByWaiting, STATES, type StatusKind } from "./agentState";
+import { hookWords } from "./hooks/useAgentStates";
 import { eachRow } from "../../test-support/eachRow";
 
 type Item = { id: string };
 const items: Item[] = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+
+describe("hookWords", () => {
+  it("drops a child behind a dialog and keeps a session of its own", () => {
+    const entry = { state: "idle", updatedAt: "x", childState: "blocked_by_dialog" } as const;
+    expect(hookWords({ kid: entry, solo: { ...entry, standalone: true } })).toEqual({ solo: "idle" });
+  });
+});
 
 describe("sortByWaiting", () => {
   it("puts waiting instances first and keeps the stored order inside each group", () => {
@@ -46,28 +54,33 @@ describe("shownState", () => {
   });
 
   it("sorts what the report says needs the person first", () => {
+    const items = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
     const sorted = sortByWaiting(items, { b: "testing", c: "your_turn", d: "orchestrator_silent", e: "unattended", a: "attention" });
     expect(sorted.map((item) => item.id)).toEqual(["a", "c", "d", "e", "b"]);
   });
 });
 
-describe("agentStateLabel and agentStateTone", () => {
-  it("gives <row> a non-empty label and a tone (every row)", () => eachRow(["waiting", "working", "idle"] as const, (state) => {
-    expect(agentStateLabel(state).length).toBeGreaterThan(0);
-    expect(agentStateTone(state)).toBeTruthy();
+describe("the table of states", () => {
+  it("shows <row> with its name and tone (every row)", () => eachRow([
+    ["waiting", "Your turn", "text-diff-removed"],
+    ["limited", "Attention", "text-diff-removed"],
+    ["error", "Attention", "text-diff-removed"],
+    ["working", "Working", "text-status-ok"],
+    ["background", "Working", "text-status-ok"],
+    ["delivered", "Delivered", "text-status-ok"],
+    ["idle", "Idle", "text-txt-secondary"],
+    ["ended", "Offline", "text-txt-secondary"],
+    ["stopped", "Offline", "text-txt-secondary"],
+    ["stalled", "Stalled", "text-diff-removed"],
+    ["orchestrator_turn", "Orchestrator's turn", "text-status-purple"],
+    ["closing", "Closing", "text-status-info"],
+  ] as const, (kind, name, tone) => {
+    expect(STATES[kind as StatusKind]).toMatchObject({ name, tone });
   }));
 
-  it("gives each state a distinct label", () => {
-    const labels = (["waiting", "working", "idle"] as const).map(agentStateLabel);
-    expect(new Set(labels).size).toBe(3);
-  });
-
-  it("marks waiting with a different tone from the other two", () => {
-    expect(agentStateTone("waiting")).not.toBe(agentStateTone("working"));
-    expect(agentStateTone("waiting")).not.toBe(agentStateTone("idle"));
-  });
-
-  it("shows no badge when the state is absent", () => {
-    expect(agentStateLabel(undefined)).toBe("");
+  it("gives every kind a name and an icon", () => {
+    for (const { name, icon, tone } of Object.values(STATES)) {
+      expect(name && icon && tone).toBeTruthy();
+    }
   });
 });

@@ -44,7 +44,7 @@ describe.each(Object.keys(PALETTES) as (keyof typeof PALETTES)[])("%s palette", 
   it("reaches AA for text on every solid surface", () => {
     const block: string = paletteBlock(name);
     const surfaces: string[] = [...["app", "surface", "raised", "raised-2"].map((key) => token(block, key)), TERMINAL[name]];
-    for (const text of ["txt-primary", "txt-bright", "txt-secondary", "txt-body", "diff-added", "diff-removed", "status-warn", "status-info"]) {
+    for (const text of ["txt-primary", "txt-bright", "txt-secondary", "txt-body", "diff-added", "diff-removed", "status-warn", "status-info", "status-ok", "status-purple"]) {
       for (const surface of surfaces) {
         // Status colors never sit on the terminal.
         if (surface === TERMINAL[name] && !text.startsWith("txt")) continue;
@@ -74,7 +74,7 @@ describe("Light and Dark", () => {
 
   it("keeps every state color AA in <row> (every row)", () => eachRow(blocks, (_name, pattern) => {
     const block: string = css.match(pattern)![1];
-    for (const text of ["txt-secondary", "diff-added", "diff-removed", "status-warn", "status-info"]) {
+    for (const text of ["txt-secondary", "diff-added", "diff-removed", "status-warn", "status-info", "status-ok", "status-purple"]) {
       for (const surface of ["app", "surface", "raised", "raised-2"]) {
         // Light's red and green predate this check and never sit on the column panel.
         if (surface === "raised-2" && (text === "diff-added" || text === "diff-removed")) continue;

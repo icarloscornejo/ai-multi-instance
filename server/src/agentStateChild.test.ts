@@ -60,6 +60,15 @@ describe("child states", () => {
     log.mockRestore();
   });
 
+  it("counts the stall from when the background work was last seen", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const file = stateFile({ since: "2026-11-02T09:58:00Z" });
+    await resolve(file, { footer: true, minutesLater: 60 });
+    expect(await resolve(file, { minutesLater: 65 })).toMatchObject({ childState: "idle" });
+    expect(await resolve(file, { minutesLater: 71 })).toMatchObject({ childState: "stalled" });
+    log.mockRestore();
+  });
+
   it("runs the stall timer on a wait the screen says was answered", async () => {
     const answered = stateFile({ state: "waiting" });
     expect(await resolve(answered, { minutesLater: 5 })).toMatchObject({ childState: "idle" });

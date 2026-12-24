@@ -17,7 +17,9 @@ Fuente visual: design/mi-v4.html; workspace aprobado en V3.2. Identidad monocrom
 | soft | rgba(0,0,0,.055) | rgba(255,255,255,.075) |
 | green | #2f7d4a | #65b37a |
 | amber | #926317 | #d0a04b |
-| red | #b33f43 | #de686c |
+| red | #b33f43 | #e06d71 |
+| status-ok | #006b4e | #65b37a |
+| status-purple | #7443ad | #c3a0ec |
 | terminal / terminal-text | #fff / #202124 | #101011 / #ededf0 |
 | terminal-muted | #626268 | #a2a2a8 |
 
@@ -29,7 +31,7 @@ Sin cambios de valores base frente a MI original. Usar text2 para texto secundar
 ## Composición
 - Rail 248 px (antes 228), inspector 286, centro flexible. Barra de sesión en escritorio 48 px (pestañas, nombre con estado centrado, botón Details; lados de igual ancho, nombre largo con elipsis); Workspace, Needs you e History 58 px. Rail rows aprox 37 px, hijas 32 px; lista de sesiones compacta 52 px, tarjetas móviles al menos 74 px. Breakpoint móvil <=767 px, inspector puede ocultarse en escritorio estrecho; acceso alternativo a detalles obligatorio.
 - UI base 13 px, headline 29 px / 26 móvil, sección 16 px, eyebrow 10 px uppercase; usar mono solo datos/terminal. Zoom terminal flotante en desktop; helper keys móvil. Espaciado del workspace 28 px / 14 móvil. Radios botones 9–10, paneles 13, modales según referencia. Sin grandes tarjetas decorativas ni gradientes.
-- Selección neutra por fondo/contraste; estado con texto y dot opcional. Urgencias con borde lateral semántico, cronología y acción. No color azul de marca. Transiciones breves y prefers-reduced-motion.
+- Selección neutra por fondo/contraste; estado siempre con ícono y nombre juntos (tabla única en `web/src/agentState.ts`; Moon haze y Snow country tienen sus propios status-ok y status-purple). Sin conexión con MI, el último estado se ve gris con `?`. Urgencias con borde lateral semántico, cronología y acción. No color azul de marca. Transiciones breves y prefers-reduced-motion.
 
 ## Componentes recomendados (nombres conceptuales, adaptar repo)
 Button/IconButton, Input/Select, StatusLabel, RailItem/Group, AttentionRow, SessionRow/InstanceCard, MetricRow/Meter, SectionHeader, Modal/Drawer, TerminalChrome/HelperKeyBar, RetryScreen, DynamicTabs/ExternalSection, HistoryRecord, JiraQueueRow. Reusar componentes existentes antes de crear nuevos. Mismo renderer terminal y statusline en cualquier sesión. Mobile no duplica lógica. Tabs opcionales no reservan espacio si ausentes. Textos largos wrap/truncate con acceso al texto completo. Usar native buttons, aria labels, estados pressed/selected, foco y retorno, navegación teclado completa; las acciones no deben robar foco al polling.

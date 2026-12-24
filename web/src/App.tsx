@@ -66,7 +66,7 @@ import {
 import { reconcileFetchedInstances, shouldApplyRefresh } from "./instanceSync";
 import { retryDelayMs } from "./retry";
 import { restartNotice, shouldApplyLateNotice, type RestartNotice } from "./restartAction";
-import { AgentEntriesContext, shownState } from "./agentState";
+import { AgentEntriesContext, shownState, StatesStaleContext } from "./agentState";
 import type {
   ChildState,
   CreateInstancePayload,
@@ -235,7 +235,7 @@ export function App() {
 
   // A hidden tab keeps polling only to notify, and never behind the password gate.
   const pollWhileHidden = useCallback((): boolean => !gateOpenRef.current && notificationsActive(), []);
-  const { agentStates, agentEntries, loaded: agentStatesLoaded } = useAgentStates(instancesLoaded, pollWhileHidden);
+  const { agentStates, agentEntries, loaded: agentStatesLoaded, stale: statesStale } = useAgentStates(instancesLoaded, pollWhileHidden);
   const needs: Need[] = listNeeds(agentEntries, instances);
   // The view covering the terminals. On mobile it owns a browser history entry, so Back closes it.
   // Read here to survive a reload.
@@ -1074,6 +1074,7 @@ export function App() {
 
   return (
     <AgentEntriesContext.Provider value={agentEntries}>
+    <StatesStaleContext.Provider value={statesStale}>
     <SendInputContext.Provider value={sendToTerminal}>
     <div
       // index.html asks for viewport-fit=cover, so a notched phone held sideways needs the insets.
@@ -1508,6 +1509,7 @@ export function App() {
       )}
     </div>
     </SendInputContext.Provider>
+    </StatesStaleContext.Provider>
     </AgentEntriesContext.Provider>
   );
 }

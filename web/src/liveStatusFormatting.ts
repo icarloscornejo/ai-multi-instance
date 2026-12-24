@@ -3,7 +3,7 @@
 // layouts. Hoisted here instead of duplicated so a label or a usage-severity threshold only
 // needs to change in one place.
 import type { AgentProvider, BranchUpstream, Instance, LiveStatus, ReviewRequest } from "./types";
-import type { StatusKind } from "./ui";
+import type { StatusKind } from "./agentState";
 
 export const isStopped = (liveStatus: LiveStatus | null): boolean =>
   liveStatus !== null && !liveStatus.unreachable && !liveStatus.available && liveStatus.reason === "no-agent";

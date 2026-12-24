@@ -188,6 +188,12 @@ describe("stopping the running turn", () => {
     expect(outcome(await sender.send(INSTANCE, message()))).toEqual(["failed", "busy"]);
   }));
 
+  it("holds a message after an Escape pressed in Terminal, typing nothing", async () => {
+    const { sender, paste } = setup({ capture: async () => STOPPED });
+    expect(outcome(await sender.send(INSTANCE, { ...message(), queue: true }))).toEqual(["queued", undefined]);
+    expect(paste).not.toHaveBeenCalled();
+  });
+
   it("stays busy once the screen no longer says interrupted", async () => {
     let shown = BUSY;
     let pressed = false;

@@ -1,0 +1,18 @@
+
+❯ Use the Agent tool to start one general-purpose subagent that runs the Bash command: sleep 90
+
+⏺ Agent(Run sleep 90 command)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+⏺ I started the subagent in the background. I'll share its result when it arrives.
+
+✻ Waiting for 1 background agent to finish
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 (Medium) | 42k/1m (4%) | probe
+  ⏸ manual mode on · ↓ to manage
+
+  ⏺ main
+  ◯ general-purpose  Run sleep 90 command                                                         26s · ↓ 26.2k tokens

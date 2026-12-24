@@ -214,11 +214,9 @@ function rowTone(isActive: boolean, kind: ChildState | undefined): string {
   // Opaque tints mixed over the panel, as in the V4. The active row keeps its own fill.
   const fill: string = isActive
     ? "bg-soft"
-    : needsPerson(kind)
-      ?"bg-[color-mix(in_srgb,var(--color-amber)_7%,var(--color-panel))]"
-      : kind === "stalled"
-        ? "bg-[color-mix(in_srgb,var(--color-red)_7%,var(--color-panel))]"
-        : "hover:bg-soft";
+    : needsPerson(kind) || kind === "stalled"
+      ? "bg-[color-mix(in_srgb,var(--color-red)_7%,var(--color-panel))]"
+      : "hover:bg-soft";
   return `${base} ${fill} text-txt-bright`;
 }
 
@@ -379,14 +377,7 @@ function RailStatus({ kind, instanceId, isChild = false }: { kind: ChildState | 
   const size: string = isChild ? "text-[10px] [&>span]:text-[10px]" : "text-[11px]";
   return (
     <span className={`flex shrink-0 ${size}`}>
-      {kind !== undefined ? (
-        <StatusLabel kind={kind} instanceId={instanceId} showDot />
-      ) : (
-        <span className="inline-flex items-center gap-[6px] font-[650] text-txt-secondary">
-          <span data-dot="" aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
-          Unknown
-        </span>
-      )}
+      <StatusLabel kind={kind ?? "unknown"} instanceId={instanceId} />
     </span>
   );
 }

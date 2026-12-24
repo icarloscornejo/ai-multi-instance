@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { agentScreen, type AgentScreen } from "./agentScreen";
@@ -7,7 +8,8 @@ import { snapshotDirectory } from "./liveStatus";
 import { dialogTitle } from "./dialogScreen";
 import { findPaneAgent, type PaneAgent } from "./paneAgent";
 import { hasBackgroundFooter } from "./paneBackground";
-import { claudeScreen, looksBusy } from "./restartCommand";
+import { claudeScreen, conversationTail, looksBusy, showsInterrupted, showsInterruptHint } from "./restartCommand";
+import type { SessionPresence } from "./tmux";
 import type { AgentProvider, InstanceRecord, ReportedChild } from "./types";
 
 export type AgentState = "waiting" | "working" | "idle";
@@ -65,6 +67,8 @@ export interface AgentStateEntry {
   resetsAt?: string | number;
   // Only on blocked_by_dialog: the first line of the dialog.
   dialog?: string;
+  // Only on blocked_by_dialog of a session no orchestrator runs: restart still goes by its hook word.
+  standalone?: true;
   endReason?: string;
   // Only for the browser, while the child's conductor has a fresh report on it.
   reported?: ReportedChild;
@@ -84,6 +88,12 @@ export interface AgentStateDeps {
   // The same with its escapes, asked about Codex children. A dependency of its own, so nobody can
   // pass the plain capture by mistake.
   readRawScreen?: (instance: InstanceRecord) => Promise<string>;
+  // Read a turn stopped with Escape off the screen. Left out by whoever types into the pane, and for
+  // conductors, which look for the stop themselves.
+  seesStop?: boolean;
+  // Only given by what shows states: with it, a session whose agent left reads as ended. Such an
+  // entry says idle, so nobody who types may get one.
+  sessionPresence?: (tmuxSession: string) => Promise<SessionPresence>;
 }
 
 const AGENT_STATES: readonly string[] = ["waiting", "working", "idle"];
@@ -159,7 +169,8 @@ async function judgeClaudeWait(
   instance: InstanceRecord,
   parsed: ParsedAgentStateFile,
   readScreen: (instance: InstanceRecord) => Promise<string>,
-  nowMs: number
+  nowMs: number,
+  seesStop: boolean
 ): Promise<WaitEvidence | "working" | "idle"> {
   const pane: string = await look(instance, () => readScreen(instance), "");
   const screen = claudeScreen(pane);
@@ -167,7 +178,42 @@ async function judgeClaudeWait(
   // A background agent can wait while the main input box is on screen.
   if (parsed.notification === "agent_needs_input" || nowMs - Date.parse(parsed.updatedAt) <= DIALOG_DRAW_MS) return "possible";
   if (looksBusy(pane)) return "working";
+  if (seesStop && showsInterrupted(pane)) return "idle";
   return screen === "input" && !hasBackgroundFooter(pane) ? "idle" : "possible";
+}
+
+// Escape fires no hook. A stopped turn shows the Interrupted line, or, stopped before any output,
+// only an input box where nothing moves.
+const STILL_MS = 10_000;
+// One per instance: the event it judged and a hash of the rows above the box, never the text.
+const stops = new Map<string, { event: string; rows: string; at: number; stopped: boolean }>();
+
+async function stoppedSince(
+  instance: InstanceRecord,
+  parsed: ParsedAgentStateFile,
+  readScreen: (instance: InstanceRecord) => Promise<string>,
+  nowMs: number
+): Promise<number | null> {
+  if (nowMs - Date.parse(parsed.updatedAt) <= DIALOG_DRAW_MS) return null;
+  const pane: string = await look(instance, () => readScreen(instance), "");
+  if (showsInterruptHint(pane)) {
+    stops.delete(instance.id);
+    return null;
+  }
+  const record = stops.get(instance.id);
+  const sameEvent: boolean = record?.event === parsed.updatedAt;
+  if (sameEvent && record?.stopped === true) return record.at;
+  if (claudeScreen(pane) !== "input") return null;
+  // Claude aligns its notices to the right over the box, and they change by themselves.
+  const above: string = conversationTail(pane, 40).filter((line) => !/^ {10}/.test(line)).join("\n");
+  const rows: string = createHash("sha256").update(above).digest("hex");
+  const still: boolean = sameEvent && record?.rows === rows;
+  if (showsInterrupted(pane) || (still && nowMs - (record?.at ?? nowMs) >= STILL_MS)) {
+    stops.set(instance.id, { event: parsed.updatedAt, rows, at: nowMs, stopped: true });
+    return nowMs;
+  }
+  if (!still) stops.set(instance.id, { event: parsed.updatedAt, rows, at: nowMs, stopped: false });
+  return null;
 }
 
 async function lookForDialog(instance: InstanceRecord, deps: AgentStateDeps): Promise<string | null> {
@@ -189,26 +235,45 @@ function screenNeed(screen: AgentScreen, since: string, resetsAt?: number): Part
   return null;
 }
 
-// Idle stretches the footer regex already decided, so each is logged once.
-const footerDecisions = new Set<string>();
+// Idle stretches the footer regex decided, with when it last did: each is logged once, and a stall
+// counts from the end of that work.
+const footerDecisions = new Map<string, number>();
 
 // The hooks' count decides. The footer is asked only when they count nothing: an agent launched
 // before they were registered, or work they do not report.
-async function isBackground(instance: InstanceRecord, parsed: ParsedAgentStateFile, deps: AgentStateDeps): Promise<boolean> {
+async function isBackground(instance: InstanceRecord, parsed: ParsedAgentStateFile, deps: AgentStateDeps, nowMs: number): Promise<boolean> {
   if (parsed.background !== undefined) return true;
   const readFooter = deps.readPaneBackground;
   const found: boolean = await look(instance, readFooter && (() => readFooter(instance)), false);
   const stretch = `${instance.id}:${parsed.since}`;
-  if (found && !footerDecisions.has(stretch)) {
-    footerDecisions.add(stretch);
-    console.log(`[server] child ${instance.id}: background decided by the footer, not by the hooks`);
+  if (found) {
+    if (!footerDecisions.has(stretch)) console.log(`[server] ${instance.id}: background decided by the footer, not by the hooks`);
+    footerDecisions.set(stretch, nowMs);
   }
   return found;
 }
 
-// The one rule behind a child's state: waiting, working, limited or error, blocked_by_dialog,
-// delivered, background, stalled, else idle. Only children have one; they go stalled on their
-// orchestrator's threshold.
+// The hook's marker, else what the child wrote for MI. Counted from the person's or conductor's last
+// prompt: a notice starts a turn too.
+async function findDelivery(
+  instance: InstanceRecord,
+  instances: InstanceRecord[],
+  parsed: ParsedAgentStateFile,
+  deps: AgentStateDeps
+): Promise<Delivery | null> {
+  if (parsed.delivery !== undefined) return parsed.delivery;
+  // In a folder shared with another child, a file says nothing about who wrote it.
+  const sharesFolder: boolean = instances.some(
+    (other) => other.id !== instance.id && other.parentId !== undefined && other.locationPath === instance.locationPath
+  );
+  const readFile = sharesFolder ? undefined : deps.readDelivery;
+  const sinceMs: number = parsed.promptedAt ?? Date.parse(parsed.turnStartedAt ?? instance.createdAt);
+  return look(instance, readFile && (() => readFile(instance, sinceMs)), null);
+}
+
+// The one rule behind a state: waiting, working, limited or error, blocked_by_dialog, delivered,
+// background, stalled, else idle. Delivered and stalled are only for children, which go stalled on
+// their orchestrator's threshold. A session with no parent says nothing when plainly idle or working.
 async function describe(
   instance: InstanceRecord,
   instances: InstanceRecord[],
@@ -229,7 +294,16 @@ async function describe(
     const screen: AgentScreen = await lookAtScreen(instance, deps, provider);
     if (screen.kind === "waiting") return { ...entry, state: "waiting", childState: "waiting", needSince: since };
   }
-  if (config === undefined || parsed.state === "working") return { ...entry, ...asChild("working") };
+  if (parsed.state === "working") {
+    // A turn the harness started (finished background work) does not undo a delivery.
+    const notice: boolean =
+      parsed.delivery !== undefined ||
+      (parsed.promptedAt !== undefined && Date.parse(parsed.turnStartedAt ?? "") > parsed.promptedAt);
+    const kept: Delivery | null = config !== undefined && notice ? await findDelivery(instance, instances, parsed, deps) : null;
+    if (kept !== null) return { ...entry, childState: "delivered", deliveredAt: kept.deliveredAt };
+    return { ...entry, ...asChild("working") };
+  }
+  if (config === undefined && provider !== "claude") return entry;
 
   // Before the screen: a usage limit opens a dialog of its own, and the limit is the news.
   if (parsed.failure !== undefined) {
@@ -238,24 +312,19 @@ async function describe(
     return { ...entry, childState, needSince: since, ...(resetsAt !== undefined && { resetsAt }) };
   }
   const dialog: string | null = provider === "claude" ? await lookForDialog(instance, deps) : null;
-  if (dialog !== null) return { ...entry, childState: "blocked_by_dialog", needSince: since, dialog };
+  if (dialog !== null) return { ...entry, childState: "blocked_by_dialog", needSince: since, dialog, ...(config === undefined && { standalone: true as const }) };
   if (provider === "codex" || provider === "gemini") {
     const need = screenNeed(await lookAtScreen(instance, deps, provider), since, parsed.limitResetsAt);
     if (need !== null) return { ...entry, ...need };
   }
 
-  const turnStartMs: number = Date.parse(parsed.turnStartedAt ?? instance.createdAt);
-  // In a folder shared with another child, a file says nothing about who wrote it.
-  const sharesFolder: boolean = instances.some(
-    (other) => other.id !== instance.id && other.parentId !== undefined && other.locationPath === instance.locationPath
-  );
-  const readFile = sharesFolder ? undefined : deps.readDelivery;
-  const delivery: Delivery | null =
-    parsed.delivery ?? (await look(instance, readFile && (() => readFile(instance, turnStartMs)), null));
+  const delivery: Delivery | null = config === undefined ? null : await findDelivery(instance, instances, parsed, deps);
   if (delivery !== null) return { ...entry, childState: "delivered", deliveredAt: delivery.deliveredAt };
-  if (await isBackground(instance, parsed, deps)) return { ...entry, childState: "background" };
-  // Counted from the start of the idle stretch, time spent in the background included.
-  const crossedMs: number = Date.parse(since) + config.idleThresholdMinutes * 60_000;
+  if (await isBackground(instance, parsed, deps, nowMs)) return { ...entry, childState: "background" };
+  if (config === undefined) return entry;
+  // Counted from the start of the idle stretch, or from when the footer last showed work.
+  const busyUntil: number = footerDecisions.get(`${instance.id}:${parsed.since}`) ?? 0;
+  const crossedMs: number = Math.max(Date.parse(since), busyUntil) + config.idleThresholdMinutes * 60_000;
   if (nowMs <= crossedMs) return { ...entry, childState: "idle" };
   return { ...entry, childState: "stalled", stalled: true, needSince: new Date(crossedMs).toISOString() };
 }
@@ -294,8 +363,8 @@ async function describeUnreported(
   const entry: AgentStateEntry = { state: "idle", updatedAt: new Date(nowMs).toISOString(), childState: "unknown" };
   if (agent.kind === "unknown") return { ...entry, agent: "unknown" };
   if (agent.kind === "none") {
-    // agy has no ending hook: a state file of its own says it ran, and now it is gone.
-    const ran: boolean = ranCodex || (instance.provider === "gemini" && raw !== null);
+    // Killed, or an agent with no ending hook: a state of its own says it ran, and now it is gone.
+    const ran: boolean = ranCodex || (raw !== null && parseAgentStateFile(raw) !== null);
     const ended = (raw === null ? null : parseEndedStateFile(raw)) ?? (ran ? { reason: "other" } : null);
     return { ...entry, agent: "none", ...(ended !== null && { childState: "ended" as const, endReason: ended.reason }) };
   }
@@ -325,8 +394,13 @@ export async function resolveAgentStates(
       const claude: ParsedAgentStateFile | null = raw === null ? null : parseAgentStateFile(raw);
       const codex: CodexSnapshot | null = (await deps.readCodexSnapshot?.(instance.id)) ?? null;
       const isChild: boolean = instances.some((other) => other.id === instance.parentId && other.orchestrator !== undefined);
-      if (claude === null && codex === null && !isChild) return;
-      const agent: PaneAgent = await deps.findAgent(instance);
+      const presence = deps.sessionPresence;
+      const wrote: boolean =
+        claude !== null || codex !== null || (presence !== undefined && raw !== null && parseEndedStateFile(raw) !== null);
+      if (!wrote && !isChild) return;
+      let agent: PaneAgent = await deps.findAgent(instance);
+      // With no tmux session the probe cannot tell; tmux itself can.
+      if (agent.kind === "unknown" && wrote && presence && (await presence(instance.tmuxSession)) === "absent") agent = { kind: "none" };
       let parsed: ParsedAgentStateFile | null = null;
       // agy writes the same state file as Claude's hook.
       if (agent.kind === "agent" && (agent.provider === "claude" || agent.provider === "gemini")) parsed = claude;
@@ -334,7 +408,9 @@ export async function resolveAgentStates(
         parsed = await readCodexState(codex, agent.startedAtMs, nowMs);
       }
       if (agent.kind !== "agent" || parsed === null || agent.paneJobPid !== parsed.paneJobPid) {
-        if (isChild) resolved[instance.id] = await describeUnreported(instance, raw, agent, deps, nowMs, codex !== null);
+        if (isChild || (presence !== undefined && wrote && agent.kind === "none")) {
+          resolved[instance.id] = await describeUnreported(instance, raw, agent, deps, nowMs, codex !== null);
+        }
         return;
       }
       let wait: WaitEvidence | undefined;
@@ -342,10 +418,14 @@ export async function resolveAgentStates(
       // confirmations: evidence enough, never judged by Claude's screen rules.
       if (parsed.state === "waiting" && (agent.provider === "codex" || agent.provider === "gemini")) wait = "pending";
       else if (parsed.state === "waiting" && deps.readScreen !== undefined) {
-        const judged = await judgeClaudeWait(instance, parsed, deps.readScreen, nowMs);
+        const judged = await judgeClaudeWait(instance, parsed, deps.readScreen, nowMs, deps.seesStop === true);
         if (judged === "pending" || judged === "possible") wait = judged;
         // Answered. What follows counts from the question, so a child left there still goes stalled.
-        else parsed = { ...parsed, state: judged, since: parsed.updatedAt };
+        // Stopped there, the hook's list of work is healed by a Stop that never came: ask the footer.
+        else parsed = { ...parsed, state: judged, since: parsed.updatedAt, ...(judged === "idle" && deps.seesStop && { background: undefined }) };
+      } else if (parsed.state === "working" && agent.provider === "claude" && deps.seesStop && deps.readScreen !== undefined) {
+        const stoppedAt: number | null = await stoppedSince(instance, parsed, deps.readScreen, nowMs);
+        if (stoppedAt !== null) parsed = { ...parsed, state: "idle", since: new Date(stoppedAt).toISOString(), background: undefined };
       }
       resolved[instance.id] = {
         ...(await describe(instance, instances, parsed, deps, nowMs, agent.provider)),

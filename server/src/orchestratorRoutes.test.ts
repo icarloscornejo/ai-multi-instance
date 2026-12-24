@@ -747,6 +747,12 @@ describe("child sessions", () => {
       expect(JSON.stringify(children)).not.toContain("tokenHash");
     });
 
+    it("never judges an Escape off the screen for the children list a conductor polls", async () => {
+      stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
+      await fetch(`${baseUrl}/orchestrator/children`, { headers: { authorization: "Bearer secret" } });
+      expect(vi.mocked(resolveAgentStates).mock.calls[0][1].seesStop).toBeUndefined();
+    });
+
     it("reports the child state with the delivery time, resolved with the orchestrator in the list", async () => {
       stateHolder.current = baseState([boss(), kid("kid00001", "orch0001")]);
       const deliveredAt = "2026-01-01T00:00:00.000Z";

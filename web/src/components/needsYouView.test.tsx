@@ -9,6 +9,7 @@ const need = (kind: Need["kind"], parent?: Instance): Need => ({
   instance: { id: kind, label: `${kind}-one` } as Instance,
   parent,
   kind,
+  state: kind,
   since: new Date().toISOString(),
 });
 const withQuestion: SessionData = { snapshot: { question: { text: "Keep the format?" } }, stale: false };
@@ -31,7 +32,7 @@ describe("NeedsYou", () => {
   it("shows the V4 headline, section header and empty state", () => {
     const markup: string = renderToStaticMarkup(<NeedsYou needs={[]} onOpen={noop} onClose={noop} />);
     expect(markup).toContain("Workspace / Inbox");
-    expect(markup).toContain("Waiting and stalled");
+    expect(markup).toContain("Your turn and stalled");
     expect(markup).toContain("You’re all caught up. No sessions need attention.");
   });
 
@@ -44,9 +45,9 @@ describe("NeedsYou", () => {
 
   it("shows a possible wait differently from a verified one", () => {
     const row = (kind: Need["kind"]): string => renderToStaticMarkup(<NeedList needs={[need(kind)]} onOpen={noop} />);
-    expect(row("possible")).toContain("Possible wait");
+    expect(row("possible")).toContain("possibly waiting");
     expect(row("possible")).toContain("Inspect");
-    expect(row("waiting")).not.toContain("Possible wait");
+    expect(row("waiting")).not.toContain("possibly waiting");
     expect(row("waiting")).toContain("Respond");
   });
 });

@@ -68,7 +68,7 @@ describe("InstanceRail V4", () => {
   });
 
   it.each([
-    ["background", "Background"],
+    ["background", "Working"],
     ["delivered", "Delivered"],
   ] as const)("shows a %s child by that name", (state, name) => {
     expect(render({ agentStates: { "c-1": state } })).toContain(`>${name}<`);

@@ -1,15 +1,13 @@
 // Shared UI primitives for MI 2.0 (V4). Thin wrappers over the class strings in ../ui so the
 // look has one source. No screen adopts them yet.
 import { useContext, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
-import { AgentEntriesContext } from "../agentState";
+import { AgentEntriesContext, STATES, StatesStaleContext, type StatusKind } from "../agentState";
 import {
   btnDanger,
   btnGhost,
   btnPrimary,
   btnSecondary,
   iconBtnClassName,
-  statusTone,
-  type StatusKind,
 } from "../ui";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -39,20 +37,48 @@ export function IconButton({
   return <button type={type} aria-label={label} title={label} className={`${iconBtnClassName} ${className}`.trim()} {...rest} />;
 }
 
-// Word plus optional dot, colored by statusTone.
-export function StatusLabel({ kind, showDot = false, instanceId }: { kind: StatusKind; showDot?: boolean; instanceId?: string }): ReactElement {
-  const boss: string | undefined = useContext(AgentEntriesContext)[instanceId ?? ""]?.reported?.orchestrator;
-  let word: string = kind === "possible" ? "Possible wait" : kind.charAt(0).toUpperCase() + kind.slice(1).replace(/_/g, " ");
-  if (boss !== undefined && kind === "orchestrator_turn") word = `${boss}'s turn`;
-  if (boss !== undefined && kind === "orchestrator_silent") word = `${boss} not answering`;
-  // V4: heavier for what asks for attention or finished; idle is a hollow dot.
-  const heavy: string[] = ["waiting", "stalled", "failed", "completed", "delivered", "your_turn", "orchestrator_silent", "unattended", "attention"];
-  const weight: string = heavy.includes(kind) ? "font-[750]" : "font-[650]";
-  const dot: string = kind === "idle" || kind === "possible" ? "border border-current" : "bg-current";
+export function StateIcon({ kind, className = "h-[14px] w-[14px]" }: { kind: StatusKind; className?: string }): ReactElement {
   return (
-    <span className={`inline-flex items-center gap-[6px] text-[11px] leading-[normal] ${weight} ${statusTone(kind)}`}>
-      {showDot && <span data-dot="" aria-hidden="true" className={`h-[6px] w-[6px] rounded-full ${dot}`} />}
-      {word}
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`shrink-0 ${className}`}
+    >
+      <path d={STATES[kind].icon} />
+    </svg>
+  );
+}
+
+// A closed result is a fact that does not go stale.
+const SETTLED: readonly StatusKind[] = ["completed", "failed", "cancelled", "closed"];
+
+// Icon and name, so color is never the only sign.
+export function StatusLabel({ kind, instanceId }: { kind: StatusKind; instanceId?: string }): ReactElement {
+  const stale: boolean = useContext(StatesStaleContext) && !SETTLED.includes(kind);
+  const boss: string | undefined = useContext(AgentEntriesContext)[instanceId ?? ""]?.reported?.orchestrator;
+  const { tone } = STATES[kind];
+  let { name } = STATES[kind];
+  if (boss !== undefined && kind === "orchestrator_turn") name = `${boss}'s turn`;
+  if (boss !== undefined && kind === "orchestrator_silent") name = `${boss} not answering`;
+  return (
+    <span
+      title={stale ? "Last known state: MI is not connected" : undefined}
+      className={`inline-flex items-center gap-[5px] whitespace-nowrap text-[11px] font-[650] leading-[normal] ${stale ? "text-txt-secondary" : tone}`}
+    >
+      <StateIcon kind={kind} />
+      {stale ? (
+        <>
+          <span>{name}?</span>
+          <span className="sr-only">, last known state: MI is not connected</span>
+        </>
+      ) : (
+        name
+      )}
     </span>
   );
 }

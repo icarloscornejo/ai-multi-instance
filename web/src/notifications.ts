@@ -1,3 +1,4 @@
+import { STATES } from "./agentState";
 import type { Need } from "./needsYou";
 import type { HistoryRecord } from "./types";
 
@@ -16,10 +17,12 @@ export interface NotificationEvent {
   kind: NotificationKind;
   instanceId: string;
   label: string;
+  // The state's name, when it says more than the kind.
+  body?: string;
 }
 
 export const KIND_LABELS: Record<NotificationKind, string> = {
-  waiting: "Waiting",
+  waiting: "Your turn",
   stalled: "Stalled",
   failed: "Failed",
   completed: "Completed",
@@ -62,10 +65,10 @@ export function notificationsActive(): boolean {
 }
 
 export function needEvents(needs: Need[]): NotificationEvent[] {
-  return needs.map(({ instance, kind: needKind, since }) => {
+  return needs.map(({ instance, kind: needKind, state, since }) => {
     // One notification per wait, whether or not it is verified later.
     const kind: NotificationKind = needKind === "possible" ? "waiting" : needKind;
-    return { key: `need:${instance.id}:${kind}:${since}`, kind, instanceId: instance.id, label: instance.label };
+    return { key: `need:${instance.id}:${kind}:${since}`, kind, instanceId: instance.id, label: instance.label, body: STATES[state].name };
   });
 }
 
@@ -95,7 +98,7 @@ export function notify(events: NotificationEvent[], onOpen: (instanceId: string)
     if (!prefs[event.kind]) continue;
     try {
       // Name and state only: no prompt, path, branch or result text leaves the page.
-      const notification = new Notification(event.label, { body: KIND_LABELS[event.kind], tag: event.key });
+      const notification = new Notification(event.label, { body: event.body ?? KIND_LABELS[event.kind], tag: event.key });
       notification.onclick = (): void => {
         window.focus();
         notification.close();

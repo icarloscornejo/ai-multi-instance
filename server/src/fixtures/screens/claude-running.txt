@@ -1,0 +1,19 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Plan
+ ▝▝   ▝▝   /work/probe
+
+
+❯ Think at length about whether 1000003 is prime, do not use tools.
+
+
+
+
+
+✽ Tomfoolering…
+                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 (Medium) | 0/1m (0%) | probe
+  ⏸ manual mode on · esc to interrupt · ← for agents

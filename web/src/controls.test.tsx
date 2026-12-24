@@ -53,13 +53,12 @@ describe("V4 base controls", () => {
     expect(css).toMatch(/select \{\s*min-height: 36px;/);
   });
 
-  it("capitalizes the status word and weighs and dots it by kind", () => {
-    const waiting: string = renderToStaticMarkup(<StatusLabel kind="waiting" showDot />);
-    expect(waiting).toContain(">Waiting<");
-    expect(waiting).toContain("font-[750]");
-    expect(renderToStaticMarkup(<StatusLabel kind="stopped" />)).toContain("font-[650]");
-    expect(renderToStaticMarkup(<StatusLabel kind="working" showDot />)).toContain("bg-current");
-    expect(renderToStaticMarkup(<StatusLabel kind="idle" showDot />)).toContain("border-current");
+  it("draws the V4 chip: icon, gap and weight", () => {
+    const waiting: string = renderToStaticMarkup(<StatusLabel kind="waiting" />);
+    expect(waiting).toContain("Your turn<");
+    expect(waiting).toContain("gap-[5px]");
+    expect(waiting).toContain("font-[650]");
+    expect(waiting).toContain("h-[14px] w-[14px]");
   });
 
   it("matches the V4 eyebrow, metric and meter", () => {

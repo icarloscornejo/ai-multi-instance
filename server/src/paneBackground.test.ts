@@ -13,6 +13,13 @@ describe("hasBackgroundFooter", () => {
     expect(hasBackgroundFooter(`⏺ Done.\n\n> \n${footer}\n\n`)).toBe(true);
   }));
 
+  it("reads the footer under the input box, not the agent panel after it", () => {
+    const rule: string = "─".repeat(40);
+    const pane = (footer: string, row: string): string => [rule, "❯ ", rule, footer, "", row].join("\n");
+    expect(hasBackgroundFooter(pane("  ⏵⏵ auto mode on · ↓ to manage", "  ◯ helper  Reading"))).toBe(true);
+    expect(hasBackgroundFooter(pane("  ? for shortcuts", "  ◯ helper  count 2 background tasks"))).toBe(false);
+  });
+
   it("is false for an idle footer", () => {
     expect(hasBackgroundFooter("> \n  ? for shortcuts")).toBe(false);
   });

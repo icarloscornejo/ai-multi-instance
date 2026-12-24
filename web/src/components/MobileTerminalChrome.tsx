@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { useLiveStatus } from "../hooks/useLiveStatus";
 import type { AgentState, AgentStatesResponse, ChildState,Instance, PrEventsResponse, UpdateInstancePayload } from "../types";
 import { Modal } from "./Modal";
-import { shownState } from "../agentState";
+import { AgentEntriesContext, shownState } from "../agentState";
 import { StatusLabel } from "./primitives";
 import { InspectorContent } from "./Sidebar";
 
@@ -84,15 +84,7 @@ export function SwitcherDialog({
   onNewInstance: () => void;
   onClose: () => void;
 }) {
-  const [states, setStates] = useState<AgentStatesResponse>({});
-
-  useEffect(() => {
-    // Without states the rows still switch, so a failed read only leaves them unlabeled.
-    api
-      .getAgentStates()
-      .then(setStates)
-      .catch((error: Error) => console.error("Could not read the session states:", error.message));
-  }, []);
+  const states: AgentStatesResponse = useContext(AgentEntriesContext);
 
   const rowClassName: string =
     "flex min-h-[37px] w-full shrink-0 items-center gap-[8px] rounded-sm border border-transparent px-[9px] py-[7px] text-left text-[13px] leading-[normal] text-txt-primary hover:bg-soft";
@@ -113,7 +105,7 @@ export function SwitcherDialog({
             className={rowClassName}
           >
             <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
-            {state !== undefined && <StatusLabel kind={state} instanceId={candidate.id} showDot />}
+            {state !== undefined && <StatusLabel kind={state} instanceId={candidate.id} />}
           </button>
         );
       })}

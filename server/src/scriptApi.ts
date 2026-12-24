@@ -4,7 +4,7 @@
 import os from "node:os";
 import path from "node:path";
 import type { AgentStateEntry } from "./agentState";
-import { defaultHistoryDeps } from "./conversationHistory";
+import { defaultHistoryDeps, reportedAgentState } from "./conversationHistory";
 import { withSessionLock } from "./sessionLock";
 import { assertPasteable, getOriginalPaneId, hasSession, sendEnterToPane, sendKeyToPane, sendTextToPane } from "./tmux";
 import type { InstanceRecord } from "./types";
@@ -102,7 +102,7 @@ export interface ScriptSenderDeps {
 }
 
 export const defaultScriptDeps: ScriptSenderDeps = {
-  agentState: (instance) => defaultHistoryDeps.agentState(instance),
+  agentState: (instance) => reportedAgentState(instance),
   hasSession: (tmuxSession) => hasSession(tmuxSession),
   paneOf: (tmuxSession) => getOriginalPaneId(tmuxSession),
   typeText: (pane, text) => sendTextToPane(pane, text),

@@ -124,7 +124,7 @@ export function InstanceCard({ instance, agentState, subtitle, prEventsPending, 
           PR {prBadge}
         </span>
       )}
-      {agentState !== undefined && <StatusLabel kind={agentState} instanceId={instance.id} showDot />}
+      {agentState !== undefined && <StatusLabel kind={agentState} instanceId={instance.id} />}
       <LineIcon>
         <path d="m9 6 6 6-6 6" />
       </LineIcon>

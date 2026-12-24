@@ -1,45 +1,22 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AgentEntriesContext } from "../agentState";
-import type { StatusKind } from "../ui";
+import { AgentEntriesContext, STATES, StatesStaleContext, type StatusKind } from "../agentState";
 import { MetricRow, StatusLabel } from "./primitives";
 import { eachRow } from "../../../test-support/eachRow";
 
-const TONE_BY_KIND: Record<StatusKind, string> = {
-  waiting: "text-status-warn",
-  possible: "text-txt-secondary",
-  stalled: "text-diff-removed",
-  failed: "text-diff-removed",
-  stopped: "text-diff-removed",
-  completed: "text-diff-added",
-  delivered: "text-diff-added",
-  working: "text-status-info",
-  background: "text-txt-secondary",
-  idle: "text-txt-secondary",
-  limited: "text-status-warn",
-  blocked_by_dialog: "text-status-warn",
-  error: "text-diff-removed",
-  ended: "text-txt-secondary",
-  unknown: "text-txt-secondary",
-  your_turn: "text-diff-removed",
-  orchestrator_silent: "text-diff-removed",
-  unattended: "text-diff-removed",
-  attention: "text-diff-removed",
-  orchestrator_turn: "text-status-info",
-  closing: "text-status-info",
-  checking: "text-status-warn",
-  fixing: "text-status-warn",
-  waiting_answer: "text-status-warn",
-  testing: "text-diff-added",
-  paused: "text-txt-secondary",
-  merge_train: "text-txt-secondary",
-};
+const stale = (kind: StatusKind): string =>
+  renderToStaticMarkup(
+    <StatesStaleContext.Provider value={true}>
+      <StatusLabel kind={kind} />
+    </StatesStaleContext.Provider>
+  );
 
 describe("StatusLabel", () => {
-  it("renders <row> with its color class and word (every row)", () => eachRow(Object.entries(TONE_BY_KIND), (kind, toneClassName) => {
-    const markup: string = renderToStaticMarkup(<StatusLabel kind={kind as StatusKind} />);
-    expect(markup).toContain(toneClassName);
-    expect(markup).toContain(kind.charAt(0).toUpperCase() + kind.slice(1).replace(/_/g, " "));
+  it("renders <row> with its icon, name and tone (every row)", () => eachRow(Object.keys(STATES) as StatusKind[], (kind) => {
+    const markup: string = renderToStaticMarkup(<StatusLabel kind={kind} />);
+    expect(markup).toContain(STATES[kind].tone);
+    expect(markup).toContain(STATES[kind].name.replace("'", "&#x27;"));
+    expect(markup).toContain("<svg");
   }));
 
   it("says the reported name of the orchestrator", () => {
@@ -57,12 +34,19 @@ describe("StatusLabel", () => {
     );
     expect(markup).toContain("Atlas&#x27;s turn");
     expect(markup).toContain("Borealis not answering");
-    expect(markup).toContain("Orchestrator turn");
+    expect(markup).toContain("Orchestrator&#x27;s turn");
   });
 
-  it("renders the optional dot only when asked", () => {
-    expect(renderToStaticMarkup(<StatusLabel kind="waiting" showDot />)).toContain("data-dot");
-    expect(renderToStaticMarkup(<StatusLabel kind="waiting" />)).not.toContain("data-dot");
+  it("stops looking current while MI is not connected", () => {
+    const markup: string = stale("working");
+    expect(markup).toContain("Working?");
+    expect(markup).toContain("Last known state: MI is not connected");
+    expect(markup).toContain('class="sr-only">, last known state');
+    expect(markup).not.toContain("text-status-ok");
+  });
+
+  it("leaves a closed result as it is", () => {
+    expect(stale("completed")).not.toContain("Completed?");
   });
 });
 
@@ -73,6 +57,6 @@ describe("MetricRow", () => {
 
   it("renders an empty meter for a zero fraction and clamps above one", () => {
     expect(renderToStaticMarkup(<MetricRow label="Context" value="0" meterFraction={0} />)).toContain("width:0%");
-    expect(renderToStaticMarkup(<MetricRow label="Context" value="150%" meterFraction={1.5} />)).toContain("width:100%");
+    expect(renderToStaticMarkup(<MetricRow label="Context" value="2x" meterFraction={2} />)).toContain("width:100%");
   });
 });

@@ -1210,13 +1210,13 @@ describe("GET /instances/agent-states", () => {
     expect(vi.mocked(findPaneAgent)).toHaveBeenCalledWith("ccdash-aaa111");
   });
 
-  it("returns an empty map when no agent is running", async () => {
+  it("shows a session whose agent left as ended", async () => {
     await writeStateFile("aaa111");
     vi.mocked(findPaneAgent).mockResolvedValue({ kind: "none" });
 
     const response = await fetch(`${baseUrl}/instances/agent-states`);
 
-    expect(await response.json()).toEqual({});
+    expect(await response.json()).toMatchObject({ aaa111: { childState: "ended", agent: "none" } });
   });
 
   it("offers no route that accepts agent state", () => {

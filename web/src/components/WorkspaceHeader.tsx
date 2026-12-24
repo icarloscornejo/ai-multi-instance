@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { StatusKind } from "../ui";
+import type { StatusKind } from "../agentState";
 import { StatusLabel } from "./primitives";
 
 interface WorkspaceHeaderProps {
@@ -26,7 +26,7 @@ export function WorkspaceHeader({ label, instanceId, state, tabs, detailsOpen, o
           </span>
           {state !== undefined && (
             <span className="shrink-0">
-              <StatusLabel kind={state} instanceId={instanceId} showDot />
+              <StatusLabel kind={state} instanceId={instanceId} />
             </span>
           )}
         </div>

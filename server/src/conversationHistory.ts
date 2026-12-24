@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { isAgentReady } from "./agentReadiness";
 import { parseCodexRecord } from "./codexConversation";
-import { probePaneAgent, readAgentStateFile, resolveAgentStates, type AgentState, type AgentStateEntry } from "./agentState";
+import { probePaneAgent, readAgentStateFile, resolveAgentStates, type AgentState, type AgentStateDeps, type AgentStateEntry } from "./agentState";
+import { readScreen } from "./agentScreen";
 import { claudeHistoryParser } from "./claudeAdapter";
 import { readCodexSnapshot } from "./codexState";
 import {
@@ -135,16 +136,21 @@ export interface ConversationHistoryDeps {
   flags: () => Promise<ConversationFlags>;
 }
 
+const reportedDeps: AgentStateDeps = {
+  readState: readAgentStateFile,
+  readCodexSnapshot,
+  findAgent: (target) => probePaneAgent(target, { bypassCache: true }),
+};
+
+// What the hook says, with no screen rule: what types into a pane goes by this alone.
+export async function reportedAgentState(instance: InstanceRecord): Promise<AgentStateEntry | undefined> {
+  return (await resolveAgentStates([instance], reportedDeps))[instance.id];
+}
+
 export const defaultHistoryDeps: ConversationHistoryDeps = {
   resolve: (instance) => resolveConversationIdentity(instance),
-  agentState: async (instance) =>
-    (
-      await resolveAgentStates([instance], {
-        readState: readAgentStateFile,
-        readCodexSnapshot,
-        findAgent: (target) => probePaneAgent(target, { bypassCache: true }),
-      })
-    )[instance.id],
+  // What the Conversation view shows: a turn stopped with Escape reads idle.
+  agentState: async (instance) => (await resolveAgentStates([instance], { ...reportedDeps, readScreen, seesStop: true }))[instance.id],
   isReady: isAgentReady,
   parsers: HISTORY_PARSERS,
   codexSessionsRoot: () => path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"), "sessions"),
