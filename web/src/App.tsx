@@ -1052,6 +1052,7 @@ export function App() {
       <SetupScreen
         initialLocations={config.locations}
         initialEnabledProviders={config.enabledProviders}
+        geminiMissing={config.availability?.gemini === "missing"}
         initialGitlabTokenEnv={config.gitlabTokenEnv ?? {}}
         onConfigured={(newConfig) => {
           setConfig(newConfig);
@@ -1489,6 +1490,7 @@ export function App() {
         <NewInstanceModal
           instances={instances}
           enabledProviders={config.enabledProviders}
+          geminiMissing={config.availability?.gemini === "missing"}
           onCreate={createInstance}
           onClose={() => setIsNewInstanceModalOpen(false)}
         />

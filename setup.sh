@@ -90,7 +90,7 @@ fi
 # 3. Agent CLIs are optional and authentication is never modified.
 step "Agent CLIs"
 agents_found=0
-for agent_cli in claude codex agent; do
+for agent_cli in claude codex agent agy; do
   if command -v "${agent_cli}" >/dev/null 2>&1; then
     ok "${agent_cli} detected ($(version_of "${agent_cli}"))"
     agents_found=$((agents_found + 1))

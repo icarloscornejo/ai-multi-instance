@@ -106,7 +106,7 @@ const timestamp: Check<string> = (value, path) => {
   return ISO_TIMESTAMP.test(checked) && !Number.isNaN(Date.parse(checked)) ? checked : fail(path);
 };
 
-const provider = oneOf(["claude", "codex", "cursor", "custom"]);
+const provider = oneOf(["claude", "codex", "cursor", "gemini", "custom"]);
 
 const identity = object({
   conversationKey: id(),

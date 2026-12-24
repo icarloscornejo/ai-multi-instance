@@ -2,7 +2,7 @@
 // vite.config.ts's fs.allow.
 export type * from "../../server/src/conversationContract";
 
-export type AgentProvider = "claude" | "codex" | "cursor" | "custom";
+export type AgentProvider = "claude" | "codex" | "cursor" | "gemini" | "custom";
 
 export interface Instance {
   id: string;
@@ -54,6 +54,9 @@ export interface DashboardConfig {
   gitlabTokenEnv?: Record<string, string>;
   conversation?: import("../../server/src/conversationFlags").ConversationFlags;
   scriptApi?: { enabled: boolean };
+  knownProviders?: AgentProvider[];
+  // Whether the CLI of an agent is installed here; only "missing" shows it as not available.
+  availability?: { gemini?: "found" | "missing" | "unknown" };
   configured: boolean;
 }
 

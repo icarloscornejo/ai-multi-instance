@@ -28,7 +28,15 @@ export const tmuxTmpdirRecordPath: string = path.join(dataDirectory, "tmux-tmpdi
 // most recent one or the one about to be written.
 const MAX_QUARANTINED_FILES = 5;
 
-const ALL_PROVIDERS: AgentProvider[] = ["claude", "codex", "cursor", "custom"];
+const ALL_PROVIDERS: AgentProvider[] = ["claude", "codex", "cursor", "gemini", "custom"];
+// What a file written before the list existed already knew about.
+const FIRST_PROVIDERS: string[] = ["claude", "codex", "cursor", "custom"];
+
+// An agent MI did not have when the file was written starts turned on, once.
+function withNewProviders(enabled: AgentProvider[], known: unknown): AgentProvider[] {
+  const seen: unknown[] = Array.isArray(known) ? known : FIRST_PROVIDERS;
+  return [...new Set([...enabled, ...ALL_PROVIDERS.filter((provider) => !seen.includes(provider))])];
+}
 
 export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = { idleThresholdMinutes: 10, historyRetentionDays: 30 };
 // Bounds a stored config must respect (inclusive). Decided with the MI 2.0 epic.
@@ -70,7 +78,7 @@ let cachedState: DashboardState | null = null;
 let saveQueue: Promise<void> = Promise.resolve();
 
 function emptyState(): DashboardState {
-  return { schemaVersion: 3, config: { locations: [], enabledProviders: ALL_PROVIDERS }, instances: [], conductors: [], sessionsByKey: {} };
+  return { schemaVersion: 3, config: { locations: [], enabledProviders: ALL_PROVIDERS, knownProviders: ALL_PROVIDERS }, instances: [], conductors: [], sessionsByKey: {} };
 }
 
 // The upgrade copy: every hash an instance holds becomes a conductor entry with the same hash, so
@@ -105,6 +113,7 @@ interface LegacyDashboardState {
     slots?: string[];
     locations?: string[];
     enabledProviders?: string[];
+    knownProviders?: unknown;
     gitlabTokenEnv?: unknown;
     scriptApi?: { enabled?: unknown };
     conversation?: unknown;
@@ -156,7 +165,8 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
     schemaVersion: (isKnownVersion ? 3 : rawVersion) as 3,
     config: {
       locations: migratedLocations,
-      enabledProviders: normalizeEnabledProviders(rawState.config.enabledProviders),
+      enabledProviders: withNewProviders(normalizeEnabledProviders(rawState.config.enabledProviders), rawState.config.knownProviders),
+      knownProviders: ALL_PROVIDERS,
       ...(gitlabTokenEnv !== undefined ? { gitlabTokenEnv } : {}),
       ...(rawState.config.conversation !== undefined ? { conversation: conversationFlags(rawState.config.conversation) } : {}),
       ...(rawState.config.scriptApi?.enabled === false ? { scriptApi: { enabled: false } } : {}),
@@ -166,7 +176,7 @@ export function migrateLegacyState(rawState: LegacyDashboardState): DashboardSta
     conductors: (rawState.conductors ?? conductorsFromInstances(instances)) as ConductorToken[],
     sessionsByKey: Object.fromEntries(
       Object.entries(rawState.sessionsByKey ?? {}).map(([key, value]) => [
-        key.startsWith("claude::") || key.startsWith("codex::") || key.startsWith("cursor::") || key.startsWith("custom::")
+        key.startsWith("claude::") || key.startsWith("codex::") || key.startsWith("cursor::") || key.startsWith("gemini::") || key.startsWith("custom::")
           ? key
           : `claude::${key}`,
         value,

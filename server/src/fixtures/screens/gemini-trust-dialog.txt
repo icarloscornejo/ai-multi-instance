@@ -1,0 +1,39 @@
+[1m[38;5;172mAccessing workspace:[0m
+
+[1m/work/repo
+
+Do you trust the contents of this project?
+
+[38;5;69mAntigravity CLI[39m requires permission to read, edit, and execute files here.
+
+[38;5;69m> Yes, I trust this folder[39m
+  [38;5;241mNo, exit[39m
+
+  [1m[38;5;69m↑/↓[0m[38;5;241m Navigate · [1m[38;5;69menter[0m[38;5;241m Confirm[39m
+                                                                      [38;5;172mauto[38;5;241m · Claude Sonnet 5.5 · low
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

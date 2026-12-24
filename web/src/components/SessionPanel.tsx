@@ -200,6 +200,7 @@ export function SessionPanel(props: SessionPanelProps) {
               <MetricRow label="Context" value={`${Math.round(live.contextPct)}%`} meterFraction={live.contextPct / 100} />
             )}
             {fiveHour !== null && <MetricRow label="5-hour limit" value={`${Math.round(fiveHour.pct)}%`} meterFraction={fiveHour.pct / 100} />}
+            {provider === "gemini" && view.kind === "data" && view.fiveHour === null && view.sevenDay === null && <MetricRow label="Usage" value="Unknown" />}
             {nativeCost > 0 ? (
               <MetricRow label="Session cost" value={dollars(nativeCost)} />
             ) : (

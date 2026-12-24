@@ -84,6 +84,7 @@ export function detectProvider(args: string): DetectableProvider | null {
   if (baseName === "cursor-agent" || target.includes("/cursor-agent/") || target.endsWith("/.local/bin/agent")) {
     return "cursor";
   }
+  if (baseName === "agy") return "gemini";
   return null;
 }
 
@@ -91,10 +92,12 @@ const RESUME_ID_PATTERN = /^[\w-]{8,}$/;
 
 export function extractResumeId(args: string): string | null {
   const tokens: string[] = args.trim().split(/\s+/);
-  for (let index = 0; index < tokens.length - 1; index += 1) {
+  for (let index = 0; index < tokens.length; index += 1) {
     const token: string = tokens[index];
-    if (token === "--resume" || token === "-r" || token === "resume" || token === "--session-id") {
-      const candidate: string = tokens[index + 1];
+    const joined: string = token.startsWith("--conversation=") ? token.slice("--conversation=".length) : "";
+    if (RESUME_ID_PATTERN.test(joined)) return joined;
+    if (token === "--resume" || token === "-r" || token === "resume" || token === "--session-id" || token === "--conversation") {
+      const candidate: string = tokens[index + 1] ?? "";
       if (RESUME_ID_PATTERN.test(candidate)) return candidate;
     }
   }

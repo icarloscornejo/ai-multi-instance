@@ -6,7 +6,7 @@ import { Modal } from "./Modal";
 import { BranchSearchModal, type SourceSelection } from "./BranchSearchModal";
 import { ResumeSessionModal } from "./ResumeSessionModal";
 import { btnPrimary, btnSecondary, errorTextClassName, fieldLabelClassName, hintTextClassName, inputClassName } from "../ui";
-import { previewCommand, PROVIDER_OPTIONS } from "../providerOptions";
+import { GEMINI_MISSING, previewCommand, PROVIDER_OPTIONS } from "../providerOptions";
 import { draftFromConfig, parseOrchestratorDraft } from "../orchestratorConfig";
 
 const EFFORT_OPTIONS: { value: string; label: string }[] = [
@@ -27,6 +27,7 @@ const selectClassName: string = `${inputClassName} h-[36px]`;
 interface NewInstanceModalProps {
   instances: Instance[];
   enabledProviders: AgentProvider[];
+  geminiMissing?: boolean;
   onCreate: (payload: CreateInstancePayload, onProgress?: (event: LaunchEvent) => void) => Promise<void>;
   onClose: () => void;
 }
@@ -42,7 +43,7 @@ function describeBranch(branchInfo: LocationBranches, branchAction: BranchAction
   return branchInfo.currentBranch ?? "";
 }
 
-export function NewInstanceModal({ instances, enabledProviders, onCreate, onClose }: NewInstanceModalProps) {
+export function NewInstanceModal({ instances, enabledProviders, geminiMissing = false, onCreate, onClose }: NewInstanceModalProps) {
   const visibleProviders = PROVIDER_OPTIONS.filter((option) => enabledProviders.includes(option.value));
   const initialProvider: AgentProvider = enabledProviders[0] ?? "claude";
 
@@ -139,6 +140,8 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
 
   // Only a custom agent has no default executable to fall back to
   const commandMissing: boolean = !shellOnly && provider === "custom" && command.trim() === "";
+  // An executable of the user's own may well be there.
+  const notAvailable: boolean = !shellOnly && provider === "gemini" && geminiMissing && command.trim() === "";
 
   const launchInstance = async (resumeSession?: boolean): Promise<void> => {
     setSubmitting(true);
@@ -283,6 +286,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
               {visibleProviders.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
+                  {option.value === "gemini" && geminiMissing ? " (not available)" : ""}
                 </option>
               ))}
             </select>
@@ -392,6 +396,7 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
           </ol>
         )}
 
+        {notAvailable && <div className={errorTextClassName}>{GEMINI_MISSING}</div>}
         {errorMessage !== null && <div className={errorTextClassName}>{errorMessage}</div>}
 
         <div className="flex items-center justify-between gap-[10px]">
@@ -407,7 +412,8 @@ export function NewInstanceModal({ instances, enabledProviders, onCreate, onClos
               submitting ||
               noLocations ||
               orchestratorInvalid ||
-              commandMissing
+              commandMissing ||
+              notAvailable
             }
             title={noLocations ? "No locations configured" : undefined}
             className={btnPrimary}

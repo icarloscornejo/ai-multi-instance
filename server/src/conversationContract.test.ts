@@ -146,7 +146,7 @@ describe("parseConversationMessage", () => {
   });
 
   it("rejects unknown identity, source, role and phase", () => {
-    expect(code({ ...snapshot, identity: { ...identity, provider: "gemini" } })).toBe("invalid-payload");
+    expect(code({ ...snapshot, identity: { ...identity, provider: "other-agent" } })).toBe("invalid-payload");
     expect(code(eventWith({ ...textEvent, source: "guess" }))).toBe("invalid-payload");
     expect(code(eventWith({ ...textEvent, role: "system" }))).toBe("invalid-payload");
     expect(code(eventWith({ ...textEvent, phase: "draft" }))).toBe("invalid-payload");

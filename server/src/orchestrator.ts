@@ -216,7 +216,7 @@ export function messageTextError(text: unknown): string | null {
   return text.includes("\0") ? "The message cannot contain a NUL character." : null;
 }
 
-export const takesMessages = (provider: unknown): boolean => provider === "claude" || provider === "codex";
+export const takesMessages = (provider: unknown): boolean => provider === "claude" || provider === "codex" || provider === "gemini";
 
 // Only these keys come from the caller. Identity (parentId, tag owner), shellOnly and
 // orchestrator are decided by the server, and a child never resumes an older conversation.

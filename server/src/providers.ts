@@ -34,6 +34,12 @@ export const PROVIDERS: Record<AgentProvider, AgentProviderDefinition> = {
     defaultCommand: "agent",
     capabilities: { model: true, effort: false, resume: true, liveMetrics: true },
   },
+  gemini: {
+    id: "gemini",
+    label: "Gemini",
+    defaultCommand: "agy",
+    capabilities: { model: true, effort: true, resume: true, liveMetrics: true },
+  },
   custom: {
     id: "custom",
     label: "Custom command",
@@ -60,6 +66,7 @@ const AGENT_STATE_HOOK_EVENTS: readonly string[] = [
   "SubagentStart",
   "SubagentStop",
 ];
+const geminiStatuslinePath: string = path.resolve(import.meta.dirname, "../scripts/dashboard-gemini-statusline.mjs");
 const codexShimPath: string = path.resolve(import.meta.dirname, "../scripts/shims/codex");
 const cursorLauncherPath: string = path.resolve(import.meta.dirname, "../scripts/cursor-session-launcher.mjs");
 
@@ -147,6 +154,23 @@ function buildCursorCommand(instance: InstanceRecord, sessionId?: string): strin
   return parts.join(" ");
 }
 
+// The status line travels in --settings, so no file of the user's changes.
+function buildGeminiCommand(instance: InstanceRecord, sessionId?: string): string {
+  const settings: string = JSON.stringify({
+    statusLine: { type: "command", command: `node ${quoteForShell(geminiStatuslinePath)}`, stack_with_default: true },
+  });
+  const parts: string[] = [
+    `AI_MULTI_INSTANCE_ID=${quoteForShell(instance.id)}`,
+    quoteForShell(executable(instance)),
+    "--settings",
+    quoteForShell(settings),
+  ];
+  if (sessionId) parts.push("--conversation", quoteForShell(sessionId));
+  if (instance.model) parts.push("--model", quoteForShell(instance.model));
+  if (instance.effort) parts.push("--effort", quoteForShell(instance.effort));
+  return parts.join(" ");
+}
+
 export function buildProviderLaunchCommand(instance: InstanceRecord, sessionId?: string): string {
   switch (instance.provider) {
     case "claude":
@@ -155,13 +179,15 @@ export function buildProviderLaunchCommand(instance: InstanceRecord, sessionId?:
       return buildCodexCommand(instance, sessionId);
     case "cursor":
       return buildCursorCommand(instance, sessionId);
+    case "gemini":
+      return buildGeminiCommand(instance, sessionId);
     case "custom":
       return instance.command;
   }
 }
 
 export function isAgentProvider(value: unknown): value is AgentProvider {
-  return value === "claude" || value === "codex" || value === "cursor" || value === "custom";
+  return value === "claude" || value === "codex" || value === "cursor" || value === "gemini" || value === "custom";
 }
 
 export function sessionKeyFor(provider: AgentProvider, locationPath: string, label: string): string {

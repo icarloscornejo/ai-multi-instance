@@ -59,11 +59,28 @@ function codexInput(rawPaneText: string): string | null {
   return /^›\s*$/.test(typed) ? "" : typed;
 }
 
+// The agents other than Claude whose screen MI reads.
+export type ScreenProvider = "codex" | "gemini";
+
+// agy draws ">" between the last two rules. A dialog under them says how to navigate it.
+const GEMINI_PLACEHOLDER = /\x1b\[38;5;241m[^\x1b]*/g;
+
+function geminiInput(rawPaneText: string): string | null {
+  const rows: string[] = rawPaneText.replace(ANSI, "").split("\n");
+  const rules: number[] = rows.flatMap((row, index) => (CODEX_RULE.test(row) ? [index] : []));
+  const [top, bottom] = rules.slice(-2);
+  if (bottom === undefined || rows.slice(bottom + 1).some((row) => /Navigate/.test(row))) return null;
+  if (!rows[top + 1]?.startsWith(">")) return null;
+  const typed: string = typedRows(rawPaneText.replace(GEMINI_PLACEHOLDER, ""), top + 1, bottom);
+  return /^>\s*$/.test(typed) ? "" : typed;
+}
+
 // What the input box holds: "" when nothing was typed, null when the screen cannot say for certain.
 // Takes a capture with its escape sequences, the only way to tell ghost text from a draft.
 // No provider means Claude.
-export function inputText(rawPaneText: string, provider?: "codex"): string | null {
+export function inputText(rawPaneText: string, provider?: ScreenProvider): string | null {
   if (provider === "codex") return codexInput(rawPaneText);
+  if (provider === "gemini") return geminiInput(rawPaneText);
   // Structure is read with the grey text still there, since rules are grey too. Both have the same rows.
   const plain: string = rawPaneText.replace(ANSI, "");
   const box = claudeScreen(plain) === "input" ? inputRows(plain) : null;
@@ -76,6 +93,6 @@ export function inputText(rawPaneText: string, provider?: "codex"): string | nul
   return /^[❯>]\s*$/.test(typed) ? "" : typed;
 }
 
-export function isInputReady(rawPaneText: string, provider?: "codex"): boolean {
+export function isInputReady(rawPaneText: string, provider?: ScreenProvider): boolean {
   return inputText(rawPaneText, provider) === "";
 }

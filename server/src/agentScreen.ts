@@ -1,6 +1,6 @@
-// What a Codex pane shows, for the states its rollout cannot prove. Versions and shapes recorded in
+// What a Codex or agy pane shows, for the states its own reports cannot prove. Shapes recorded in
 // fixtures/screens; anything unrecognised is unknown, and nothing is pasted into it.
-import { inputText } from "./dialogScreen";
+import { inputText, type ScreenProvider } from "./dialogScreen";
 import { capturePane, getOriginalPaneId } from "./tmux";
 import type { InstanceRecord } from "./types";
 
@@ -27,7 +27,35 @@ export async function readRawScreen(instance: InstanceRecord): Promise<string> {
   return capturePane(await getOriginalPaneId(instance.tmuxSession), 0, true);
 }
 
-export function agentScreen(rawPaneText: string): AgentScreen {
+// agy: its own notice line, its limit dialog, and the dialogs that ask something of the person.
+const GEMINI_PROMPT = /^> (?!\d+\.|Yes\b)/;
+const GEMINI_LIMIT = /^⚠ .*(quota|usage|rate) limit/i;
+const GEMINI_ASKS = /requesting permission|run this command\?|question \d+\/\d+/i;
+const GEMINI_WORKING = /^(esc to cancel\b|[\u2800-\u28ff] )/;
+
+function geminiScreen(rawPaneText: string): AgentScreen {
+  const lines: string[] = rawPaneText.replace(ANSI, "").split("\n").map((line) => line.trimEnd());
+  const filled: string[] = lines.filter((line) => line !== "");
+  const tail: string[] = filled.slice(-20);
+  const typed: string | null = inputText(rawPaneText, "gemini");
+  const rules: number[] = lines.flatMap((line, index) => (RULE.test(line) ? [index] : []));
+  const above: string[] = lines.slice(0, typed === null ? lines.length : (rules.at(-2) as number));
+  // With the input box up no dialog option is on screen, so "1. ..." or "Yes, ..." is a prompt that was sent.
+  const prompt: RegExp = typed === null ? GEMINI_PROMPT : /^> /;
+  const lastPrompt: number = above.reduce((last, line, index) => (prompt.test(line) ? index : last), -1);
+  if (above.slice(lastPrompt + 1).some((line) => GEMINI_LIMIT.test(line))) return { kind: "limited" };
+  if (typed === null && tail.some((line) => /↑\/↓ Navigate/.test(line))) {
+    if (tail.some((line) => /quota limit reached/i.test(line))) return { kind: "limited" };
+    if (tail.some((line) => GEMINI_ASKS.test(line))) return { kind: "waiting" };
+    const title: string = tail.find((line) => line.includes("?")) ?? tail[0];
+    return { kind: "blocked_by_dialog", title: title.trim().slice(0, 200) };
+  }
+  if (filled.slice(-12).some((line) => GEMINI_WORKING.test(line.trim()))) return { kind: "working" };
+  return { kind: typed === "" ? "input" : "unknown" };
+}
+
+export function agentScreen(rawPaneText: string, provider: ScreenProvider = "codex"): AgentScreen {
+  if (provider === "gemini") return geminiScreen(rawPaneText);
   const lines: string[] = rawPaneText.replace(ANSI, "").split("\n").map((line) => line.trimEnd());
   const filled: string[] = lines.filter((line) => line !== "");
   const typed: string | null = inputText(rawPaneText, "codex");

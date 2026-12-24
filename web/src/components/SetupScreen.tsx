@@ -8,7 +8,7 @@ import { AppearanceSection } from "./AppearanceSection";
 import { GradientEffect } from "./GradientEffect";
 import type { ThemePreference } from "../theme";
 import { copyText } from "./Sidebar";
-import { PROVIDER_OPTIONS } from "../providerOptions";
+import { GEMINI_MISSING, PROVIDER_OPTIONS } from "../providerOptions";
 import {
   gitlabTokenEnvFromRows,
   gitlabTokenEnvRowsFromMap,
@@ -45,6 +45,7 @@ const ROW_BUTTON_CLASS_NAME: string =
 interface SetupScreenProps {
   initialLocations?: string[];
   initialEnabledProviders?: AgentProvider[];
+  geminiMissing?: boolean;
   // Host to token-variable NAME. Undefined means the stored map was never loaded, so it is not sent.
   initialGitlabTokenEnv?: Record<string, string>;
   onConfigured: (config: DashboardConfig) => void;
@@ -536,6 +537,7 @@ function SessionsSection() {
 export function SetupScreen({
   initialLocations,
   initialEnabledProviders,
+  geminiMissing = false,
   initialGitlabTokenEnv,
   onConfigured,
   onClose,
@@ -820,6 +822,7 @@ export function SetupScreen({
                 {PROVIDER_OPTIONS.map((option) => (
                   <label key={option.value} className={`flex items-center justify-between gap-[8px] max-md:gap-[4px] ${ROW_TEXT_CLASS_NAME}`}>
                     {option.label}
+                    {option.value === "gemini" && geminiMissing ? " (not available)" : ""}
                     <input
                       type="checkbox"
                       checked={enabledProviders.includes(option.value)}
@@ -828,6 +831,7 @@ export function SetupScreen({
                   </label>
                 ))}
               </div>
+              {geminiMissing && <p className={SECTION_TEXT_CLASS_NAME}>{GEMINI_MISSING}</p>}
             </section>
 
             {showKeyBarPicker && keyBarPrefs !== undefined && onKeyBarPrefsChange !== undefined && (

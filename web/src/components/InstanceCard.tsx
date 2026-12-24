@@ -8,6 +8,7 @@ const PROVIDER_LABELS = {
   claude: "Claude Code",
   codex: "Codex",
   cursor: "Cursor",
+  gemini: "Gemini",
   custom: "Custom",
 } as const;
 

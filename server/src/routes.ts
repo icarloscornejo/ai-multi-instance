@@ -43,7 +43,7 @@ import {
   type CloseAnswer,
   type CloseResult,
 } from "./orchestrator";
-import { checkModelAndEffort, findExecutable } from "./agentCli";
+import { checkModelAndEffort, findExecutable, findExecutableRecently } from "./agentCli";
 import { readRawScreen } from "./agentScreen";
 import { ChildQueueFullError, enqueueChildMessage, listChildMessages, type ChildMessageView } from "./childMessage";
 import { DEFAULT_RETENTION_DAYS, historyStore, localCutoff, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter, type NewActivity } from "./history";
@@ -931,7 +931,8 @@ apiRouter.get(
   wrapAsync(async (_request, response) => {
     const state: DashboardState = await loadState();
     const conversation: ConversationFlags = conversationFlags(state.config.conversation);
-    response.json({ ...state.config, conversation, configured: state.config.locations.length > 0 });
+    const availability = { gemini: await findExecutableRecently("agy") };
+    response.json({ ...state.config, conversation, availability, configured: state.config.locations.length > 0 });
   })
 );
 
@@ -1099,7 +1100,8 @@ apiRouter.put(
       };
       return { result: draft.config, nextState: draft };
     });
-    response.json({ ...savedConfig, conversation: conversationFlags(savedConfig.conversation), configured: true });
+    const availability = { gemini: await findExecutableRecently("agy") };
+    response.json({ ...savedConfig, conversation: conversationFlags(savedConfig.conversation), availability, configured: true });
   })
 );
 
@@ -1534,7 +1536,8 @@ const REMOTE_UNREACHABLE_MESSAGE: string =
   "Could not reach 'origin' to update the base branch. If it is a corporate remote, check the VPN. " +
   "Creating a new branch needs the remote; checking out a branch that already exists locally works offline.";
 
-const INSTALL_HINTS: Record<"claude" | "codex", string> = {
+const INSTALL_HINTS: Record<"claude" | "codex" | "gemini", string> = {
+  gemini: "Install it with: `curl -fsSL https://antigravity.google/cli/install.sh | bash`, then run `agy` once to sign in.",
   claude: "Install it with: `npm install -g @anthropic-ai/claude-code`, then run `claude` once to sign in.",
   codex: "Install it with: `npm install -g @openai/codex`, then run `codex` once to sign in.",
 };
@@ -1651,7 +1654,7 @@ apiRouter.post(
 
     // Only for a child that names its provider: without --provider everything is as before.
     let modelWarning: string | undefined;
-    if (child !== undefined && payload.provider !== undefined && (provider === "claude" || provider === "codex")) {
+    if (child !== undefined && payload.provider !== undefined && (provider === "claude" || provider === "codex" || provider === "gemini")) {
       const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
       // A custom command runs in place of the default one: neither its presence nor its models are known.
       if (text(payload.command) !== null) {
@@ -2376,7 +2379,9 @@ apiRouter.get(
       agent,
       snapshot,
       siblings,
-      fallback: (found) => (found.provider === "codex" ? codexFallback(found, owned) : claudeFallback(found, owned)),
+      // Only these two have a session to search for; another agent's pane must not show a Claude one.
+      fallback: (found) =>
+        found.provider === "codex" ? codexFallback(found, owned) : found.provider === "claude" ? claudeFallback(found, owned) : Promise.resolve(null),
       enrichCodex: enrichCodexStatus,
     }).catch(() => ({ response: { available: false, provider: instance.provider } as Record<string, unknown>, persist: null }));
 

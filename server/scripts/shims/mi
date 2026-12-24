@@ -40,7 +40,7 @@ const POSITIONALS = {
 const USAGE = `Usage:
   mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>]
                   [--label <text>] [--link <url>] [--message <text>]
-                  [--command <executable>] [--provider claude|codex] [--model <name>] [--effort <level>] [--json]
+                  [--command <executable>] [--provider claude|codex|gemini] [--model <name>] [--effort <level>] [--json]
   mi child list [--json]
   mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
   mi child detach <id> [--json]
@@ -135,7 +135,7 @@ function branchActionFor(repo, branch, base) {
 function buildCreateBody(flags) {
   const { repo, branch, base, name, label, link, message, command, provider, model, effort } = flags;
   if (repo === undefined) throw new UsageError("create needs --repo.");
-  if (provider !== undefined && !["claude", "codex"].includes(provider)) throw new UsageError("--provider must be claude or codex.");
+  if (provider !== undefined && !["claude", "codex", "gemini"].includes(provider)) throw new UsageError("--provider must be claude, codex or gemini.");
   for (const [flagName, value] of [
     ["--repo", repo], ["--branch", branch], ["--name", name], ["--label", label], ["--message", message],
     ["--command", command], ["--model", model], ["--effort", effort],

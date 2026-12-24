@@ -76,6 +76,38 @@ afterEach(async () => {
   await fs.rm(folder, { recursive: true, force: true });
 });
 
+describe("a message for a Gemini child", () => {
+  const gemini = { ...child, provider: "gemini" } as InstanceRecord;
+  const writeState = async (extra: Record<string, unknown>): Promise<void> => {
+    const cache = path.join(folder, "Library", "Application Support", "ai-multi-instance");
+    await fs.mkdir(cache, { recursive: true });
+    await fs.writeFile(path.join(cache, `${gemini.id}.state.json`),
+      JSON.stringify({ state: "idle", paneJobPid: 1, updatedAt: new Date().toISOString(), ...extra }));
+  };
+
+  beforeEach(() => {
+    world.instances = [parent, gemini];
+    world.agent = { ...running, provider: "gemini" };
+    world.screen = screen("gemini-input");
+  });
+
+  it("goes into the empty input and is delivered once agy reports a prompt after the paste", async () => {
+    await enqueueChildMessage(gemini, parent, "start");
+    await deliverQueuedMessages();
+    expect(pasteToSession).toHaveBeenCalledWith(gemini.tmuxSession, "start", "%1", expect.any(Function));
+    await writeState({ promptedAt: Date.now() + 1000 });
+    await deliverQueuedMessages();
+    expect((await listChildMessages(gemini.id, parent))[0].status).toBe("delivered");
+  });
+
+  it("waits on a question dialog", async () => {
+    world.screen = screen("gemini-question");
+    await enqueueChildMessage(gemini, parent, "start");
+    await deliverQueuedMessages();
+    expect(pasteToSession).not.toHaveBeenCalled();
+  });
+});
+
 describe("a message for a Codex child", () => {
   it("goes into the empty input of a fresh child that has no rollout yet", async () => {
     await enqueueChildMessage(child, parent, "start");

@@ -1,0 +1,40 @@
+
+      [38;5;179m▄[38;5;208m[48;5;208m▀[38;5;203m[48;5;209m▀[49m▄[39m
+     [38;5;149m[48;5;113m▀[38;5;143m[48;5;107m▀[38;5;173m[48;5;173m▀[38;5;209m[48;5;209m▀[38;5;203m[48;5;167m▀▀[39m[49m
+    [38;5;107m[48;5;113m▀[38;5;71m[48;5;72m▀[38;5;72m[48;5;68m▀[38;5;67m[49m▀[38;5;103m▀[38;5;98m[48;5;68m▀[38;5;97m[48;5;62m▀[38;5;132m[48;5;97m▀[39m[49m
+   [38;5;78m▄[48;5;74m▀[38;5;73m▀[39m[49m    [38;5;68m[48;5;69m▀▀[49m▄[39m
+  [38;5;75m▄[38;5;79m[48;5;75m▀[38;5;75m[49m▀[39m      [38;5;69m▀[48;5;69m▀[49m▄[39m
+
+  [1m[38;5;69mAntigravity CLI 1.6.4[0m
+  [38;5;you@example.com (Google AI Pro)[39m
+  [38;5;241mClaude Sonnet 5.5 (Low)[39m
+  [38;5;241m/work/repo
+
+[38;5;253m────────────────────────────────────────────────────────────[39m
+[1m[38;5;26m> Write a 500 word story about a lighthouse.[0m
+
+  [1m[38;5;235mThe Keeper of Pellam Point[0m
+
+  [38;5;235mMarta[39m [38;5;235mQuill had tended the lighthouse at[39m [38;5;235mPellam Point for thirty-one years. In[39m [38;5;235mthat time she[39m
+  [38;5;235mhad never once[39m [38;5;235mlet the lamp go dark. [39m
+
+  [38;5;235mEach[39m [38;5;235mevening she[39m [38;5;235mclimbed the[39m [38;5;235mone hundred and[39m [38;5;235mtwelve steps,[39m [38;5;235mher knees complaining on[39m [38;5;235mevery      [39m
+  [38;5;235mlanding, and lit the great[39m [38;5;235mlens as the sun slid into the sea. The[39m [38;5;235mbeam swept the[39m [38;5;235mwater[39m [38;5;235min slow,[39m
+  [38;5;235mpatient circles. Fishermen called[39m [38;5;235mit the[39m [38;5;235mOld Lady's[39m [38;5;235mEye. They swore they[39m [38;5;235mcould navigate home by[39m
+  [38;5;235mits[39m [38;5;235mglow alone,[39m [38;5;235meven when the fog swallowed everything else.[39m
+
+  [38;5;235mTonight[39m [38;5;235mthe fog was[39m [38;5;235mthick as[39m [38;5;235mwool, and the[39m [38;5;235mradio had[39m [38;5;235mbeen silent for hours.[39m
+
+  [38;5;235mMarta sat[39m [38;5;235mby the window with[39m [38;5;235mher tea, listening to[39m [38;5;235mthe foghorn gro[39m
+⣻ [38;5;241mGeneratin[38;5;69mg...[39m
+[38;5;241m└ Tip: In /diff, press c to add inline comments and send them as feedback.[39m
+[38;5;253m────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;5;69m>[39m
+[38;5;253m────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;5;241mesc to cancel[39m                                                         [38;5;172mauto[38;5;241m · Claude Sonnet 5.5 · low
+
+
+
+
+
+

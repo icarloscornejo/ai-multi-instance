@@ -314,6 +314,19 @@ describe("saveState", () => {
   });
 });
 
+describe("migrateLegacyState with a new agent", () => {
+  const load = (config: Record<string, unknown>) =>
+    migrateLegacyState({ schemaVersion: 3, config: { locations: [], ...config }, instances: [], sessionsByKey: { "gemini::/repo::a": "s" } } as never);
+
+  it("turns Gemini on once: what was off stays off, and so does Gemini once turned off", () => {
+    const first = load({ enabledProviders: ["claude"] });
+    expect(first.config.enabledProviders).toEqual(["claude", "gemini"]);
+    expect(load(first.config as never).config).toEqual(first.config);
+    expect(load({ ...first.config, enabledProviders: ["claude"] }).config.enabledProviders).toEqual(["claude"]);
+    expect(first.sessionsByKey).toEqual({ "gemini::/repo::a": "s" });
+  });
+});
+
 describe("migrateLegacyState with the conversation flags", () => {
   const legacy = (config: Record<string, unknown>) =>
     migrateLegacyState({ config: { locations: ["/repo"], enabledProviders: ["claude"], ...config }, instances: [], sessionsByKey: {} } as never);
@@ -637,7 +650,9 @@ describe("orchestration fields", () => {
     const loaded = await loadState();
 
     // The conductor entry is what the upgrade copies from the token hash.
-    expect(loaded).toEqual({ ...state, conductors: loaded.conductors });
+    // The first load also writes down which agents the file has been offered.
+    expect(loaded).toEqual({ ...state, config: loaded.config, conductors: loaded.conductors });
+    expect(loaded.config.locations).toEqual(state.config.locations);
     expect(loaded.conductors).toHaveLength(1);
   });
 

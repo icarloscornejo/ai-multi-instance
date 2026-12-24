@@ -22,6 +22,16 @@ function instance(provider: AgentProvider, overrides: Partial<InstanceRecord> = 
   };
 }
 
+describe("the agy launch command", () => {
+  it("passes its status line, the conversation to resume, the model and the effort", () => {
+    const command = buildProviderLaunchCommand(instance("gemini", { command: "agy", effort: "low" }), "conv-1234-5678");
+    expect(command).toContain("AI_MULTI_INSTANCE_ID='instance-1' 'agy' --settings '");
+    expect(command).toContain("dashboard-gemini-statusline.mjs");
+    expect(command).toContain('"stack_with_default":true');
+    expect(command).toContain("--conversation 'conv-1234-5678' --model 'test-model' --effort 'low'");
+  });
+});
+
 const HOOK_EVENTS = [
   "PermissionRequest",
   "Notification",

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { inputText } from "./dialogScreen";
+import { inputText, type ScreenProvider } from "./dialogScreen";
 import { claudeScreen, inputImageCount, isPromptEmpty } from "./restartCommand";
 
 const execFileAsync = promisify(execFile);
@@ -330,14 +330,14 @@ export const lastPasteAt = (sessionName: string): number | undefined => pastedAt
 const unsubmittedSessions = new Set<string>();
 
 // Held until the agent's input reads empty. A screen that cannot be read or told apart keeps it.
-export async function hasUnsubmittedPaste(sessionName: string, provider?: "codex"): Promise<boolean> {
+export async function hasUnsubmittedPaste(sessionName: string, provider?: ScreenProvider): Promise<boolean> {
   if (!unsubmittedSessions.has(sessionName)) return false;
   try {
     // Looked up now: a session made again under the same name has new pane ids.
     const pane: string = await getOriginalPaneId(sessionName);
-    // Codex's placeholder only reads as empty with its escapes, on the visible screen.
+    // A Codex or agy placeholder only reads as empty with its escapes, on the visible screen.
     const empty: boolean =
-      provider === "codex"
+      provider !== undefined
         ? inputText(await capturePane(pane, 0, true), provider) === ""
         : isPromptEmpty(await capturePane(pane, PROMPT_CAPTURE_LINES));
     if (!empty) return true;
@@ -456,13 +456,13 @@ export async function submitPaste(
   sessionName: string,
   target: string,
   pasted: { atMs: number; clientInput: number | null },
-  provider?: "codex",
+  provider?: ScreenProvider,
   // An Enter already went in and the input still holds the text.
   again: boolean = false
 ): Promise<"submitted" | "wait" | "gone"> {
   if (await isPaneInMode(target)) return "wait";
   let empty: boolean;
-  if (provider === "codex") {
+  if (provider !== undefined) {
     const input: string | null = inputText(await capturePane(target, 0, true), provider);
     if (input === null) return "wait";
     empty = input === "";

@@ -54,6 +54,38 @@ async function resolve(turn: string[] | null, pane: string, agent: PaneAgent = r
   return result[kid.id];
 }
 
+describe("Gemini child states", () => {
+  const geminiKid = { ...kid, provider: "gemini" } as InstanceRecord;
+  const geminiRunning: PaneAgent = { ...running, kind: "agent", provider: "gemini" };
+  const file = (state: string, extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({ state, paneJobPid: 4242, sessionId: "s", updatedAt: "2026-11-02T10:00:30Z", ...extra });
+
+  async function gemini(raw: string | null, pane: string, agent: PaneAgent = geminiRunning) {
+    const result = await resolveAgentStates(
+      [boss, geminiKid],
+      { readState: async (id) => (id === geminiKid.id ? raw : null), findAgent: async () => agent, readRawScreen: async () => screen(pane) },
+      Date.parse("2026-11-02T10:01:00Z")
+    );
+    return result[geminiKid.id];
+  }
+
+  it("is <row> (every row)", async () => await eachRowAsync([
+    ["idle", file("idle"), "gemini-input", "idle"],
+    ["working", file("working"), "gemini-working", "working"],
+    ["waiting by its file, whatever the screen", file("waiting"), "gemini-input", "waiting"],
+    ["waiting on a question while the file says working", file("working"), "gemini-question", "waiting"],
+    ["limited on an idle file", file("idle"), "gemini-limit", "limited"],
+    ["blocked by trust before any report", null, "gemini-trust-dialog", "blocked_by_dialog"],
+  ], async (_name, raw, pane, childState) => {
+    expect((await gemini(raw, pane))?.childState).toBe(childState);
+  }));
+
+  it("has the reset time of a limit, and ends when its agent leaves", async () => {
+    expect((await gemini(file("idle", { limitResetsAt: 1800000000 }), "gemini-limit"))?.resetsAt).toBe(1800000000);
+    expect((await gemini(file("idle"), "gemini-input", { kind: "none", shellOwnsForeground: true }))?.childState).toBe("ended");
+  });
+});
+
 describe("Codex child states", () => {
   it("is <row> (every row)", async () => await eachRowAsync([
     ["working by its rollout", OPEN_TURN, INPUT, "working"],

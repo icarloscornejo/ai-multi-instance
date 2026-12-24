@@ -73,6 +73,18 @@ export function findExecutable(name: string, extraFolders: string[] = usualFolde
   );
 }
 
+const RECHECK_MS = 60_000;
+
+// For what every page load asks: without the CLI each lookup opens a login shell, so "not found" lasts a minute too.
+export async function findExecutableRecently(name: string): Promise<Executable> {
+  const key = `recent:${name}`;
+  const hit = cache.get(key);
+  if (hit !== undefined && Date.now() - hit.at < RECHECK_MS) return hit.value as Executable;
+  const value: Executable = await findExecutable(name);
+  cache.set(key, { at: Date.now(), value });
+  return value;
+}
+
 interface CodexModel {
   slug: string;
   efforts: string[];
@@ -97,8 +109,33 @@ function codexModels(): Promise<CodexModel[] | null> {
   );
 }
 
-export async function checkModelAndEffort(provider: "claude" | "codex", model: string | null, effort: string | null): Promise<ModelCheck> {
+// `agy models` prints "id<TAB>name"; an id ends in the effort it runs at.
+function geminiModels(): Promise<string[] | null> {
+  return cached(
+    "gemini-models",
+    async () => {
+      const { stdout, code } = await run("agy", ["models"]);
+      const ids: string[] = stdout.split("\n").flatMap((line) => (line.includes("\t") ? [line.split("\t")[0].trim()] : []));
+      return code === 0 && ids.length > 0 ? ids : null;
+    },
+    (value) => value !== null
+  );
+}
+
+async function checkGemini(model: string | null, effort: string | null): Promise<ModelCheck> {
+  const models: string[] | null = await geminiModels();
+  if (models === null) return { warning: "The model and effort could not be checked: agy did not list its models." };
+  if (model !== null && !models.includes(model)) return { error: `Unknown Gemini model '${model}'. Use one of: ${models.join(", ")}.` };
+  const efforts: string[] = [...new Set(models.flatMap((id) => id.match(/-(low|medium|high|xhigh|max)$/)?.[1] ?? []))];
+  if (effort !== null && !efforts.includes(effort)) {
+    return { error: `Unknown effort '${effort}' for Gemini. Use one of: ${efforts.join(", ")}.` };
+  }
+  return {};
+}
+
+export async function checkModelAndEffort(provider: "claude" | "codex" | "gemini", model: string | null, effort: string | null): Promise<ModelCheck> {
   if (model === null && effort === null) return {};
+  if (provider === "gemini") return checkGemini(model, effort);
   if (provider === "claude") {
     // Claude takes aliases and full ids, so only a name that is clearly another engine's is refused.
     if (model !== null && /^(gpt-|gemini-)/i.test(model)) return { error: `'${model}' is not a Claude model.` };

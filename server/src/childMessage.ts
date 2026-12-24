@@ -5,7 +5,7 @@ import { isAgentReady } from "./agentReadiness";
 import { readRawScreen } from "./agentScreen";
 import { parseAgentStateFile, probePaneAgent, readAgentStateFile, resolveAgentStates, type ChildState } from "./agentState";
 import { codexTurnStartedAt, readCodexSnapshot } from "./codexState";
-import { isInputReady } from "./dialogScreen";
+import { isInputReady, type ScreenProvider } from "./dialogScreen";
 import { isConductorParent, withConductorParents } from "./orchestrator";
 import { isRestartInProgress } from "./sessionRestart";
 import { withSessionLock } from "./sessionLock";
@@ -237,8 +237,9 @@ type Attempt = Sent | "wait" | "gone" | "failed";
 
 // limited too, as with Claude: it lasts until the next turn, so it would hold the message that
 // follows the reset. The input must still be empty.
-const CODEX_READY: readonly ChildState[] = ["idle", "stalled", "delivered", "background", "error", "limited"];
-const screenProvider = (child: InstanceRecord): "codex" | undefined => (child.provider === "codex" ? "codex" : undefined);
+const SCREEN_READY: readonly ChildState[] = ["idle", "stalled", "delivered", "background", "error", "limited"];
+const screenProvider = (child: InstanceRecord): ScreenProvider | undefined =>
+  child.provider === "codex" || child.provider === "gemini" ? child.provider : undefined;
 
 // One look and, only when the agent is idle, one `act`. The checks and `act` run inside the
 // parent's and the child's session locks (the same order a token close takes them), so a close,
@@ -249,16 +250,16 @@ async function whenIdle(child: InstanceRecord, parent: InstanceRecord, act: (upd
       const current: InstanceRecord | undefined = (await loadState()).instances.find((candidate) => candidate.id === child.id);
       if (current === undefined || current.parentId !== parent.id) return "gone";
       if (isRestartInProgress(child.tmuxSession)) return "wait";
-      const codex: boolean = current.provider === "codex";
+      const screened: boolean = screenProvider(current) !== undefined;
       const findAgent = (instance: InstanceRecord) => probePaneAgent(instance, { bypassCache: true });
-      // A Codex child goes in with its parent: only then does it have a childState.
+      // A Codex or Gemini child goes in with its parent: only then does it have a childState.
       const states = await resolveAgentStates(
-        codex ? [parent, current] : [current],
-        codex ? { readState: readAgentStateFile, findAgent, readCodexSnapshot, readRawScreen } : { readState: readAgentStateFile, findAgent }
+        screened ? [parent, current] : [current],
+        screened ? { readState: readAgentStateFile, findAgent, readCodexSnapshot, readRawScreen } : { readState: readAgentStateFile, findAgent }
       );
       const entry = states[child.id];
-      // A fresh, ended or blocked Codex child also reads as state "idle", so only its childState counts.
-      const ready: boolean = codex ? CODEX_READY.includes(entry?.childState ?? "unknown") : entry?.state === "idle";
+      // A fresh, ended or blocked one also reads as state "idle", so only its childState counts.
+      const ready: boolean = screened ? SCREEN_READY.includes(entry?.childState ?? "unknown") : entry?.state === "idle";
       return entry !== undefined && ready ? act(entry.updatedAt) : "wait";
     });
   // A conductor has no session of its own to lock.
@@ -296,8 +297,8 @@ async function paste(child: InstanceRecord, text: string, updatedAt: string, las
 }
 
 async function enterOnly(child: InstanceRecord, pasted: Pasted): Promise<Attempt> {
-  const codex = screenProvider(child);
-  const result = await submitPaste(child.tmuxSession, await getOriginalPaneId(child.tmuxSession), pasted, ...(codex === undefined ? [] : [codex] as const));
+  const provider = screenProvider(child);
+  const result = await submitPaste(child.tmuxSession, await getOriginalPaneId(child.tmuxSession), pasted, ...(provider === undefined ? [] : [provider] as const));
   return result === "submitted" ? { ...pasted, enteredAtMs: Date.now() } : result;
 }
 
@@ -329,7 +330,6 @@ async function serveChild(records: ChildMessageRecord[], instances: InstanceReco
   const { pasted, text, enteredAt } = head;
   // Ahead of the idle gate: the child is normally working by now.
   const codexChild: InstanceRecord | undefined = instances.find((candidate) => candidate.id === head.childId && candidate.provider === "codex");
-  const codex: boolean = codexChild !== undefined;
   if (pasted !== undefined && enteredAt !== undefined) return confirm(head.childId, head.id, pasted, enteredAt, codexChild);
 
   const deliveredTimes: number[] = records
@@ -338,7 +338,8 @@ async function serveChild(records: ChildMessageRecord[], instances: InstanceReco
   const lastDeliveredMs: number | undefined = deliveredTimes.length === 0 ? undefined : Math.max(...deliveredTimes);
   // A cheap look first: the locked one costs a tmux and a ps call, and a child can work for hours.
   // Codex has no such file.
-  if (!codex) {
+  const screened: boolean = instances.some((candidate) => candidate.id === head.childId && screenProvider(candidate) !== undefined);
+  if (!screened) {
     const raw: string | null = await readAgentStateFile(head.childId);
     const published = raw === null ? null : parseAgentStateFile(raw);
     // A retry has nothing to settle: its paste started no turn.

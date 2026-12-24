@@ -37,7 +37,7 @@ vi.mock("./store", async (importOriginal) => {
 });
 vi.mock("./paths", () => ({ pathExists: vi.fn() }));
 // Never the CLIs installed on this machine.
-vi.mock("./agentCli", () => ({ findExecutable: vi.fn(async () => "found"), checkModelAndEffort: vi.fn(async () => ({})) }));
+vi.mock("./agentCli", () => ({ findExecutable: vi.fn(async () => "found"), findExecutableRecently: vi.fn(async () => "found"), checkModelAndEffort: vi.fn(async () => ({})) }));
 vi.mock("./terminal", () => ({ initializeInstanceSession: vi.fn() }));
 // Closing an instance removes its data files: never under the real home.
 vi.mock("./sessionData", () => ({ readSessionData: vi.fn(), removeSessionData: vi.fn(async () => undefined) }));

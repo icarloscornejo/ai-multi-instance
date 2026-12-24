@@ -8,10 +8,11 @@ export const PROVIDER_LABELS = {
   claude: "Claude Code",
   codex: "Codex CLI",
   cursor: "Cursor Agent",
+  gemini: "Gemini",
   custom: "Custom command",
 } as const;
 
-export const PROVIDER_DEFAULT_COMMANDS = { claude: "claude", codex: "codex", cursor: "agent", custom: "" } as const;
+export const PROVIDER_DEFAULT_COMMANDS = { claude: "claude", codex: "codex", cursor: "agent", gemini: "agy", custom: "" } as const;
 
 const compactNumberFormatter = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 

@@ -31,6 +31,8 @@ export interface ParsedAgentStateFile {
   background?: string[];
   // Epoch ms of the last prompt that was not the harness talking to itself.
   promptedAt?: number;
+  // Epoch seconds, from agy's quota: when an exhausted limit comes back.
+  limitResetsAt?: number;
 }
 
 // pending: something proves a request is open. possible: the agent said so, nothing confirms it still is.
@@ -97,7 +99,7 @@ export function parseAgentStateFile(raw: string): ParsedAgentStateFile | null {
     return null;
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const { state, paneJobPid, updatedAt, sessionId, since, turnStartedAt, delivery, notification, failure, background, promptedAt } =
+  const { state, paneJobPid, updatedAt, sessionId, since, turnStartedAt, delivery, notification, failure, background, promptedAt, limitResetsAt } =
     parsed as Record<string, unknown>;
   const { type: failureType, resetsAt } = (failure ?? {}) as Record<string, unknown>;
   const ids: string[] = Array.isArray(background) ? background.filter((id): id is string => typeof id === "string") : [];
@@ -123,6 +125,7 @@ export function parseAgentStateFile(raw: string): ParsedAgentStateFile | null {
     }),
     ...(ids.length > 0 && { background: ids }),
     ...(typeof promptedAt === "number" && { promptedAt }),
+    ...(typeof limitResetsAt === "number" && { limitResetsAt }),
   };
 }
 
@@ -170,9 +173,9 @@ async function lookForDialog(instance: InstanceRecord, deps: AgentStateDeps): Pr
   return readScreen === undefined ? null : dialogTitle(await look(instance, () => readScreen(instance), ""));
 }
 
-async function lookAtCodex(instance: InstanceRecord, deps: AgentStateDeps): Promise<AgentScreen> {
+async function lookAtScreen(instance: InstanceRecord, deps: AgentStateDeps, provider: "codex" | "gemini"): Promise<AgentScreen> {
   const read = deps.readRawScreen;
-  return agentScreen(await look(instance, read && (() => read(instance)), ""));
+  return agentScreen(await look(instance, read && (() => read(instance)), ""), provider);
 }
 
 // What the screen says that outranks a finished turn or a missing report: the person is needed, or
@@ -219,6 +222,11 @@ async function describe(
   const asChild = (childState: ChildState): Partial<AgentStateEntry> => (config === undefined ? {} : { childState });
   if (parsed.state === "waiting") return { ...entry, ...asChild("waiting"), needSince: since };
   if (parsed.state === "working" && parsed.turnStartedAt !== undefined) entry.turnStartedAt = parsed.turnStartedAt;
+  // agy says nothing about an open question: its file stays on working.
+  if (config !== undefined && parsed.state === "working" && provider === "gemini") {
+    const screen: AgentScreen = await lookAtScreen(instance, deps, provider);
+    if (screen.kind === "waiting") return { ...entry, state: "waiting", childState: "waiting", needSince: since };
+  }
   if (config === undefined || parsed.state === "working") return { ...entry, ...asChild("working") };
 
   // Before the screen: a usage limit opens a dialog of its own, and the limit is the news.
@@ -229,8 +237,8 @@ async function describe(
   }
   const dialog: string | null = provider === "claude" ? await lookForDialog(instance, deps) : null;
   if (dialog !== null) return { ...entry, childState: "blocked_by_dialog", needSince: since, dialog };
-  if (provider === "codex") {
-    const need = screenNeed(await lookAtCodex(instance, deps), since, parsed.limitResetsAt);
+  if (provider === "codex" || provider === "gemini") {
+    const need = screenNeed(await lookAtScreen(instance, deps, provider), since, parsed.limitResetsAt);
     if (need !== null) return { ...entry, ...need };
   }
 
@@ -284,11 +292,13 @@ async function describeUnreported(
   const entry: AgentStateEntry = { state: "idle", updatedAt: new Date(nowMs).toISOString(), childState: "unknown" };
   if (agent.kind === "unknown") return { ...entry, agent: "unknown" };
   if (agent.kind === "none") {
-    const ended = (raw === null ? null : parseEndedStateFile(raw)) ?? (ranCodex ? { reason: "other" } : null);
+    // agy has no ending hook: a state file of its own says it ran, and now it is gone.
+    const ran: boolean = ranCodex || (instance.provider === "gemini" && raw !== null);
+    const ended = (raw === null ? null : parseEndedStateFile(raw)) ?? (ran ? { reason: "other" } : null);
     return { ...entry, agent: "none", ...(ended !== null && { childState: "ended" as const, endReason: ended.reason }) };
   }
-  if (agent.provider === "codex") {
-    const screen: AgentScreen = await lookAtCodex(instance, deps);
+  if (agent.provider === "codex" || agent.provider === "gemini") {
+    const screen: AgentScreen = await lookAtScreen(instance, deps, agent.provider);
     const running: AgentStateEntry = { ...entry, agent: "running" };
     if (screen.kind === "working") return { ...running, state: "working", childState: "working" };
     if (screen.kind === "input") return { ...running, childState: "idle" };
@@ -316,7 +326,8 @@ export async function resolveAgentStates(
       if (claude === null && codex === null && !isChild) return;
       const agent: PaneAgent = await deps.findAgent(instance);
       let parsed: ParsedAgentStateFile | null = null;
-      if (agent.kind === "agent" && agent.provider === "claude") parsed = claude;
+      // agy writes the same state file as Claude's hook.
+      if (agent.kind === "agent" && (agent.provider === "claude" || agent.provider === "gemini")) parsed = claude;
       else if (agent.kind === "agent" && agent.provider === "codex" && codex !== null) {
         parsed = await readCodexState(codex, agent.startedAtMs, nowMs);
       }
@@ -325,8 +336,9 @@ export async function resolveAgentStates(
         return;
       }
       let wait: WaitEvidence | undefined;
-      // Codex only reads waiting from an unanswered question record, which is evidence enough.
-      if (parsed.state === "waiting" && agent.provider === "codex") wait = "pending";
+      // Codex only reads waiting from an unanswered question record, and agy reports its own
+      // confirmations: evidence enough, never judged by Claude's screen rules.
+      if (parsed.state === "waiting" && (agent.provider === "codex" || agent.provider === "gemini")) wait = "pending";
       else if (parsed.state === "waiting" && deps.readScreen !== undefined) {
         const judged = await judgeClaudeWait(instance, parsed, deps.readScreen, nowMs);
         if (judged === "pending" || judged === "possible") wait = judged;

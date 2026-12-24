@@ -36,6 +36,11 @@ The architecture behind the [README](../README.md).
   same Claude profile share the freshest reading; stale values are dimmed and a
   window that already reset is hidden. Instances opened before this was
   deployed pick up the shims the next time they are relaunched.
+- **Gemini**: MI starts `agy` with its own status line in `--settings`, so no
+  file of yours changes, and a custom agy status line does not show in those
+  sessions. It reports the conversation, model, context, state and the quota of
+  the model's group; a quota it does not report shows as unknown. Resume uses
+  `--conversation`. The Conversation tab does not read it.
 - **Cursor status line**: setup configures a small local wrapper in
   `~/.cursor/cli-config.json` so the dashboard can receive Cursor's live
   structured statusline payload. If you already configured a custom Cursor

@@ -1,0 +1,40 @@
+  [1m[38;5;69mAntigravity CLI 1.6.4[0m
+  [38;5;you@example.com (Google AI Pro)[39m
+  [38;5;241mClaude Sonnet 5.5 (Low)
+[39m  [38;5;241m/work/repo
+
+[38;5;253m────────────────────────────────────────────────────────────[39m
+[1m[38;5;26m> Ask me one multiple choice question, tea or coffee, using your ask question tool.[0m
+
+[1m[38;5;172m?[0m Tea or coffee?
+[1m[38;5;26m> Tea[0m
+
+  [38;5;235mYou picked tea.[39m
+
+[38;5;253m────────────────────────────────────────────────────────────[39m
+[1m[38;5;26m> Run the shell command: curl -s http://example.com[0m
+
+[38;5;166m●[39m [1m[38;5;172mRan[0m [38;5;238m(curl -s http://example.com)[39m [38;5;238mfailed[39m [38;5;238m(ctrl+o to expand)[39m
+
+  [38;5;235mExit code 6 means curl couldn't resolve the host, which is likely the sandbox blocking network[39m
+  [38;5;235maccess. I'll retry outside the sandbox, which needs your approval.[39m
+
+[38;5;172m●[39m [1m[38;5;172mRan[0m [38;5;238m(curl -s http://example.com)[39m [38;5;238m(ctrl+o to expand)[39m
+
+[1m[38;5;172mCommand[0m
+[38;5;253m────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[38;5;238mReason: the auto-run safety check did not complete[39m
+[1m[38;5;238mRequesting permission for:[0m
+[38;5;238m   curl -s http://example.com[39m
+
+[1mRun this command?[0m
+[38;5;69m> 1. Yes, run command[39m
+  2. Yes, and always allow in this conversation for commands that start with 'curl -s
+http://example.com'
+  3. Yes, and always allow for commands that start with 'curl -s http://example.com' (Persist to
+settings.json)
+  4. No, cancel
+
+  [1m[38;5;69m↑/↓[0m[38;5;241m Navigate · [1m[38;5;69mtab[0m[38;5;241m Amend · [1m[38;5;69mctrl+g[0m[38;5;241m edit/expand command[39m
+[38;5;241mesc to cancel[39m                          [38;5;172mauto[38;5;241m · Claude Sonnet 5.5 · low · [38;5;172m⚑ 1 needs you[38;5;241m · alt+[ agents

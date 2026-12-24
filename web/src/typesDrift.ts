@@ -17,8 +17,8 @@ export type TypesDrift = [
   Expect<Equals<web.LocationBranches, server.LocationBranches>>,
   Expect<Equals<web.StaleBranchesResponse, server.StaleBranchesResponse>>,
   Expect<Equals<web.UpdateInstancePayload, server.UpdateInstancePayload>>,
-  // The server adds `configured` to the config it answers with.
-  Expect<Equals<Flat<Omit<web.DashboardConfig, "configured">>, server.DashboardConfig>>,
+  // The server adds `configured` and `availability` to the config it answers with.
+  Expect<Equals<Flat<Omit<web.DashboardConfig, "configured" | "availability">>, server.DashboardConfig>>,
   // The web always sends a whole orchestrator config, the server also takes a partial one.
   Expect<
     Equals<

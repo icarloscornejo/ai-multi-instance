@@ -3,7 +3,7 @@ import { previewCommand, PROVIDER_OPTIONS } from "./providerOptions";
 
 describe("provider UI options", () => {
   it("exposes all supported provider choices", () => {
-    expect(PROVIDER_OPTIONS.map((option) => option.value)).toEqual(["claude", "codex", "cursor", "custom"]);
+    expect(PROVIDER_OPTIONS.map((option) => option.value)).toEqual(["claude", "codex", "cursor", "gemini", "custom"]);
   });
 
   it("shows only provider-supported preview flags", () => {

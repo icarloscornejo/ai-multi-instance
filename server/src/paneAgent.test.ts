@@ -67,6 +67,12 @@ describe("detectProvider", () => {
     expect(extractResumeId("codex resume 0198-aaaa-bbbb")).toBe("0198-aaaa-bbbb");
     expect(extractResumeId("claude --model opusplan")).toBeNull();
   });
+
+  it("knows agy and the conversation it resumes", () => {
+    expect(detectProvider("/Users/x/.local/bin/agy --settings {} --model gemini-a-low")).toBe("gemini");
+    expect(extractResumeId("agy --conversation 0198-aaaa-bbbb")).toBe("0198-aaaa-bbbb");
+    expect(extractResumeId("agy --conversation=0198-aaaa-bbbb")).toBe("0198-aaaa-bbbb");
+  });
 });
 
 describe("classifyPane", () => {

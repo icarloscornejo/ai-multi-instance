@@ -12,6 +12,13 @@ Claude reports its state through hooks MI installs at launch. Codex has no hook 
 4. Children start with `--no-daemon`, so their own process writes the rollout, and their watcher claims only a rollout the pane holds open. That mark is what makes it safe to resume from the snapshot. Sessions that are not children are unchanged.
 5. Folder trust is the person's decision: MI never answers it.
 
+## Gemini (`agy` 1.6)
+
+6. `agy` runs a status-line script passed in `--settings`. It writes the same state file and snapshot Claude's hook and statusline write, so the readers are shared and no user file changes.
+7. The file says working or idle, and waiting on a permission. It does not say that a question or the quota dialog is open, so the screen does, for children only.
+8. Usage comes from the quota of the model's group. An absent or disabled bucket is left out: unknown, never 0.
+9. Gemini is turned on once in an existing install through `knownProviders`, without a schema version change.
+
 ## Consequences
 
 A new Codex version can change these screens; the result is `unknown` and no paste, never a wrong one. The approval dialog and the limit notice could not be reproduced on a real account, so their patterns are written after the other dialogs and after the rollout record in the repo.

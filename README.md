@@ -76,6 +76,7 @@ you want to use with its own instructions first:
 | Claude Code | `claude` |
 | Codex CLI | `codex` |
 | Cursor Agent | `agent` |
+| Gemini | `agy` |
 
 `cloudflared` is only needed for remote access.
 

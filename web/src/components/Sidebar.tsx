@@ -184,9 +184,12 @@ export function InspectorContent({
   const hasTokens: boolean = live !== null && (live.inputTokens !== undefined || live.outputTokens !== undefined);
   const hasExtra: boolean = live !== null && live.extraUsd != null && live.extraLimitUsd != null;
   // "Updated" does not count: it is a footnote of the metrics, not a metric.
+  // Never a 0: agy does not always report its quota.
+  const usageUnknown: boolean = instance.provider === "gemini" && fiveHour === null && sevenDay === null;
   const hasProviderRows: boolean =
     live !== null &&
-    (hasContext ||
+    (usageUnknown ||
+      hasContext ||
       hasTokens ||
       (live.sessionCostUsd ?? 0) > 0 ||
       fiveHour !== null ||
@@ -347,6 +350,7 @@ export function InspectorContent({
               />
             )}
             {(live.sessionCostUsd ?? 0) > 0 && <MetricRow label="Session cost" value={`$${(live.sessionCostUsd ?? 0).toFixed(2)}`} />}
+            {usageUnknown && <MetricRow label="Usage" value="Unknown" />}
             {(fiveHour !== null || sevenDay !== null) && (
               <div className={`flex flex-col gap-[10px]${limitsDimmed}`}>
                 {fiveHour !== null && (

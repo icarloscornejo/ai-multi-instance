@@ -10,7 +10,7 @@ import type { ConversationIdentity, WaitEvidence } from "../types";
 import { ArrivalContext, Thread } from "./ConversationThread";
 import { Button } from "./primitives";
 
-const AGENTS: Record<ConversationIdentity["provider"], string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", custom: "Agent" };
+const AGENTS: Record<ConversationIdentity["provider"], string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", gemini: "Gemini", custom: "Agent" };
 
 const DELIVERY: Record<Outgoing["phase"], string> = {
   waiting: "Sending…",

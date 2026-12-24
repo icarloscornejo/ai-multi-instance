@@ -63,6 +63,19 @@ const claudeStatus: LiveStatus = {
   updatedAt: NOW_ISO,
 };
 
+describe("Sidebar usage of Gemini", () => {
+  it("says unknown without a quota, never 0, and shows the limits it has", () => {
+    const status: LiveStatus = { available: true, provider: "gemini", model: "Gemini A", contextPct: 3, updatedAt: NOW_ISO };
+    const unknown = render("gemini", status);
+    expect(unknown).toContain("Usage");
+    expect(unknown).toContain("Unknown");
+    expect(unknown).not.toContain("5-hour limit");
+    const known = render("gemini", { ...status, sevenDayPct: 40, sevenDayResetsAt: NOW_SECONDS + 3600 });
+    expect(known).not.toContain("Unknown");
+    expect(known).toContain("7-day limit");
+  });
+});
+
 const codexStatus: LiveStatus = {
   available: true,
   provider: "codex",

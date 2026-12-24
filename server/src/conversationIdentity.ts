@@ -242,6 +242,8 @@ async function resolveAgent(
 
   let profile: string;
   let transcript: string | null = null;
+  // Conversation does not read agy.
+  if (provider === "gemini") return { status: "unknown" };
   if (provider === "claude") {
     const profileDir: string | null = profileReading === null ? null : resolveProfileDir(profileReading);
     if (profileDir === null || cwd === null) return { status: "unknown" };

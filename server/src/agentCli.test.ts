@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { _resetAgentCliCacheForTests, checkModelAndEffort, findExecutable } from "./agentCli";
+import { _resetAgentCliCacheForTests, checkModelAndEffort, findExecutable, findExecutableRecently } from "./agentCli";
 
 const shims: string = fileURLToPath(new URL("../scripts/shims", import.meta.url));
 const MODELS = JSON.stringify({ models: [
@@ -30,6 +30,20 @@ afterEach(async () => {
   await fs.rm(folder, { recursive: true, force: true });
 });
 
+describe("checkModelAndEffort for Gemini", () => {
+  it("knows the models agy lists, and warns when it lists none", async () => {
+    await script("agy", "echo 'Fetching available models...'\nprintf 'gemini-a-low\\tA (Low)\\ngemini-a-high\\tA (High)\\n'");
+    process.env.PATH = `${folder}:/bin:/usr/bin`;
+    expect(await checkModelAndEffort("gemini", "gemini-a-low", "high")).toEqual({});
+    expect((await checkModelAndEffort("gemini", "gemini-b", null)).error).toContain("gemini-a-low, gemini-a-high");
+    expect((await checkModelAndEffort("gemini", null, "max")).error).toContain("low, high");
+
+    _resetAgentCliCacheForTests();
+    await script("agy", "exit 1");
+    expect((await checkModelAndEffort("gemini", "gemini-b", null)).warning).toBeDefined();
+  });
+});
+
 describe("findExecutable", () => {
   it("finds it on the server's PATH without asking a shell", async () => {
     await script("codex", "exit 0");
@@ -46,6 +60,14 @@ describe("findExecutable", () => {
     // The fake shell answers from the PATH it inherits plus its own profile.
     process.env.SHELL = await script("shell", `PATH="$PATH:${elsewhere}"; command -v codex`);
     expect(await findExecutable("codex", [])).toBe("found");
+  });
+
+  it("keeps a recent missing answer, so a page load opens no shell again", async () => {
+    process.env.PATH = shims;
+    process.env.SHELL = await script("shell", "exit 1");
+    expect(await findExecutableRecently("agy-nowhere")).toBe("missing");
+    process.env.SHELL = "/nonexistent";
+    expect(await findExecutableRecently("agy-nowhere")).toBe("missing");
   });
 
   it("is missing when the shell looked and found nothing", async () => {
