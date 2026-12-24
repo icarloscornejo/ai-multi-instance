@@ -1,8 +1,9 @@
 # MI 3.0: send readiness and hooks (MI-74, AC3, AC4)
 
 Can MI type into a pane without sending to a shell, approving something by accident, truncating, or
-sending twice? **Not with what it reads today.** Versions and method are in
-[transcript-inventory.md](transcript-inventory.md).
+sending twice? **Not with what it read at MI-74.** Versions and method are in
+[transcript-inventory.md](transcript-inventory.md). The trials below describe MI as it was then; what
+changed since is marked.
 
 ## How it was tried
 
@@ -49,7 +50,9 @@ next event. That fails closed. A grey prompt suggestion in an empty input looks 
 screen, so screen scraping cannot decide "empty" either. (MI-114: with the capture's attributes it
 can, see "Claude's input box".)
 
-## Gaps found in MI today
+## Gaps found in MI at MI-74
+
+Checked 2026-12-23: 1 and 3 still hold, 4 is closed for Conversation sends.
 
 1. **Queued child messages never reach Codex.** `childMessage.ts` calls `resolveAgentStates` without
    `readCodexSnapshot`, so a Codex child has no state and the message expires. This is deliberate
@@ -61,9 +64,13 @@ can, see "Claude's input box".)
 3. **PR event paste targets the session's active pane** (`prEventsPoller.ts`), while
    `childMessage.ts` targets the agent's original pane. Read in code, not trialed: a focused split
    shell would receive the text.
-4. **No send checks the conversation id.** The gate compares only the pane job pid.
+4. **No send checks the conversation id.** The gate compares only the pane job pid. (Closed:
+   `conversationSend.ts` checks it before the paste and again before Enter.)
 
 ## Rules for MI 3.0 sending
+
+Built for Claude as in [ADR-001](adr-001-one-execution.md), "Sending" and "Receipts". The rules about
+Codex are not built: Codex send is `unavailable`.
 
 - Send only on a positive `idle`; treat none and unknown as "do not send".
 - Probe the pane again right before Enter. This narrows the kill window; it does not close it.
@@ -75,7 +82,8 @@ can, see "Claude's input box".)
   record (unwrapping `<pasted_content>`) or, on Claude, a `queued_command` attachment with the same
   `prompt`, which is all a message absorbed mid-turn leaves. If neither appears, say so and do not
   retry on your own.
-- Do not add an automatic retry: nothing deduplicates.
+- Do not add an automatic retry: nothing deduplicates. (The one exception as built: a `not-ready` or
+  `terminal-active` refusal, which typed nothing, is tried again with the same id.)
 - Read the input box before typing and leave a draft alone (MI-114,
   [ADR-001](adr-001-one-execution.md), "Sending"; findings below).
 - On Codex, sending on a positive `idle` is allowed: an approval prompt only exists inside an open
@@ -121,9 +129,10 @@ Trial hooks with a 5 s timeout on 2.1.346. MI already registers both events.
 - A person who pressed Escape while an allow hook was pending won: nothing ran.
 - Two requests from one message were handled one after the other. Two requests pending at once were
   not observed: unverified.
-- A held hook must answer before its timeout or the person decides in the terminal. MI's current 5 s
-  timeout is too short for a person to answer from the web. A longer one delays the question dialog by
-  that long for `PreToolUse`, so hold `PermissionRequest` instead, where the dialog stays usable.
+- A held hook must answer before its timeout or the person decides in the terminal. The 5 s timeout MI
+  had then was too short for a person to answer from the web. A longer one delays the question dialog by
+  that long for `PreToolUse`, so hold `PermissionRequest` instead, where the dialog stays usable. (As
+  built: `PermissionRequest` is held for 300 s inside a 310 s timeout.)
 
 ### Held hooks (MI-94, 2.1.347)
 

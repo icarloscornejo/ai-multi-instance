@@ -88,6 +88,9 @@ A producer puts a subagent's task, messages, tools and report only under its `ag
 completion notice is never a main thread user message, and the call that started it carries at most a
 short summary, no task text or report. A subagent's `status` event never changes the conversation's.
 
+No producer emits `plan` or `subagent` yet (`claudeTranscript.ts` emits neither): the contract and the
+web are ready for them.
+
 ## History
 
 The history cursor is opaque, at most 256 characters, and holds only server side references

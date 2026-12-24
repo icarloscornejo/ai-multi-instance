@@ -8,6 +8,7 @@ import { CLOSED_TITLE, ClosedRequest, ConversationRequest, usePendingRequest } f
 import { useThreadScroll } from "../hooks/useThreadScroll";
 import type { ConversationIdentity, WaitEvidence } from "../types";
 import { ArrivalContext, Thread } from "./ConversationThread";
+import { Icon } from "./ConversationTool";
 import { Button } from "./primitives";
 
 const AGENTS: Record<ConversationIdentity["provider"], string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", gemini: "Gemini", custom: "Agent" };
@@ -160,8 +161,9 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
           : "m-auto flex max-w-[480px] flex-col items-center gap-[10px] p-[20px] text-center"
       }
     >
+      {notice.welcome && <Icon name="author" size={32} />}
       <div className={`min-w-0 break-words text-[13px] text-txt-secondary ${docked ? "flex-[1_1_180px]" : ""}`}>
-        <strong className={`block text-[15px] ${notice.warn ? "text-status-warn" : "text-txt-primary"}`}>
+        <strong className={`block ${notice.welcome ? "text-[19px]" : "text-[15px]"} ${notice.warn ? "text-status-warn" : "text-txt-primary"}`}>
           {notice.busy && <span aria-hidden="true" className="spinner mr-[8px] inline-block align-[-2px] motion-reduce:!animate-none" />}
           {notice.title}
         </strong>
@@ -263,7 +265,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
             <h2 className="sr-only">Messages</h2>
             <History state={state} instanceId={instanceId} />
             <ArrivalContext.Provider value={arrival}>
-              <Thread events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} status={state.status} />
+              <Thread key={state.events[0]?.conversationKey} events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} status={state.status} />
             </ArrivalContext.Provider>
             {rows.map((message) => (
               <LocalRow key={message.actionId} conversationKey={conversationKey} message={message} />

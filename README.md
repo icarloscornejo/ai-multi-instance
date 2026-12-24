@@ -95,7 +95,8 @@ its terminal, on the same running agent. It is read only unless you turn
 sending on (below). It reads the transcript the agent already writes and keeps no
 copy of it. Whoever can open the terminal can open it, under the same password
 and network rules; requests carrying an orchestrator or conductor token are
-refused.
+refused. What was tried against a real agent, and what is still open, is in
+[acceptance.md](docs/mi-3.0/acceptance.md).
 
 It is on by default. To turn it off, on the Mac (no restart, no agent is
 touched):

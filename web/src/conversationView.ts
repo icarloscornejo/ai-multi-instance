@@ -96,6 +96,8 @@ export interface ConversationNotice {
   focusTerminal?: boolean;
   // Something is being done about it: a spinner goes with the title.
   busy?: boolean;
+  // Nothing was said yet and it can start here: drawn with the agent's mark and a larger title.
+  welcome?: boolean;
 }
 
 export interface ConversationView {
@@ -169,7 +171,7 @@ function storeView(state: ConversationState, formatTime: (iso: string) => string
   }
   if (empty) {
     // With a box the conversation can be started here.
-    if (canCompose(state)) return { thread: false, notice: { title: "New conversation", detail: "Write a message below to start." } };
+    if (canCompose(state)) return { thread: false, notice: { title: "New conversation", detail: "Write a message below to start.", welcome: true } };
     return { thread: false, notice: { title: "No messages yet", detail: "Messages show up here as the agent writes them.", terminal: true } };
   }
   const send = capabilities?.send;

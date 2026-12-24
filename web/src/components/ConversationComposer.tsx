@@ -98,8 +98,8 @@ const column: string = "mx-auto w-full max-w-[860px] flex-none px-[20px] max-md:
 const popup: string = "rounded-[15px] border border-line2 bg-panel2";
 const round: string = "rounded-full!";
 
-const icon = (path: string): ReactNode => (
-  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+const icon = (path: string, fill: string = "none"): ReactNode => (
+  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill={fill} stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
     <path d={path} />
   </svg>
 );
@@ -116,7 +116,7 @@ function Thumbnail({ file, onRemove }: { file: File; onRemove: () => void }): Re
   }, [file]);
   return (
     <li className="relative flex-none">
-      <img src={url} alt={file.name} className="h-[64px] w-[84px] rounded-md border border-line2 object-cover" />
+      <img src={url} alt={file.name} className="h-[54px] w-[72px] rounded-md border border-line2 object-cover" />
       {/* The circle stays small; on touch the button around it is 44 px. */}
       <button
         type="button"
@@ -640,7 +640,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             if (conflict !== undefined) card.current?.querySelector<HTMLButtonElement>("[data-cancel]")?.focus();
             else submit();
           }}
-          className="max-h-[160px] min-h-[34px] min-w-[180px] flex-1 resize-none bg-transparent px-[4px] py-[7px] text-[13px] text-txt-primary focus-visible:outline-none! [field-sizing:content] placeholder:text-txt-dim max-md:basis-full pointer-coarse:text-[16px]"
+          className="max-h-[160px] min-h-[34px] min-w-[180px] flex-1 resize-none bg-transparent px-[4px] py-[7px] text-[15px] text-txt-primary focus-visible:outline-none! [field-sizing:content] placeholder:text-txt-dim max-md:basis-full pointer-coarse:text-[16px]"
         />
         <div className="ml-auto flex items-center gap-[5px]">
           {canAttach && (
@@ -670,7 +670,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
               disabled={!canStop}
               onClick={(event) => void stop(turn!, event.currentTarget)}
             >
-              {icon(SQUARE)}
+              {icon(SQUARE, "currentColor")}
             </IconButton>
           )}
           <Button

@@ -35,9 +35,10 @@ No miss.
 
 ## Real smoke
 
-`scripts/smoke-conversation.mjs` starts this checkout's server on its own port, data folder and tmux
-socket, and drives a real Claude Code (Haiku) and one Codex turn on a throwaway repository. Run it from
-a worktree with no `data/` folder:
+`scripts/smoke-conversation.mjs` runs the server from a copy of this checkout without `.git` (its own
+`data/`, port and tmux socket) and drives a real Claude Code (Haiku), which keeps the login and loads no
+user settings, on a throwaway repository. `--matrix[=ids]` runs the acceptance rows instead (results in
+[acceptance.md](acceptance.md)). The Codex row only runs with `--codex`.
 
 ```sh
 npm run build && node scripts/smoke-conversation.mjs

@@ -114,7 +114,7 @@ describe("conversationView", () => {
     const guarded = capabilities({ send: { support: "supported", delivery: "guarded-terminal" } });
     expect(view({ events: [], capabilities: guarded })).toEqual({
       thread: false,
-      notice: { title: "New conversation", detail: "Write a message below to start." },
+      notice: { title: "New conversation", detail: "Write a message below to start.", welcome: true },
     });
   });
 

@@ -32,7 +32,8 @@ agent is idle. Claude only, under the existing Conversation flags and capabiliti
 | Stop pressed from MI | the whole queue `failed` / `turn-stopped`; there is no resume |
 
 A held head stopped at a draft is answered like any draft: the same id and body again with
-`replaceDraft`. A `failed` held message keeps its id until the receipt expires, so sending it again
+`replaceDraft`. The web offers no Replace for a held head: it waits until the draft is gone, or the
+person takes it back with Recover. A `failed` held message keeps its id until the receipt expires, so sending it again
 takes a new action id.
 
 A `/clear` typed by MI ends the held messages `identity-changed` at once

@@ -31,9 +31,12 @@ Reading exactly the same session: A, and B for the events hooks report. Acting o
 session: A (typing into the pane) and B (answering a request that session is making). C does neither
 for a TUI already running, going by how those modes are designed; MI-74 did not trial them.
 
+The table is what was known when deciding. Since then B also answers Claude's approvals and questions
+(MI-94, MI-119), so A and B are both built.
+
 ## Decision
 
-A for reading and sending, B later for Claude approvals. Claude is the first interactive provider.
+A for reading and sending, B later for Claude approvals (built since). Claude is the first interactive provider.
 
 Rejected for the MVP, with no exception:
 
@@ -163,12 +166,13 @@ this list only with a signal that closes its race, not with a lock.
 
 ## Approvals and questions
 
-For Claude the MVP shows that a request may be pending and links to Terminal: MI's `waiting` state
-can outlive the request (after the answer while the tool runs, and after Escape). A Codex approval
-cannot be told apart from a running tool, so nothing is shown for it. Answering from MI ships behind
-its own gate, for Claude only, through `PermissionRequest`: the answer is bound to that hook invocation
-(it carries no `tool_use_id`, so it cannot be matched to the transcript by id), expires, and the
-terminal dialog stays usable. MI's current 5 s hook timeout is too short for a person.
+MI's `waiting` state can outlive the request (after the answer while the tool runs, and after
+Escape), so on its own it only says that a request may be pending, with a link to Terminal. A Codex
+approval cannot be told apart from a running tool, so nothing is shown for it. Answering from MI is
+behind its own `answer` flag, off by default, for Claude only, through a held `PermissionRequest`
+hook: the answer is bound to that hook invocation (it carries no `tool_use_id`, so it cannot be
+matched to the transcript by id), expires after 300 s (inside the hook's 310 s timeout), and the
+terminal dialog stays usable.
 
 ## Failing closed, fallback and versions
 

@@ -222,7 +222,9 @@ export function createOutbox(io: OutboxIo) {
     if (code === "terminal-draft" && !away(message, key)) {
       const conflict: string | undefined = message.continuing ? undefined : receipt.draft?.revision;
       if (message.continuing) return drop(key, actionId, { phase: "failed", detail });
-      return giveBack(key, key, { ...message, detail }, conflict);
+      // Never joined with what was typed since: "Replace" would send both. It keeps its own row.
+      const box: Box = get(key);
+      if (box.draft === "" && box.files.length === 0) return giveBack(key, key, { ...message, detail }, conflict);
     }
     fail(key, find(key, actionId)!, detail);
   };

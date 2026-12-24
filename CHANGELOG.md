@@ -3,6 +3,7 @@
 ## Unreleased
 
 - MI-127: Gemini (the `agy` CLI) is an agent like the others: New instance, Settings and `mi child create --provider gemini`, with messages, states, usage and resume. It is turned on once in an existing install and shows as not available when `agy` is missing. Close Gemini instances before going back to an older MI.
+- MI-125: Conversation was tried against a real agent, row by row (docs/mi-3.0/acceptance.md, with what is still open). A message refused for a Terminal draft is no longer joined with what was typed since, opened rows stay open after visiting Settings or Terminal, and the composer, Stop, thumbnails and new conversation match the design.
 
 - MI-127: `mi child create --provider claude|codex`, with the model and effort checked first. Codex children take messages, report the same states as Claude children and resume their own conversation; a child nobody opened in a browser now resumes too. `mi child list` and live-status say the provider, and a conductor token can read live-status of its own children.
 

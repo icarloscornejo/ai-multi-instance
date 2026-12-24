@@ -415,12 +415,19 @@ describe("outbox failures", () => {
 
   it("gives a message stopped by a Terminal draft back, with the conflict", async () => {
     const { outbox, send, sends } = setup();
-    outbox.setDraft("k", "typed since");
     const outcome = send("one");
+    await sends[0].answer(receipt("failed", "terminal-draft", { draft: { revision: "r1" } }));
+    expect(outbox.get("k")).toMatchObject({ draft: "one", conflict: "r1", sent: [] });
+    expect(await outcome).toMatchObject({ phase: "failed" });
+  });
+
+  it("never joins it with what was typed since: it stays a failed row of its own", async () => {
+    const { outbox, send, sends } = setup();
+    void send("one");
     outbox.setDraft("k", "and more");
     await sends[0].answer(receipt("failed", "terminal-draft", { draft: { revision: "r1" } }));
-    expect(outbox.get("k")).toMatchObject({ draft: "one\nand more", conflict: "r1", sent: [] });
-    expect(await outcome).toMatchObject({ phase: "failed" });
+    expect(outbox.get("k")).toMatchObject({ draft: "and more", sent: [{ text: "one", phase: "failed" }] });
+    expect(outbox.get("k").conflict).toBeUndefined();
   });
 });
 

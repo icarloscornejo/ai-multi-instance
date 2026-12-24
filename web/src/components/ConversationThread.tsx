@@ -486,15 +486,24 @@ function RowView({ row, state, current, top }: { row: Row; state: TurnState; cur
 const RAIL: string =
   "ml-[10px] flex min-w-0 flex-col gap-[10px] border-l border-line2 pb-[6px] pl-[24px] max-md:pl-[16px] [&>div>[data-group]_[data-rail]]:-ml-[33px] [&>div>[data-group]_[data-rail]]:bg-terminal [&>div>[data-group]_[data-rail]]:outline-4 [&>div>[data-group]_[data-rail]]:outline-solid [&>div>[data-group]_[data-rail]]:outline-terminal max-md:[&>div>[data-group]_[data-rail]]:-ml-[25px]";
 
+// What the person opened or closed, by conversation: leaving the tab or visiting Settings unmounts the thread.
+const folded = new Map<string, ReadonlyMap<string, boolean>>();
+
 export function Thread({ events, agent, status }: { events: ConversationEvent[]; agent: string; status: ConversationStatus }): ReactElement {
   const known = useRef<KnownKeys>({ actions: new Map(), groups: new Map(), turns: new Map() });
-  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const onFold = useCallback((key: string, open: boolean, pin?: string): void => {
-    setChoices((held) => {
-      const next = new Map(held).set(key, open);
-      return pin === undefined ? next : next.set(pin, true);
-    });
-  }, []);
+  const conversationKey: string = events[0]?.conversationKey ?? "";
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(() => folded.get(conversationKey) ?? new Map());
+  const onFold = useCallback(
+    (key: string, open: boolean, pin?: string): void => {
+      setChoices((held) => {
+        const next = new Map(held).set(key, open);
+        if (pin !== undefined) next.set(pin, true);
+        folded.set(conversationKey, next);
+        return next;
+      });
+    },
+    [conversationKey],
+  );
   const folds: Folds = useMemo(() => ({ choices, onFold }), [choices, onFold]);
   const turns: Turn[] = toTurns(events);
   const keys: string[] = keepKeys(turns, known.current);
