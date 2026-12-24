@@ -1,19 +1,74 @@
-// The send box of the Conversation view. Every send is confirmed: nothing can tell whether the
-// terminal holds a draft or a menu. A confirmed message shows in the thread at once, marked until the
-// transcript has it. Stop is one press: it says requested until the agent says it was interrupted.
-// Attached images stay here until Send; "/" lists the commands, and picking one only fills the draft.
-import { useId, useRef, useState, type ReactNode } from "react";
+// The send box of the Conversation view. A typed message is confirmed before it goes: nothing can
+// tell whether the terminal holds a draft or a menu. It shows in the thread at once, marked until the
+// transcript has it. Stop is one press: Interrupted only once the agent says so, and then Continue
+// sends a new turn with its own press. Attached images stay here until Send; "/" lists the commands,
+// and picking one only fills the draft.
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isComposerCommand, SLASH_COMMANDS, type SlashCommand } from "../../../server/src/slashCommands";
 import { api } from "../api";
 import { imageProblem, MAX_IMAGES, PASTABLE_IMAGE_ACCEPT, pickPastedImage } from "../pastedImage";
 import { slashMatches } from "../slashMenu";
 import { conversationOutbox, useOutbox } from "../conversationOutbox";
-import { sensitiveActionsAllowed, type ConversationState } from "../conversationStore";
-import { sendBlocked, sendResult, sendsOnEnter, stopResult, type SendResult } from "../conversationView";
+import { conversationStore, sensitiveActionsAllowed, type ConversationState } from "../conversationStore";
+import { planCount, sendBlocked, sendResult, sendsOnEnter, stopResult, turnRunning, type SendResult } from "../conversationView";
 import { useMediaQuery } from "../hooks/useIsMobile";
 import { inputClassName } from "../ui";
-import type { WaitEvidence } from "../types";
+import type { ConversationEvent, WaitEvidence } from "../types";
 import { Button } from "./primitives";
+
+const CONTINUE_TEXT = "Continue from where you were interrupted, with the same context.";
+
+// The last stop asked for. Outside the component, so it and its late answer outlive a look at another
+// tab. `resumed`: a message is on its way or accepted. `over`: nothing more to offer, no turn promised.
+interface Stop {
+  conversationKey: string;
+  turn: string;
+  phase: "requested" | "confirmed" | "unconfirmed" | "failed" | "resumed" | "over";
+  // The newest event when it was confirmed: a user message after it is a later turn.
+  since?: string;
+  warning?: Refusal;
+}
+
+let held: Stop | undefined;
+const heldListeners = new Set<() => void>();
+const hold = (next: Stop | undefined): void => {
+  held = next;
+  for (const listener of heldListeners) listener();
+};
+const subscribeHeld = (listener: () => void): (() => void) => {
+  heldListeners.add(listener);
+  return () => void heldListeners.delete(listener);
+};
+const readHeld = (): Stop | undefined => held;
+
+const newestAt = (events: readonly ConversationEvent[]): string | undefined =>
+  events.reduce<string | undefined>(
+    (newest, { timestamp }) => (newest === undefined || Date.parse(timestamp) > Date.parse(newest) ? timestamp : newest),
+    undefined,
+  );
+
+// The pressed button goes away: the focus stays on the panel.
+const keepFocus = (button: HTMLElement): void => button.closest<HTMLElement>('[role="tabpanel"]')?.focus();
+
+// Counts from the server's start of the turn. The interval only redraws: it never ends a turn.
+function Working({ turn }: { turn?: string }): ReactNode {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setTick((tick) => tick + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds: number | undefined =
+    turn === undefined ? undefined : Math.max(0, Math.floor((Date.now() - Date.parse(turn)) / 1000));
+  return (
+    <span className="flex items-center gap-[8px] text-txt-primary">
+      <span aria-hidden="true" className="spinner" />
+      <span role="status">Working</span>
+      {seconds !== undefined && (
+        <span aria-hidden="true" className="tabular-nums text-txt-secondary">{`${Math.floor(seconds / 60)}m ${seconds % 60}s`}</span>
+      )}
+    </span>
+  );
+}
 
 // Not crypto.randomUUID: it is missing on the plain http of the local network.
 const newActionId = (): string =>
@@ -28,6 +83,8 @@ interface ComposerProps {
   // Something else on screen has the Open Terminal button, or none is needed.
   hideTerminal: boolean;
   onResult: (refusal: Refusal | undefined) => void;
+  // Takes back a warning, if it is still the one shown.
+  onWithdraw: (refusal: Refusal) => void;
   // A message was just put in the thread.
   onSent: () => void;
 }
@@ -56,7 +113,7 @@ export function SendRefusal({ refusal, onOpenTerminal }: { refusal?: Refusal; on
 }
 
 // Keyed by conversation, so a draft never goes to another session.
-export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerminal, hideTerminal, onResult, onSent }: ComposerProps): ReactNode {
+export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerminal, hideTerminal, onResult, onWithdraw, onSent }: ComposerProps): ReactNode {
   const conversationKey: string = state.identity!.conversationKey;
   // Outside the component, so it is still there after another view, tab or session.
   const { draft: text, files, sent } = useOutbox(conversationKey);
@@ -74,7 +131,52 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
   const [confirming, setConfirming] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const touch: boolean = useMediaQuery("(pointer: coarse)");
-  const blocked: string | undefined = sendBlocked(state, wait);
+
+  const stored: Stop | undefined = useSyncExternalStore(subscribeHeld, readHeld, readHeld);
+  const asked: Stop | undefined =
+    stored?.conversationKey === conversationKey && (turn === undefined || turn === stored.turn) ? stored : undefined;
+  const { since } = asked ?? {};
+  const laterTurn: boolean =
+    since !== undefined &&
+    state.events.some(
+      (event) =>
+        event.kind === "message" && event.role === "user" && event.agentId === undefined && Date.parse(event.timestamp) > Date.parse(since),
+    );
+  const phase: Stop["phase"] | undefined = asked?.phase === "confirmed" && laterTurn ? "over" : asked?.phase;
+  const halted: boolean = phase === "confirmed" || phase === "resumed" || phase === "over";
+  const running: boolean = turnRunning(state, wait, turn) && !halted;
+  const live: boolean = sensitiveActionsAllowed(state);
+  const blocked: string | undefined = sendBlocked(
+    {
+      ...state,
+      status:
+        phase === "confirmed" ? "idle" : running ? "running" : phase === "over" && state.status === "running" ? "unknown" : state.status,
+    },
+    wait,
+  );
+  const waitingTurn: boolean = phase === "resumed" && blocked !== undefined && live && wait === undefined;
+  const count = phase === "confirmed" ? planCount(state.events) : undefined;
+
+  // The stop of another conversation is dropped, with any answer still on its way.
+  useEffect(() => {
+    if (held !== undefined && held.conversationKey !== conversationKey) hold(undefined);
+  }, [conversationKey]);
+  const previousStatus = useRef(state.status);
+  // A new turn ends the stop: another turn start, or running after idle (the same turn can wait).
+  useEffect(() => {
+    const was = previousStatus.current;
+    previousStatus.current = state.status;
+    if (held?.conversationKey !== conversationKey) return;
+    if ((turn === undefined || turn === held.turn) && !(was === "idle" && state.status === "running")) return;
+    if (held.warning !== undefined) onWithdraw(held.warning);
+    hold(undefined);
+  }, [turn, state.status]);
+  // Also after coming back to the tab: the answer may have arrived meanwhile.
+  const warning: Refusal | undefined = asked?.warning;
+  useEffect(() => {
+    if (warning !== undefined) onResult(warning);
+  }, [warning]);
+
   // The request can outlive its message: the transcript may have it before the answer arrives.
   const [posting, setPosting] = useState(false);
   const inFlight: boolean = posting || sent.some((each) => each.phase === "sending");
@@ -110,18 +212,30 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     setConfirming(true);
   };
 
-  const send = async (): Promise<void> => {
+  // `continuing`: Continue's own text, which leaves the draft and its images as they are.
+  const send = async (message: string, attached: File[], continuing: boolean = false): Promise<void> => {
     const actionId: string = newActionId();
-    const since: string | undefined = state.events.reduce<string | undefined>(
-      (newest, { timestamp }) => (newest === undefined || Date.parse(timestamp) > Date.parse(newest) ? timestamp : newest),
-      undefined,
+    const keepingDraft = (change: () => void): void => {
+      const { draft, files: kept } = conversationOutbox.get(conversationKey);
+      change();
+      if (!continuing) return;
+      conversationOutbox.setDraft(conversationKey, draft);
+      conversationOutbox.setFiles(conversationKey, kept);
+    };
+    // Before any await: a second press finds the stop already resumed.
+    const stoppedTurn: string | undefined =
+      held?.conversationKey === conversationKey && held.phase === "confirmed" ? held.turn : undefined;
+    if (stoppedTurn !== undefined) hold({ ...held!, phase: "resumed" });
+    const settle = (next: Stop["phase"]): void => {
+      if (held?.conversationKey === conversationKey && held.turn === stoppedTurn) hold({ ...held, phase: next });
+    };
+    keepingDraft(() =>
+      conversationOutbox.add(conversationKey, { actionId, text: message, since: newestAt(state.events), images: attached.length }),
     );
-    const attached: File[] = files;
-    conversationOutbox.add(conversationKey, { actionId, text, since, images: attached.length });
     setConfirming(false);
     setProblem(undefined);
     onSent();
-    box.current?.focus();
+    if (!continuing) box.current?.focus();
     setPosting(true);
     // Uploaded only now that Send is confirmed. The server takes back its own names, not paths.
     const images: string[] | undefined = await Promise.all(
@@ -129,69 +243,83 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     ).catch(() => undefined);
     if (images === undefined) {
       setPosting(false);
-      conversationOutbox.refused(conversationKey, actionId, text, attached);
+      keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, message, attached));
+      settle("confirmed");
       return onResult({ sent: false, refused: true, title: "Not sent", detail: "An image could not be uploaded." });
     }
     const answer: unknown = await api
-      .sendConversationMessage(instanceId, { actionId, conversationKey, text, ...(images.length > 0 && { images }) })
+      .sendConversationMessage(instanceId, { actionId, conversationKey, text: message, ...(images.length > 0 && { images }) })
       .catch(() => undefined);
     setPosting(false);
     const result: SendResult = sendResult(answer);
     if (result.sent) return conversationOutbox.answered(conversationKey, actionId, "sent");
-    if (result.refused) conversationOutbox.refused(conversationKey, actionId, text, attached);
+    // Nothing typed: the stop offers Continue again. Anything less certain never does.
+    settle(result.refused ? "confirmed" : "over");
+    if (result.refused) keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, message, attached));
     // Already in the transcript: there is nothing left to warn about.
     else if (!conversationOutbox.get(conversationKey).sent.some((each) => each.actionId === actionId)) return;
     else conversationOutbox.answered(conversationKey, actionId, "uncertain");
     onResult(result);
   };
 
-  // The stop asked for in this view. It stays with its turn, so the next one can be stopped.
-  const [asked, setAsked] = useState<{ turn: string; phase: "requested" | "confirmed" | "unconfirmed" }>();
-  const phase = asked !== undefined && asked.turn === turn ? asked.phase : undefined;
-  const stoppable: boolean = state.capabilities?.interrupt.support === "supported" && state.status === "running";
+  const stoppable: boolean =
+    state.capabilities?.interrupt.support === "supported" && state.status === "running" && !halted;
 
-  // The newest turn asked to stop: the answer for an older one must not land on it.
-  const latest = useRef<string>();
-  const stop = async (running: string): Promise<void> => {
-    latest.current = running;
+  const stop = async (running: string, button: HTMLElement): Promise<void> => {
+    keepFocus(button);
     onResult(undefined);
-    setAsked({ turn: running, phase: "requested" });
+    hold({ conversationKey, turn: running, phase: "requested" });
     const answer: unknown = await api
-      .stopConversationTurn(instanceId, {
-        actionId: newActionId(),
-        conversationKey: state.identity!.conversationKey,
-        turnStartedAt: running,
-      })
+      .stopConversationTurn(instanceId, { actionId: newActionId(), conversationKey, turnStartedAt: running })
       .catch(() => undefined);
-    if (latest.current !== running) return;
+    // The answer of a stop that has been dropped says nothing at all.
+    if (held?.conversationKey !== conversationKey || held.turn !== running) return;
     const refusal: Refusal | undefined = stopResult(answer);
-    // Only a warning is passed on: success must not clear one raised meanwhile.
-    if (refusal !== undefined) onResult(refusal);
-    // "Not stopped" typed nothing, so it can be pressed again.
-    if (refusal?.title === "Not stopped") setAsked(undefined);
-    else setAsked({ turn: running, phase: refusal === undefined ? "confirmed" : "unconfirmed" });
+    if (refusal === undefined) {
+      hold({ ...held, phase: "confirmed", since: newestAt(conversationStore(instanceId).getState().events) ?? running });
+    } else {
+      // "Not stopped" typed nothing, so it can be pressed again.
+      hold({ ...held, phase: refusal.title === "Not stopped" ? "failed" : "unconfirmed", warning: refusal });
+    }
+  };
+
+  const resume = (button: HTMLElement): void => {
+    if (held?.phase !== "confirmed") return;
+    keepFocus(button);
+    onResult(undefined);
+    void send(CONTINUE_TEXT, [], true);
   };
 
   const openTerminal = <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>;
 
   return (
     <div className={`${column} flex flex-col gap-[8px] py-[10px]`}>
-      {blocked !== undefined && (
+      {(running || blocked !== undefined) && (
         <div className={note}>
-          <span className="min-w-0 flex-[1_1_180px]">{blocked}</span>
-          {!hideTerminal && openTerminal}
+          {running && <Working turn={turn} />}
+          <span className="min-w-0 flex-[1_1_180px]">{waitingTurn ? "Waiting for the new turn to start." : blocked}</span>
+          {!hideTerminal && !confirming && live && wait === undefined && !running && !waitingTurn && openTerminal}
         </div>
       )}
       <div role="status" className={`${note} empty:hidden`}>
         {phase === "requested" && "Stop requested…"}
-        {phase === "confirmed" && "Stop confirmed. Your last prompt may be back in the terminal input."}
       </div>
+      {phase === "confirmed" && live && (
+        <div className={note}>
+          <strong className="text-txt-primary">Interrupted</strong>
+          {count !== undefined && <span>{`${count.done}/${count.total} steps done`}</span>}
+          <Button disabled={blocked !== undefined || inFlight || confirming} onClick={(event) => resume(event.currentTarget)}>
+            Continue
+          </Button>
+          <span className="basis-full">Sends a new turn that asks the agent to go on with the same context.</span>
+        </div>
+      )}
       {confirming ? (
         <div role="group" aria-label="Confirm sending" className={note}>
           <span className="min-w-0 flex-[1_1_240px]">
             MI cannot see a draft or a menu in the terminal. Anything already typed there is sent along.
           </span>
-          <Button variant="primary" disabled={sendOff} onClick={() => void send()}>
+          <Button variant="primary" disabled={sendOff} onClick={() => void send(text, files)}>
             Send now
           </Button>
           {/* Focused, so a second Enter never confirms. */}
@@ -337,8 +465,8 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
         </Button>
         {stoppable && (
           <Button
-            disabled={!sensitiveActionsAllowed(state) || wait !== undefined || turn === undefined || phase !== undefined}
-            onClick={() => void stop(turn!)}
+            disabled={!live || wait !== undefined || turn === undefined || (phase !== undefined && phase !== "failed")}
+            onClick={(event) => void stop(turn!, event.currentTarget)}
           >
             Stop
           </Button>

@@ -152,6 +152,73 @@ describe("stopping the running turn", () => {
     expect(outcome(await sender.stop(INSTANCE, request()))).toEqual(["uncertain", "stop-unconfirmed"]);
   }));
 
+  const message = () => ({ actionId: `send-${String((serial += 1)).padStart(6, "0")}`, conversationKey: "key-1", text: "go on" });
+  const submit: ConversationSenderDeps["paste"] = async (_session, _text, _pane, beforeEnter) => {
+    const submitted = await beforeEnter!();
+    return { submitted };
+  };
+
+  it("takes the next message after a stop it confirmed, though the hook still says working", async () => {
+    const { sender, paste } = setup({ paste: submit });
+    await sender.stop(INSTANCE, request());
+    expect(outcome(await sender.send(INSTANCE, message()))).toEqual(["dispatched", undefined]);
+    expect(paste).not.toHaveBeenCalled();
+  });
+
+  it("stays busy after <row> (every row)", async () => await eachRowAsync([
+    ["no stop", {}, false, { after: STOPPED, before: STOPPED }],
+    ["an unconfirmed stop", {}, true, { before: BUSY, after: BUSY }],
+    ["another turn", { readStateFile: vi.fn(async () => stateFile()) }, true, {}],
+  ], async (name, changes, stops, screens) => {
+    let turn = TURN;
+    let later: string | undefined;
+    const readStateFile = async (): Promise<string> => stateFile({ turnStartedAt: turn });
+    let pressed = false;
+    const capture = async (): Promise<string> => later ?? (pressed ? (screens.after ?? STOPPED) : (screens.before ?? BUSY));
+    const pressKey = async (): Promise<void> => void (pressed = true);
+    const { sender } = setup({ ...changes, readStateFile, capture, pressKey });
+    if (stops) await sender.stop(INSTANCE, request());
+    // The screen reads as interrupted by the time of the send: only the confirmed stop is missing.
+    if (name === "an unconfirmed stop") later = STOPPED;
+    if (name === "another turn") turn = "2026-12-14T10:30:00Z";
+    expect(outcome(await sender.send(INSTANCE, message()))).toEqual(["failed", "busy"]);
+  }));
+
+  it("stays busy once the screen no longer says interrupted", async () => {
+    let shown = BUSY;
+    let pressed = false;
+    const { sender } = setup({
+      capture: async () => shown,
+      pressKey: async () => void ((pressed = true), (shown = STOPPED)),
+    });
+    await sender.stop(INSTANCE, request());
+    expect(pressed).toBe(true);
+    shown = BUSY;
+    expect(outcome(await sender.send(INSTANCE, message()))).toEqual(["failed", "busy"]);
+  });
+
+  it("refuses a send right after a paste made since the stop", async () => {
+    let pasted: number | undefined;
+    const { sender, paste } = setup({ lastPasteAt: () => pasted, now: () => Date.parse(TURN) + 10_000 });
+    await sender.stop(INSTANCE, request());
+    pasted = Date.parse(TURN) + 10_000;
+    expect(outcome(await sender.send(INSTANCE, message()))).toEqual(["failed", "not-ready"]);
+    expect(paste).not.toHaveBeenCalled();
+  });
+
+  it("presses no Enter when the turn changes during the paste", async () => {
+    let turn = TURN;
+    const { sender } = setup({
+      readStateFile: async () => stateFile({ turnStartedAt: turn }),
+      paste: async (...parameters) => {
+        turn = "2026-12-14T10:30:00Z";
+        return submit(...parameters);
+      },
+    });
+    await sender.stop(INSTANCE, request());
+    expect(outcome(await sender.send(INSTANCE, message()))).toEqual(["uncertain", "pasted-not-submitted"]);
+  });
+
   it("is uncertain when the key could not be sent, and does not try again", async () => {
     const pressKey = vi.fn<ConversationSenderDeps["pressKey"]>(async () => Promise.reject(new Error("tmux")));
     const { sender } = setup({ pressKey });

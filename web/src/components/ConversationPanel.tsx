@@ -72,6 +72,26 @@ function History({ state, instanceId }: { state: ConversationState; instanceId: 
   );
 }
 
+// Nothing for a moment: a quick load must not flash a skeleton.
+const SKELETON_AFTER_MS = 300;
+
+function Loading(): ReactNode {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), SKELETON_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
+  return (
+    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-[14px] p-[20px]">
+      <span className="sr-only">Loading conversation</span>
+      {["w-[40%] self-end", "w-[85%]", "w-[70%]", "w-[55%] self-end", "w-[80%]"].map((shape) => (
+        <div key={shape} aria-hidden="true" className={`skel h-[16px] ${shape}`} />
+      ))}
+    </div>
+  );
+}
+
 interface NoticeProps {
   notice: ConversationNotice;
   docked: boolean;
@@ -89,7 +109,10 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
       }
     >
       <div className={`min-w-0 break-words text-[13px] text-txt-secondary ${docked ? "flex-[1_1_180px]" : ""}`}>
-        <strong className={`block text-[15px] ${notice.warn ? "text-status-warn" : "text-txt-primary"}`}>{notice.title}</strong>
+        <strong className={`block text-[15px] ${notice.warn ? "text-status-warn" : "text-txt-primary"}`}>
+          {notice.busy && <span aria-hidden="true" className="spinner mr-[8px] inline-block align-[-2px]" />}
+          {notice.title}
+        </strong>
         {notice.detail}
       </div>
       {notice.retry && (
@@ -210,6 +233,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
         role="status"
         className={`empty:absolute ${thread ? "max-h-[40%] flex-none overflow-auto" : "flex min-h-0 flex-1 overflow-auto"}`}
       >
+        {view.loading && <Loading key={instanceId} />}
         {notice && <Notice notice={notice} docked={thread} onRetry={store.retry} onOpenTerminal={onOpenTerminal} />}
       </div>
       {/* Above the card, so the card is what sits on the composer. */}
@@ -260,6 +284,8 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
           onOpenTerminal={onOpenTerminal}
           hideTerminal={noticeTerminal || refusal !== undefined || request !== undefined || closed?.phase === "expired"}
           onResult={(result) => setRefused(result && { instanceId, result })}
+          // Only that warning: one raised since stays.
+          onWithdraw={(result) => setRefused((current) => (current?.result === result ? undefined : current))}
           onSent={follow}
         />
       )}

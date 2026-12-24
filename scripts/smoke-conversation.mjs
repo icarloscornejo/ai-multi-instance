@@ -348,9 +348,17 @@ try {
     return "stop confirmed, same process";
   });
 
+  await row("Send right after a stop", "protocol", async () => {
+    await send("Stop counting. Reply with exactly the word FOXTROT-SIX and nothing else.");
+    await until("the answer", () => view.said("assistant", "FOXTROT-SIX"));
+    expect(agentPid(session) === first.pid, "the agent process changed");
+    await idle();
+    return "confirmed stop, then a new turn";
+  });
+
   await row("Permission modal", "UI (desktop) and protocol", async () => {
     const page = await openPage(1440, 900);
-    // An interrupted turn leaves no hook report, so the send waits for the next prompt's.
+    // An interrupted turn leaves no hook report; MI takes a send after a stop it confirmed.
     await typeLine(terminal, "Run this exact shell command and nothing else: curl -sS -o mi95-permission.txt https://example.com");
     const card = page.getByRole("region", { name: /Permission request/ });
     await card.waitFor({ timeout: 90_000 });

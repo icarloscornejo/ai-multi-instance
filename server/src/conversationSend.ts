@@ -26,7 +26,8 @@ import {
 } from "./tmux";
 import type { InstanceRecord } from "./types";
 
-// Right after a paste the agent can still read as idle: only an idle written since then counts.
+// Right after a paste the agent can still read as idle: only an idle written, or a stop confirmed,
+// since then counts.
 const SETTLE_FALLBACK_MS = 30_000;
 // The same pause a restart asks of a terminal client before it types.
 const MIN_CLIENT_IDLE_SECONDS = 2;
@@ -152,9 +153,17 @@ function remember(set: Set<string>, id: string): void {
   if (set.size > MAX_REMEMBERED_STOPS) set.delete(set.values().next().value!);
 }
 
+const turnKey = (conversationKey: string, turnStartedAt: string): string => `${conversationKey}|${turnStartedAt}`;
+
+// What the CLI says once a turn is interrupted: the input box, its line above it and no Escape hint.
+const isInterrupted = (screen: string): boolean =>
+  claudeScreen(screen) === "input" && showsInterrupted(screen) && !showsInterruptHint(screen);
+
 export function createConversationSender(deps: ConversationSenderDeps = defaultSenderDeps) {
   // Turns that already got their Escape: a second one can clear the input or open Claude's rewind.
   const stopped = new Set<string>();
+  // Turns whose stop was confirmed, with the time: no hook reports them over.
+  const interrupted = new Map<string, number>();
 
   // What stands between a stop and the Escape, or the pane to press it in.
   async function checkStop(instance: InstanceRecord, { conversationKey, turnStartedAt }: StopRequest): Promise<SendError | { pane: string }> {
@@ -189,7 +198,7 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
 
   // The receipt if nothing was pressed, else the pane to watch.
   async function press(instance: InstanceRecord, request: StopRequest): Promise<SendReceipt | { pane: string }> {
-    const turn: string = `${request.conversationKey}|${request.turnStartedAt}`;
+    const turn: string = turnKey(request.conversationKey, request.turnStartedAt);
     if (stopped.has(turn)) return receipt(request.actionId, "uncertain", "stop-already-requested");
     let pane: string;
     try {
@@ -211,12 +220,13 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
   }
 
   // Confirmed only by what the CLI says: a hint that is merely gone could be a turn that just ended.
-  async function confirm(instance: InstanceRecord, actionId: string, pane: string): Promise<SendReceipt> {
+  async function confirm(instance: InstanceRecord, actionId: string, pane: string, turn: string): Promise<SendReceipt> {
     try {
       for (let look = 0; look < STOP_LOOKS; look += 1) {
         await deps.sleep(STOP_LOOK_MS);
-        const screen: string = await deps.capture(pane);
-        if (claudeScreen(screen) === "input" && showsInterrupted(screen) && !showsInterruptHint(screen)) {
+        if (isInterrupted(await deps.capture(pane))) {
+          interrupted.set(turn, deps.now());
+          if (interrupted.size > MAX_REMEMBERED_STOPS) interrupted.delete(interrupted.keys().next().value!);
           return receipt(actionId, "confirmed");
         }
       }
@@ -243,21 +253,26 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     const version: string | null = await deps.claudeVersion(identity);
     if (!(extras ? claudeHasExtras(version) : claudeCanReceive(version))) return "send-unsupported";
     const entry: AgentStateEntry | undefined = await deps.agentState(instance);
-    if (entry?.state === "working") return "busy";
-    if (entry?.state === "waiting") return "needs-terminal";
     // The hook's own report too: it has to be this session and this process.
     const raw: string | null = await deps.readStateFile(instance.id);
     const reported = raw === null ? null : parseAgentStateFile(raw);
+    // A turn MI stopped still reads as working: it is over while the screen still says so.
+    const stoppedAt: number | undefined =
+      entry?.state === "working" && reported?.state === "working" && reported.turnStartedAt !== undefined
+        ? interrupted.get(turnKey(conversationKey, reported.turnStartedAt))
+        : undefined;
+    const ended: boolean = stoppedAt !== undefined && isInterrupted(await deps.capture(identity.paneId));
+    if (entry?.state === "working" && !ended) return "busy";
+    if (entry?.state === "waiting") return "needs-terminal";
     if (
-      entry?.state !== "idle" ||
-      reported?.state !== "idle" ||
-      reported.sessionId !== identity.sessionId ||
+      (!ended && (entry?.state !== "idle" || reported?.state !== "idle")) ||
+      reported?.sessionId !== identity.sessionId ||
       reported.paneJobPid !== identity.paneJobPid
     ) {
       return "not-ready";
     }
     if (await deps.paneInMode(identity.paneId)) return "needs-terminal";
-    return { pane: identity.paneId, idleSince: Date.parse(reported.updatedAt) };
+    return { pane: identity.paneId, idleSince: ended ? stoppedAt! : Date.parse(reported.updatedAt) };
   }
 
   async function dispatch(instance: InstanceRecord, request: SendRequest): Promise<SendReceipt> {
@@ -351,7 +366,9 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
       if (instance === undefined) return receipt(request.actionId, "failed", "instance-not-found");
       const pressed = await withSessionLock(instance.tmuxSession, () => press(instance, request));
       // Watched outside the lock: a stop that hangs must not hold the session.
-      return "pane" in pressed ? confirm(instance, request.actionId, pressed.pane) : pressed;
+      return "pane" in pressed
+        ? confirm(instance, request.actionId, pressed.pane, turnKey(request.conversationKey, request.turnStartedAt))
+        : pressed;
     },
   };
 }

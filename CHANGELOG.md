@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- MI-120: Conversation says what is going on. Working with the time since the turn started, a skeleton only when loading takes longer than 300 ms, a welcome on an empty conversation, Reconnecting with the thread still readable, and Interrupted with Continue once a Stop is confirmed. Open Terminal shows once at most.
+
 - MI-119: Conversation requests. Permission and question cards sit right above the message box, say what each option covers, and lead to Terminal only when they cannot be answered there. An answered question or permission stays in the thread, read from Claude's transcript.
 
 - MI-111: voice. The dev service now runs from a small MI app bundle with a microphone usage description, so macOS asks once and sessions started under a tmux server that starts after the switch can use Claude Code's /voice, also from the ai.local dashboard. Run `midev setup` once per Mac; see docs/services-and-remote.md, "Voice".

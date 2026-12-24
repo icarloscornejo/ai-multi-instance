@@ -51,7 +51,8 @@ All of these, or no send:
 
 - The `sessionId` is known and it, with the pane and process generation, is the one the person was
   looking at.
-- State is a positive `idle`. None or unknown means do not send.
+- State is a positive `idle`. None or unknown means do not send. The one exception: a turn whose
+  Stop MI confirmed, while the screen still says it was interrupted (no hook reports it over).
 - The target is the original pane, never the session's active one.
 - Checked before the paste and again right before Enter. If the second check fails: no Enter, receipt
   `uncertain`, no retry.
@@ -71,7 +72,8 @@ What the box holds decides the answer:
   mode): `needs-terminal`.
 
 So a send needs no confirmation each time, only on a conflict: the draft that the confirmation warned
-about is now seen. The web still asks every time until its own change lands.
+about is now seen. The web still asks every time until its own change lands. Continue, offered
+after a confirmed Stop, is confirmed by its own press: a draft in the box refuses it like any send.
 
 Residual races that no check closes: `/clear` or a kill between the check and the keystroke, and
 anyone typing in Terminal or an outside tmux client at the same time. Server locks do not reach them.

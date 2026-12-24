@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { CONVERSATION_CAPABILITY_NAMES, type ConversationCapabilities } from "../../server/src/conversationContract";
 import type { ConversationState } from "./conversationStore";
-import { canCompose, conversationView, sendBlocked, sendResult, sendsOnEnter, stopResult, type ConversationView } from "./conversationView";
+import {
+  canCompose,
+  conversationView,
+  planCount,
+  sendBlocked,
+  sendResult,
+  sendsOnEnter,
+  stopResult,
+  turnRunning,
+  type ConversationView,
+} from "./conversationView";
 import { eachRow } from "../../test-support/eachRow";
 
 const capabilities = (over: Partial<ConversationCapabilities> = {}): ConversationCapabilities => ({
@@ -36,7 +46,7 @@ describe("conversationView", () => {
   });
 
   it("is loading before the first snapshot", () => {
-    expect(view({}, nothing)).toEqual({ thread: false, notice: { title: "Loading the conversation" } });
+    expect(view({}, nothing)).toEqual({ thread: false, loading: true });
   });
 
   it("offers Retry and the terminal when it could not load", () => {
@@ -53,7 +63,8 @@ describe("conversationView", () => {
 
   it("shows a server error while stale, and keeps incomplete history out of the empty state", () => {
     expect(view({ stale: true, connection: "reconnecting", error: failed }).notice).toMatchObject({
-      detail: `Disconnected. Reconnecting… ${failed.message}`,
+      title: "Reconnecting…",
+      detail: `Showing the last content received. ${failed.message}`,
       retry: true,
       terminal: true,
     });
@@ -72,14 +83,12 @@ describe("conversationView", () => {
 
   it("says when stale content was last current, however it is stale", () => {
     const stale = { stale: true, freshAt: "2000-01-01T10:00:00.000Z" };
-    const title = "Showing the last content received.";
-    expect(view({ ...stale, connection: "connecting" }).notice).toEqual({ title, detail: "Updating… Last up to date at 10:00." });
-    expect(view({ ...stale, connection: "reconnecting" }).notice).toMatchObject({
-      detail: "Disconnected. Reconnecting… Last up to date at 10:00.",
-      warn: true,
-    });
+    const detail = "Showing the last content received. Last up to date at 10:00.";
+    expect(view({ ...stale, connection: "connecting" }).notice).toEqual({ title: "Updating…", detail });
+    expect(view({ ...stale, connection: "reconnecting" }).notice).toEqual({ title: "Reconnecting…", detail, warn: true, busy: true });
     expect(view({ ...stale, connection: "closed", error: failed }).notice).toMatchObject({
-      detail: `Disconnected. Last up to date at 10:00. ${failed.message}`,
+      title: "Disconnected",
+      detail: `${detail} ${failed.message}`,
       retry: true,
       terminal: true,
     });
@@ -97,6 +106,14 @@ describe("conversationView", () => {
       expect(view(over)).toMatchObject({ thread: false, notice: { title: "No messages yet", terminal: true } });
     }
     expect(view({ events: [], before: "h1" })).toEqual({ thread: true });
+  });
+
+  it("welcomes an empty conversation that has a box, with no terminal", () => {
+    const guarded = capabilities({ send: { support: "supported", delivery: "guarded-terminal" } });
+    expect(view({ events: [], capabilities: guarded })).toEqual({
+      thread: false,
+      notice: { title: "New conversation", detail: "Write a message below to start." },
+    });
   });
 
   it("says why a session is read-only and keeps the thread", () => {
@@ -184,6 +201,47 @@ describe("sending", () => {
       expect(stopResult(answer)).toEqual({ sent: false, refused: false, title: "MI could not confirm the stop", detail: "Check the terminal." });
     }
   });
+});
+
+describe("turnRunning", () => {
+  it("is <row> (every row)", () => eachRow([
+    ["on while the status says running", { status: "running" }, undefined, undefined, true],
+    ["on for a tool after an answered approval", { status: "waiting" }, undefined, "t", true],
+    ["off while an approval is waiting", { status: "waiting" }, "pending", "t", false],
+    ["off with no turn behind a waiting status", { status: "waiting" }, undefined, undefined, false],
+    ["off when idle", { status: "idle" }, undefined, "t", false],
+    ["off while disconnected", { status: "running", connection: "reconnecting" }, undefined, "t", false],
+  ] as const, (_name, over, wait, turn, expected) => {
+    expect(turnRunning({ ...loaded, ...over }, wait, turn)).toBe(expected);
+  }));
+});
+
+describe("planCount", () => {
+  const plan = (eventId: string, states: ("completed" | "pending")[], agentId?: string): ConversationState["events"][number] => ({
+    ...envelope,
+    eventId,
+    source: "transcript",
+    kind: "plan",
+    itemId: "p",
+    items: states.map((state) => ({ text: "step", state })),
+    ...(agentId !== undefined && { agentId }),
+  });
+  const prompt = loaded.events[0];
+
+  it("counts the last main thread plan of this turn", () => {
+    expect(planCount([prompt, plan("a", ["pending"]), plan("b", ["completed", "pending"]), plan("c", ["completed"], "sub")])).toEqual({
+      done: 1,
+      total: 2,
+    });
+  });
+
+  it("has none for <row> (every row)", () => eachRow([
+    ["a plan of an earlier turn", [plan("a", ["completed"]), { ...prompt, eventId: "u2" }]],
+    ["no plan", [prompt]],
+    ["an empty plan", [prompt, plan("a", [])]],
+  ], (_name, events) => {
+    expect(planCount(events)).toBeUndefined();
+  }));
 });
 
 describe("sendsOnEnter", () => {

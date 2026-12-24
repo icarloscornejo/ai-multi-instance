@@ -1,7 +1,7 @@
 // What the Conversation view says about the state of its store, and which buttons go with it.
 import { parseConversationReceipt } from "../../server/src/conversationContract";
 import { sensitiveActionsAllowed, type ConversationState } from "./conversationStore";
-import type { WaitEvidence } from "./types";
+import type { ConversationEvent, WaitEvidence } from "./types";
 
 // Only the terminal delivery has a send box: its confirm step is what that delivery needs.
 export function canCompose({ identity, capabilities }: ConversationState): boolean {
@@ -15,6 +15,26 @@ export function sendBlocked(state: ConversationState, wait: WaitEvidence | undef
   if (wait !== undefined) return "Sending is off while the agent may be waiting for you.";
   if (state.status === "running") return "Sending is off while the agent is working.";
   if (state.status !== "idle") return "Sending is off until MI can tell the agent is idle.";
+  return undefined;
+}
+
+// After an answered approval the hook still says waiting while the tool runs: the turn says it then.
+export function turnRunning(state: ConversationState, wait: WaitEvidence | undefined, turn: string | undefined): boolean {
+  if (!sensitiveActionsAllowed(state)) return false;
+  return state.status === "running" || (state.status === "waiting" && wait === undefined && turn !== undefined);
+}
+
+// Steps done in the last plan of the current turn: nothing is inferred from how the turn ended.
+export function planCount(events: readonly ConversationEvent[]): { done: number; total: number } | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event: ConversationEvent = events[index];
+    if (event.agentId !== undefined) continue;
+    if (event.kind === "message" && event.role === "user") return undefined;
+    if (event.kind === "plan") {
+      if (event.items.length === 0) return undefined;
+      return { done: event.items.filter((item) => item.state === "completed").length, total: event.items.length };
+    }
+  }
   return undefined;
 }
 
@@ -67,12 +87,16 @@ export interface ConversationNotice {
   terminal?: boolean;
   // Open Terminal also puts the keyboard in the terminal: the answer is typed there.
   focusTerminal?: boolean;
+  // Something is being done about it: a spinner goes with the title.
+  busy?: boolean;
 }
 
 export interface ConversationView {
   // false: the notice is all there is.
   thread: boolean;
   notice?: ConversationNotice;
+  // The first content is on its way.
+  loading?: boolean;
 }
 
 const NOT_LOADED: string = "Could not load the conversation";
@@ -82,14 +106,13 @@ export const clockTime = (iso: string): string =>
 
 function staleNotice({ connection, freshAt, error }: ConversationState, formatTime: (iso: string) => string): ConversationNotice {
   const closed: boolean = connection === "closed";
-  const what: string =
-    connection === "connecting" ? "Updating…" : closed ? "Disconnected." : "Disconnected. Reconnecting…";
   const since: string = freshAt === undefined ? "" : ` Last up to date at ${formatTime(freshAt)}.`;
   const why: string = error === undefined ? "" : ` ${error.message}`;
   return {
-    title: "Showing the last content received.",
-    detail: `${what}${since}${why}`,
+    title: connection === "connecting" ? "Updating…" : closed ? "Disconnected" : "Reconnecting…",
+    detail: `Showing the last content received.${since}${why}`,
     ...(connection !== "connecting" && { warn: true }),
+    ...(connection === "reconnecting" && { busy: true }),
     ...((closed || error !== undefined) && { retry: true, terminal: true }),
   };
 }
@@ -110,9 +133,10 @@ export function conversationView(
 ): ConversationView {
   const view: ConversationView = storeView(state, formatTime, pending);
   if (wait === undefined) return view;
+  const detail: string = WAITS[wait].detail + (state.connection === "reconnecting" ? " Reconnecting…" : "");
   return {
     thread: view.thread,
-    notice: { ...WAITS[wait], terminal: true, focusTerminal: true, ...(view.notice?.retry && { retry: true }) },
+    notice: { ...WAITS[wait], detail, terminal: true, focusTerminal: true, ...(view.notice?.retry && { retry: true }) },
   };
 }
 
@@ -126,7 +150,7 @@ function storeView(state: ConversationState, formatTime: (iso: string) => string
   }
   if (identity === undefined) {
     // Dropped before the first snapshot counts as not loaded, even while it keeps trying.
-    if (error === undefined && connection === "connecting") return { thread: false, notice: { title: "Loading the conversation" } };
+    if (error === undefined && connection === "connecting") return { thread: false, loading: true };
     return { thread: false, notice: { title: NOT_LOADED, detail: error?.message, warn: true, retry: true, terminal: true } };
   }
   if (stale) return { thread: true, notice: staleNotice(state, formatTime) };
@@ -137,6 +161,8 @@ function storeView(state: ConversationState, formatTime: (iso: string) => string
     return { thread: !empty, notice: { title: NOT_LOADED, detail: error.message, warn: true, retry: true, terminal: true } };
   }
   if (empty) {
+    // With a box the conversation can be started here.
+    if (canCompose(state)) return { thread: false, notice: { title: "New conversation", detail: "Write a message below to start." } };
     return { thread: false, notice: { title: "No messages yet", detail: "Messages show up here as the agent writes them.", terminal: true } };
   }
   const send = capabilities?.send;
