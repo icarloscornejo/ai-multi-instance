@@ -6,6 +6,7 @@ import type { IdentityResolution } from "./conversationIdentity";
 import { createReceiptStore, type SendReceipt } from "./conversationReceipts";
 import { createConversationSender, type ConversationSenderDeps } from "./conversationSend";
 import { withSessionLock } from "./sessionLock";
+import { SLASH_COMMANDS } from "./slashCommands";
 import type { InstanceRecord } from "./types";
 import { eachRowAsync } from "../../test-support/eachRow";
 
@@ -64,6 +65,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}) {
     resolveImage: async () => undefined,
     readInput: async () => "",
     clearInput: async () => true,
+    commands: async () => [...(SLASH_COMMANDS.claude ?? []), { name: "/team:ship", description: "", runs: "composer" }],
+    commandEnded: async () => false,
     ...changes,
   };
   return { sender: createConversationSender(deps), paste: (changes.paste as typeof paste | undefined) ?? paste };
@@ -90,14 +93,14 @@ describe("sending a prompt", () => {
   });
 
   it("types nothing for <row> (every row)", async () => await eachRowAsync([
-    ["a shell command of Claude's", "!rm -rf /", "unsupported-text"],
+    ["a shell command of Claude's", "!rm -rf /", "shell-line"],
     ["a slash command after blank lines", "\n /clear", "unsupported-text"],
     ["a control character in a command's arguments", "/code-review a\u0003b", "unsafe-text"],
     ["an escape sequence", "a\u001b[201~b", "unsafe-text"],
     ["a control character", "a\u0003b", "unsafe-text"],
     ["a trailing semicolon", "ls;", "unsafe-text"],
     ["a trailing backslash, which would make Enter a new line", "cd C:\\tools\\ ", "unsafe-text"],
-    ["a word that quits Claude", " quit\n", "unsupported-text"],
+    ["a word that quits Claude", " quit\n", "closes-agent"],
     ["over the size limit", "é".repeat(2001), "text-too-long"],
     ["blank text", "  \n ", "invalid-payload"],
   ], async (_name, text, code) => {
@@ -402,4 +405,88 @@ describe("a draft in the terminal", () => {
     expect(outcome(await sender.send(INSTANCE, request({ replaceDraft })))).toEqual(["failed", "needs-terminal"]);
     expect(paste).not.toHaveBeenCalled();
   }));
+});
+
+describe("commands", () => {
+  const CLAUDE = { claudeVersion: async () => "2.1.357" };
+
+  it("types <row> after the checks of a message (every row)", async () => await eachRowAsync(["/context", "/compact keep the plan", "/clear", "/team:ship now"], async (text) => {
+    const { sender, paste } = setup(CLAUDE);
+    expect(outcome(await sender.send(INSTANCE, request({ text })))).toEqual(["dispatched", undefined]);
+    expect(paste.mock.calls[0][1]).toBe(text);
+  }));
+
+  it("types nothing and holds nothing for <row> (every row)", async () => await eachRowAsync([
+    ["/config", "terminal-command"],
+    ["/cont", "terminal-command"],
+    ["!ls", "shell-line"],
+    ["/exit", "closes-agent"],
+  ], async (text, code) => {
+    const { sender, paste } = setup({ ...CLAUDE, agentState: async () => ({ state: "working" }) as AgentStateEntry });
+    expect(outcome(await sender.send(INSTANCE, request({ text, queue: true })))).toEqual(["failed", code]);
+    expect(paste).not.toHaveBeenCalled();
+  }));
+
+  it("closes the old conversation after /clear, until its session is seen alive again", async () => {
+    let clock = NOW;
+    let since = "2026-12-14T09:59:00.000Z";
+    const { sender, paste } = setup({ ...CLAUDE, now: () => clock, readStateFile: async () => stateFile({ since }) });
+    await sender.send(INSTANCE, request({ text: "/clear" }));
+    clock += 40_000;
+    expect(outcome(await sender.send(INSTANCE, request()))).toEqual(["failed", "identity-changed"]);
+    expect(paste).toHaveBeenCalledTimes(1);
+    since = new Date(clock).toISOString();
+    expect((await sender.send(INSTANCE, request())).state).toBe("dispatched");
+  });
+
+  it("closes the conversation also when /clear was pasted but not submitted", async () => {
+    const paste = vi.fn<ConversationSenderDeps["paste"]>(async () => ({ submitted: false }));
+    const { sender } = setup({ ...CLAUDE, paste });
+    expect((await sender.send(INSTANCE, request({ text: "/clear" }))).state).toBe("uncertain");
+    expect(outcome(await sender.send(INSTANCE, request()))).toEqual(["failed", "identity-changed"]);
+  });
+
+  it("keeps waiting for an open /compact when something else is pasted", async () => {
+    let clock = NOW;
+    let pasted: number | undefined;
+    const { sender } = setup({ ...CLAUDE, now: () => clock, lastPasteAt: () => pasted });
+    await sender.send(INSTANCE, request({ text: "/compact" }));
+    clock += 60_000;
+    pasted = clock - 40_000;
+    expect(outcome(await sender.send(INSTANCE, request()))).toEqual(["failed", "not-ready"]);
+  });
+
+  it("types the first message of the new conversation as soon as /clear wrote its output", async () => {
+    let pasted: number | undefined;
+    let key = "key-1";
+    let written = false;
+    const { sender } = setup({
+      ...CLAUDE,
+      resolve: async () => resolved({ conversationKey: key }),
+      lastPasteAt: () => pasted,
+      commandEnded: async () => written,
+    });
+    await sender.send(INSTANCE, request({ text: "/clear" }));
+    pasted = NOW;
+    key = "key-2";
+    const next = () => sender.send(INSTANCE, request({ conversationKey: "key-2" }));
+    expect(outcome(await next())).toEqual(["failed", "not-ready"]);
+    written = true;
+    expect((await next()).state).toBe("dispatched");
+  });
+
+  it("starts no local command after a stop that only the screen proves", async () => {
+    const screen = ["∷ Interrupted · What should Claude do instead?", "─".repeat(42), "❯ ", "─".repeat(42), "  ⏸ manual mode on"].join("\n");
+    let stopped = false;
+    const { sender, paste } = setup({
+      ...CLAUDE,
+      agentState: async () => ({ state: "working" }) as AgentStateEntry,
+      readStateFile: async () => stateFile({ state: "working", turnStartedAt: "2026-12-14T09:58:00.000Z" }),
+      capture: async () => (stopped ? screen : `${"─".repeat(42)}\n❯ \n${"─".repeat(42)}\n  esc to interrupt`),
+      pressKey: async () => void (stopped = true),
+    });
+    await sender.stop(INSTANCE, { actionId: "stop-000001", conversationKey: "key-1", turnStartedAt: "2026-12-14T09:58:00.000Z" });
+    expect(outcome(await sender.send(INSTANCE, request({ text: "/context" })))).toEqual(["failed", "not-ready"]);
+    expect(paste).not.toHaveBeenCalled();
+  });
 });

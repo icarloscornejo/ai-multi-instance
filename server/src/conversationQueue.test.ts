@@ -7,6 +7,7 @@ import type { IdentityResolution } from "./conversationIdentity";
 import { createReceiptStore, type SendReceipt } from "./conversationReceipts";
 import { createConversationSender, type ConversationSenderDeps } from "./conversationSend";
 import { withSessionLock } from "./sessionLock";
+import { SLASH_COMMANDS } from "./slashCommands";
 import type { InstanceRecord } from "./types";
 import { eachRowAsync } from "../../test-support/eachRow";
 
@@ -34,6 +35,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}, tickMs = 0) {
     submitted: true,
     pastedAt: undefined as number | undefined,
     typed: [] as string[],
+    // The last local command wrote its output.
+    written: false,
   };
   const resolve = async (instance: InstanceRecord): Promise<IdentityResolution> => {
     if (world.gone) return { status: "no-agent" } as IdentityResolution;
@@ -92,6 +95,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}, tickMs = 0) {
       world.draft = "";
       return true;
     },
+    commands: async () => SLASH_COMMANDS.claude ?? [],
+    commandEnded: async () => world.written,
     ...changes,
   };
   const sender = createConversationSender(deps, tickMs);
@@ -457,5 +462,43 @@ describe("sessions, limit and privacy", () => {
     expect(JSON.stringify(logs.map((log) => log.mock.calls))).not.toContain("canary");
     expect(JSON.stringify(context.receipts.list(INSTANCE.id))).not.toContain("canary");
     for (const log of logs) log.mockRestore();
+  });
+});
+
+describe("commands in the queue", () => {
+  async function held(...texts: string[]) {
+    const context = setup();
+    context.work();
+    const requests = texts.map((text) => message(text));
+    for (const each of requests) await context.sender.send(INSTANCE, each);
+    return { context, requests };
+  }
+
+  it("holds a command in its order, and /compact keeps the next one until it wrote its output", async () => {
+    const { context } = await held("/compact", "after");
+    await context.turn();
+    expect(context.world.typed).toEqual(["/compact"]);
+    // Past the 30 s fallback, with a newer idle: still compacting.
+    context.world.now += 60_000;
+    await context.turn();
+    expect(context.world.typed).toEqual(["/compact"]);
+    context.world.written = true;
+    await context.sender.drain();
+    expect(context.world.typed).toEqual(["/compact", "after"]);
+  });
+
+  it("gives a silent /compact ten minutes", async () => {
+    const { context } = await held("/compact", "after");
+    await context.turn();
+    context.world.now += 10 * 60_000;
+    await context.turn();
+    expect(context.world.typed).toEqual(["/compact", "after"]);
+  });
+
+  it("never types what was held for the conversation /clear ended", async () => {
+    const { context, requests } = await held("/clear", "old");
+    await context.turn();
+    expect(context.world.typed).toEqual(["/clear"]);
+    expect(outcome(context.receiptOf(requests[1].actionId))).toEqual(["failed", "identity-changed"]);
   });
 });

@@ -278,7 +278,7 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
     if (resolution.status === "resolved") watcher.provider = resolution.identity.provider;
     else watcher.provider = resolution.status === "unresolved" ? resolution.provider : instance.provider;
     // "unresolved" can be passing: only another conversation, or no agent, ends what was waiting.
-    if (resolution.status === "resolved") deps.receipts.moved(instance.id, resolution.identity.conversationKey);
+    if (resolution.status === "resolved") deps.receipts.moved(instance.id, resolution.identity.conversationKey, resolution.identity.generation);
     else if (resolution.status === "no-agent") deps.receipts.moved(instance.id, null);
     // Before the first read of the transcript.
     if (await stopIfTurnedOff(watcher)) return;

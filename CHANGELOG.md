@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- MI-123: Conversation commands. "/" lists the commands the session really has (built-ins, profile, project and plugins). Those that open no dialog, /clear, /compact and /context among them, run from the box and show their result in the thread; after /clear the tab follows the new conversation. The rest say to use the Terminal before sending.
+
 - MI-120: Conversation says what is going on. Working with the time since the turn started, a skeleton only when loading takes longer than 300 ms, a welcome on an empty conversation, Reconnecting with the thread still readable, and Interrupted with Continue once a Stop is confirmed. Open Terminal shows once at most.
 
 - MI-119: Conversation requests. Permission and question cards sit right above the message box, say what each option covers, and lead to Terminal only when they cannot be answered there. An answered question or permission stays in the thread, read from Claude's transcript.

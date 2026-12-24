@@ -191,6 +191,13 @@ describe("who may send", () => {
     expect(await (await stop({ "content-type": "text/plain" })).json()).toMatchObject({ error: { code: "invalid-payload" } });
   });
 
+  it("guards the command list the same way", async () => {
+    const list = (headers: Record<string, string>) => call("/instances/inst/conversation/commands", { headers });
+    expect((await list({ authorization: "Bearer anything" })).status).toBe(403);
+    world.auth = true;
+    expect((await list({})).status).toBe(401);
+  });
+
   it("guards withdraw the same way", async () => {
     const withdraw = (headers: Record<string, string>) =>
       call("/instances/inst/conversation/withdraw", {

@@ -55,6 +55,7 @@ import { applyFlagsPatch, conversationFlags, type ConversationFlags } from "./co
 import { conversationHistory, historyError,type HistoryReply } from "./conversationHistory";
 import { conversationReceipts } from "./conversationReceipts";
 import { conversationSender } from "./conversationSend";
+import { listCommands } from "./claudeCommands";
 import { conversationAnswers } from "./conversationAnswers";
 import { isWorkInstance, resolveTarget, scriptSender, scriptStates, scriptView, searchInstances } from "./scriptApi";
 import {
@@ -2175,6 +2176,22 @@ apiRouter.post(
   refuseToken,
   wrapAsync(async (request, response) => {
     response.json(await conversationSender.withdraw(await readableInstance(request.params.id, response), request.body));
+  })
+);
+
+// The commands this session has. Empty for a session that cannot be sent one.
+apiRouter.get(
+  "/instances/:id/conversation/commands",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    try {
+      const instance = await readableInstance(request.params.id, response);
+      if (instance) response.json(await listCommands(instance));
+      else response.status(404).json({ error: "This session no longer exists." });
+    } catch (error) {
+      console.error(`[server] conversation commands failed: ${(error as Error).name}`);
+      response.status(500).json({ error: "MI could not check this session." });
+    }
   })
 );
 

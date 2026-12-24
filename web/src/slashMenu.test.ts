@@ -23,9 +23,13 @@ describe("commands", () => {
     expect(completeCommand("/co", "/code-review")).toEqual({ text: "/code-review ", caret: 13 });
   });
 
-  it("sends a composer command as the transcript will show it, and other text as typed", () => {
-    expect(normalizeCommand("claude", "/code-review ")).toBe("/code-review");
-    expect(normalizeCommand("claude", "/code-review   fix ")).toBe("/code-review fix");
-    for (const text of ["/model  opus ", "  hello ", "/code-review a\nb"]) expect(normalizeCommand("claude", text)).toBe(text);
+  it("sends a command as the transcript will show it, and other text as typed", () => {
+    expect(normalizeCommand("/code-review ")).toBe("/code-review");
+    expect(normalizeCommand(" /team:ship   fix ")).toBe("/team:ship fix");
+    for (const text of ["  hello ", "/code-review a\nb", "/a/b "]) expect(normalizeCommand(text)).toBe(text);
+  });
+
+  it("completes a plugin's command", () => {
+    expect(slashMatches("/team:s", [{ name: "/team:ship", description: "", runs: "composer" }])).toHaveLength(1);
   });
 });

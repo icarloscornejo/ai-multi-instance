@@ -89,7 +89,7 @@ describe("prompts and answers", () => {
       prompt("notice", { origin: { kind: "task-notification" } }),
       prompt("peer", { origin: { kind: "peer" } }),
       prompt("system", { promptSource: "system" }),
-      prompt("<local-command-stdout>out</local-command-stdout>"),
+      prompt("<local-command-stdout></local-command-stdout>"),
       prompt("<local-command-caveat>caveat</local-command-caveat>"),
       prompt("<bash-stdout>out</bash-stdout>"),
       prompt("<system-reminder>rules</system-reminder>"),
@@ -346,5 +346,32 @@ describe("what was said to a permission prompt", () => {
     expect(alone(hook("allow"))).toMatchObject([{ kind: "approval", requestId: "t1", summary: "Allowed" }]);
     expect(labels(hook("deny"))).toEqual(["Denied"]);
     expect(alone(hook("allow", "PreToolUse"))).toEqual([]);
+  });
+});
+
+describe("local commands", () => {
+  const local = (content: string, extra: Fields = {}): TranscriptRecord => record({ type: "system", subtype: "local_command", content, ...extra });
+  const command = "<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args>all</command-args>";
+
+  it("keeps the command and its output, also past the meta record that follows", () => {
+    const sent: TranscriptRecord = local(command, { parentUuid: "before" });
+    const output: TranscriptRecord = local("<local-command-stdout>\u001b[1mContext\u001b[0m used 4%</local-command-stdout>", { parentUuid: uuidOf(sent) });
+    const meta: TranscriptRecord = prompt("Caveat", { isMeta: true, parentUuid: uuidOf(output) });
+    expect(parse(sent, output, meta)).toMatchObject([
+      { kind: "message", role: "user", text: "/context all" },
+      { kind: "tool_call", name: "Command output", tool: "command" },
+      { kind: "tool_result", status: "success", output: "Context used 4%" },
+    ]);
+  });
+
+  it("reads the same output from a user record, errors too, and nothing from an empty one", () => {
+    expect(parse(prompt("<local-command-stdout>Compacted</local-command-stdout>"))[1]).toMatchObject({ output: "Compacted" });
+    expect(parse(local("<local-command-stderr>No</local-command-stderr>"))[1]).toMatchObject({ status: "error", output: "No" });
+    expect(parse(local("<local-command-stdout></local-command-stdout>"))).toEqual([]);
+  });
+
+  it("says when the CLI did not know the command", () => {
+    const unknown = record({ type: "system", subtype: "informational", content: "Unknown command: /nope. Did you mean /help?" });
+    expect(parse(unknown)).toMatchObject([{ kind: "error", code: "unknown-command" }]);
   });
 });

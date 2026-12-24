@@ -4,7 +4,14 @@
 // says so, and then Continue sends a new turn with its own press. Images are picked, pasted or
 // dropped and stay here until the send; "/" lists the commands, and picking one only completes it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { isComposerCommand, SLASH_COMMANDS, type SlashCommand } from "../../../server/src/slashCommands";
+import {
+  COMMAND_REFUSALS,
+  commandRefusal,
+  parseCommand,
+  SLASH_COMMANDS,
+  type CommandRefusal,
+  type SlashCommand,
+} from "../../../server/src/slashCommands";
 import { api } from "../api";
 import { imageProblem, MAX_IMAGES, PASTABLE_IMAGE_ACCEPT, pastedFiles } from "../pastedImage";
 import { completeCommand, normalizeCommand, slashMatches } from "../slashMenu";
@@ -155,7 +162,22 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
   const { draft: text, files, sent, conflict } = useOutbox(conversationKey);
   const provider = state.identity!.provider;
   const canAttach: boolean = state.capabilities?.attachments.support === "supported";
-  const commands: SlashCommand[] = (state.capabilities?.slashCommands.support === "supported" && SLASH_COMMANDS[provider]) || [];
+  const canCommand: boolean = state.capabilities?.slashCommands.support === "supported";
+  // The session's own list, asked for once a command is being typed. The built-ins stand in until then.
+  const [listed, setListed] = useState<SlashCommand[]>();
+  const commands: SlashCommand[] = canCommand ? (listed ?? SLASH_COMMANDS[provider] ?? []) : [];
+  const typingCommand: boolean = canCommand && text.startsWith("/");
+  useEffect(() => {
+    if (!typingCommand) return;
+    void api
+      .getConversationCommands(instanceId)
+      .then((answer) => {
+        if (Array.isArray(answer) && answer.length > 0) setListed(answer);
+      })
+      .catch(() => {});
+  }, [instanceId, typingCommand]);
+  const generation: string | undefined = state.identity!.generation;
+  useEffect(() => conversationOutbox.arrived(instanceId, conversationKey, generation ?? ""), [instanceId, conversationKey, generation]);
   const [problem, setProblem] = useState<string>();
   const picker = useRef<HTMLInputElement>(null);
   const listId: string = useId();
@@ -217,12 +239,18 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
   // The request can outlive its message: the transcript may have it before the answer arrives.
   const [posting, setPosting] = useState(false);
   const inFlight: boolean = posting || sent.some((each) => each.phase === "sending");
-  const outgoing: string = normalizeCommand(provider, text);
-  const commandWithImages: boolean = files.length > 0 && isComposerCommand(provider, outgoing);
+  const outgoing: string = normalizeCommand(text);
+  const name: string | undefined = parseCommand(outgoing)?.name;
+  const commandWithImages: boolean = canCommand && files.length > 0 && name !== undefined;
+  // Said before sending. A name this list does not have yet is the server's to refuse.
+  const code: CommandRefusal | undefined = canCommand ? commandRefusal(outgoing, commands) : undefined;
+  const refusedCommand: CommandRefusal | undefined =
+    code === "terminal-command" && !commands.some((each) => each.name === name) ? undefined : code;
   // A refused send gives its images back, on top of any added meanwhile.
   const tooMany: boolean = files.length > MAX_IMAGES;
   const nothing: boolean = text.trim() === "" && files.length === 0;
-  const sendOff: boolean = blocked !== undefined || inFlight || nothing || commandWithImages || tooMany;
+  const sendOff: boolean =
+    blocked !== undefined || inFlight || nothing || commandWithImages || tooMany || refusedCommand !== undefined;
   const matches: SlashCommand[] =
     dismissed === text ? [] : slashMatches(text, commands, Math.min(caret ?? text.length, text.length));
   const highlighted: number = Math.min(active, matches.length - 1);
@@ -310,6 +338,8 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     onSent();
     if (!continuing) box.current?.focus();
     setPosting(true);
+    const clearing: boolean = parseCommand(message)?.name === "/clear";
+    if (clearing) conversationOutbox.clearing(instanceId, conversationKey, generation ?? "");
     // The server takes back its own names, not paths.
     const images: string[] | undefined = await Promise.all(
       attached.map(async (file) => (await api.uploadPastedImage(file)).path.split("/").pop()!),
@@ -335,6 +365,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     // Nothing typed: the stop offers Continue again. Anything less certain never does.
     settle(result.refused ? "confirmed" : "over");
     if (result.refused) {
+      if (clearing) conversationOutbox.stayed(instanceId);
       // Not for Continue: "Replace and send" would send what the box holds instead.
       const draft: string | undefined = continuing ? undefined : result.draft;
       keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, text, attached, draft));
@@ -426,7 +457,10 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
           ? "A command takes no images. Remove them to send it."
           : tooMany
             ? `A message can have ${MAX_IMAGES} images at most. Remove some to send it.`
-            : problem}
+            : refusedCommand !== undefined
+              ? COMMAND_REFUSALS[refusedCommand]
+              : problem}
+        {refusedCommand !== undefined && blocked === undefined && !hideTerminal && openTerminal}
       </div>
       {matches.length > 0 && (
         <ul id={listId} role="listbox" aria-label="Commands" className={`${popup} max-h-[220px] overflow-auto p-[5px]`}>

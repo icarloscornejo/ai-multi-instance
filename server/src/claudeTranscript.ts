@@ -3,6 +3,7 @@
 // out, never guessed. Pure: it opens nothing and logs nothing.
 import { MAX_TEXT, MAX_TOOL_RESULT_BYTES, parseConversationEvent } from "./conversationContract";
 import type { ConversationEvent, ConversationFileChange } from "./conversationContract";
+import { COMMAND_OUTPUT } from "./slashCommands";
 import { markerEvent, type TranscriptRecord } from "./transcriptReader";
 
 // ADR-002's ring, and half a message for one tool result.
@@ -223,6 +224,42 @@ export function createClaudeParser(
     emit({ ...event, ...flags });
   }
 
+  // What a local command printed, as a row of its own: Claude did not say it. True when the record is
+  // such an output, empty or not.
+  function commandOutput(content: unknown, base: Fields, id: string): boolean {
+    const found: RegExpExecArray | null =
+      typeof content === "string" ? /^<local-command-(stdout|stderr)>([\s\S]*?)<\/local-command-\1>/.exec(content) : null;
+    if (found === null) return false;
+    // Without the terminal's colours.
+    const output: string = found[2].replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").trim();
+    if (output === "") return true;
+    const flags: { truncated?: true } = {};
+    const callId: string = `${id}:command`;
+    emit({ ...base, eventId: `${id}:0`, kind: "tool_call", callId, name: COMMAND_OUTPUT, tool: "command" });
+    emit({
+      ...base,
+      eventId: `${id}:1`,
+      kind: "tool_result",
+      callId,
+      status: found[1] === "stderr" ? "error" : "success",
+      output: cut(output, MAX_TEXT, flags),
+      ...flags,
+    });
+    return true;
+  }
+
+  // A local command leaves system records: the command as the person's, then what it printed.
+  function systemRecord(record: Fields, base: Fields, id: string): void {
+    const content: string | undefined = string(record.content);
+    if (content === undefined) return;
+    if (record.subtype === "informational" && content.startsWith("Unknown command:")) {
+      const flags: { truncated?: true } = {};
+      emit({ ...base, eventId: `${id}:0`, kind: "error", code: "unknown-command", message: cut(content, MAX_ERROR, flags), ...flags });
+    } else if (record.subtype === "local_command" && !commandOutput(content, base, id) && content.startsWith("<command-name>")) {
+      userRecord({ ...record, message: { content } }, base, id);
+    }
+  }
+
   function userRecord(record: Fields, base: Fields, id: string): void {
     const content: unknown = fields(record.message).content;
     const results: unknown[] = list(content).filter((block) => fields(block).type === "tool_result");
@@ -236,6 +273,7 @@ export function createClaudeParser(
     // A meta record rewinds too: a resume restarts from before an unanswered prompt with one.
     if (parent !== undefined && record.isCompactSummary !== true) rewind(parent);
     if (record.isMeta === true || record.isCompactSummary === true || record.isVisibleInTranscriptOnly === true) return;
+    if (commandOutput(content, base, id)) return;
     const text: string = visibleText(content);
     if (text.startsWith("[Request interrupted by user")) {
       emit({ ...base, eventId: `${id}:0`, kind: "status", value: "interrupted" });
@@ -320,6 +358,8 @@ export function createClaudeParser(
     else if (type === "assistant") assistantRecord(record, base, id);
     else if (type === "system" && record.subtype === "turn_duration") {
       emit({ ...base, eventId: `${id}:0`, kind: "status", value: "completed" });
+    } else if (type === "system") {
+      systemRecord(record, base, id);
     } else if (type === "attachment") {
       const attachment: Fields = fields(record.attachment);
       // A permission answered through a hook: the result does not say what was decided.

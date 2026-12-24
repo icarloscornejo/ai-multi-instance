@@ -123,6 +123,7 @@ async function open(page: Page, setup: Setup = {}): Promise<Mock> {
         mock.asked += 1;
         return route.fulfill({ json: mock.requests });
       }
+      if (pathname.endsWith("/commands")) return route.fulfill({ status: 404, json: {} });
       (pathname.endsWith("/answer") ? mock.answers : mock.sends).push(route.request().postDataJSON());
       return route.fulfill({ json: { schemaVersion: 1, type: "receipt", actionId: "a1", ...mock.reply } });
     },

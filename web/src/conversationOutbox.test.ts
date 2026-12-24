@@ -189,3 +189,46 @@ describe("outbox images", () => {
     expect(outbox.get("k").sent).toEqual([]);
   });
 });
+
+describe("after /clear", () => {
+  const file = new File(["x"], "a.png");
+  function cleared(): Outbox {
+    const outbox = createOutbox();
+    outbox.add("k1", { actionId: "c", text: "/clear" });
+    outbox.clearing("inst", "k1", "g");
+    outbox.setDraft("k1", "typed meanwhile");
+    outbox.setFiles("k1", [file]);
+    return outbox;
+  }
+
+  it("moves the draft and images to the next conversation of the same process, once", () => {
+    const outbox = cleared();
+    outbox.setDraft("k2", "newer");
+    outbox.arrived("inst", "k1", "g");
+    outbox.arrived("inst", "k2", "g");
+    outbox.arrived("inst", "k3", "g");
+    expect(outbox.get("k2")).toMatchObject({ draft: "typed meanwhile\nnewer", files: [file], sent: [] });
+    expect(outbox.get("k1")).toMatchObject({ draft: "", files: [] });
+    expect(outbox.get("k3").draft).toBe("");
+  });
+
+  it("carries nothing to a restarted process, or when nothing was typed by /clear", () => {
+    const restarted = cleared();
+    restarted.arrived("inst", "k2", "other");
+    expect(restarted.get("k2").draft).toBe("");
+    const refused = cleared();
+    refused.stayed("inst");
+    refused.arrived("inst", "k2", "g");
+    expect(refused.get("k2").draft).toBe("");
+  });
+
+  it("gives a send refused after the move to the new box, without a conflict", () => {
+    const outbox = createOutbox();
+    outbox.add("k1", { actionId: "a", text: "late" });
+    outbox.clearing("inst", "k1", "g");
+    outbox.arrived("inst", "k2", "g");
+    outbox.refused("k1", "a", "late", [file], "revision");
+    expect(outbox.get("k2")).toMatchObject({ draft: "late", files: [file], conflict: undefined });
+    expect(outbox.get("k1")).toMatchObject({ draft: "", files: [], sent: [] });
+  });
+});

@@ -220,6 +220,18 @@ describe("receipts on the live stream", () => {
     await hub.tick();
     expect(receiptsOf(socket).at(-1)).toBe("action-1:uncertain");
   });
+
+  it("says a /clear is confirmed when the same process moves to another conversation", async () => {
+    const hub: ConversationHub = makeHub();
+    const socket: FakeSocket = await join(hub);
+    dispatch("action-1");
+    receipts.clears("action-1", (await resolve() as { identity: { generation: string } }).identity.generation);
+    await hub.tick();
+    key = "k2";
+    clock += 10_000;
+    await hub.tick();
+    expect(receiptsOf(socket).at(-1)).toBe("action-1:confirmed");
+  });
 });
 
 describe("the flags on the live stream", () => {

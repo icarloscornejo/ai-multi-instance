@@ -33,6 +33,9 @@ export function createOutbox() {
   // Events that already stand for a message: one replaces at most one.
   const used = new Set<string>();
   const listeners = new Set<() => void>();
+  // The /clear posted per instance, and the sends that follow their draft to another conversation.
+  const clears = new Map<string, { from: string; generation: string }>();
+  const followers = new Map<string, string>();
 
   const get = (key: string): Box => boxes.get(key) ?? EMPTY;
   const set = (key: string, box: Box): void => {
@@ -65,8 +68,36 @@ export function createOutbox() {
       set(key, { draft: "", files: [], sent: [...get(key).sent, { ...message, phase: "sending" }] });
     },
     answered: advance,
+    // A /clear is on its way: what is written from here belongs to the conversation it opens.
+    clearing(instanceId: string, key: string, generation: string): void {
+      clears.set(instanceId, { from: key, generation });
+    },
+    // It was not typed.
+    stayed(instanceId: string): void {
+      clears.delete(instanceId);
+    },
+    // The instance shows `key` now: the draft follows a /clear, never a restart.
+    arrived(instanceId: string, key: string, generation: string): void {
+      const clear = clears.get(instanceId);
+      if (clear === undefined || clear.from === key) return;
+      clears.delete(instanceId);
+      if (clear.generation !== generation) return;
+      const from: Box = get(clear.from);
+      const to: Box = get(key);
+      set(key, { ...to, draft: [from.draft, to.draft].filter(Boolean).join("\n"), files: [...from.files, ...to.files] });
+      set(clear.from, { ...from, draft: "", files: [] });
+      for (const { actionId, phase } of from.sent) if (phase === "sending") followers.set(actionId, key);
+    },
     // Nothing was typed: the text and images go back, in front of anything added since.
     refused(key: string, actionId: string, text: string, files: File[] = [], conflict?: string): void {
+      const follower: string | undefined = followers.get(actionId);
+      if (follower !== undefined) {
+        followers.delete(actionId);
+        set(key, { ...get(key), sent: without(get(key), actionId) });
+        // The conflict was of the old conversation's terminal.
+        key = follower;
+        conflict = get(key).conflict;
+      }
       const box: Box = get(key);
       set(key, {
         conflict,

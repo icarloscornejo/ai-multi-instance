@@ -180,3 +180,18 @@ describe("a message with images", () => {
     expect(states()).toEqual([["action-1", "uncertain", "unconfirmed"], ["action-2", "uncertain", "unconfirmed"]]);
   });
 });
+
+describe("a /clear", () => {
+  it.each([
+    ["the same process", "g1", "key-2", "confirmed"],
+    ["a restarted one", "g2", "key-2", "uncertain"],
+    ["a lost agent", null, null, "uncertain"],
+  ])("is settled by the move in %s", (_name, generation, key, state) => {
+    const store = createReceiptStore(() => 0);
+    store.start({ actionId: "action-1", instanceId: "inst", conversationKey: "key-1", text: "/clear" });
+    store.clears("action-1", "g1");
+    store.finish("action-1", "dispatched");
+    store.moved("inst", key, generation ?? undefined);
+    expect(store.list("inst")[0].state).toBe(state);
+  });
+});

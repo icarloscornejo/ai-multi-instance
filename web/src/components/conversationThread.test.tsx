@@ -549,3 +549,11 @@ describe("turn keys", () => {
     expect(moved[2]).toBe("agent:a1");
   });
 });
+
+describe("a command's output", () => {
+  it("shows its first line in the closed row", () => {
+    const html = render([call("c1", "Command output", { tool: "command" }), result("c1", "success", "Context used 4%\nmore")]);
+    expect(rows(html)[0]).toContain("Context used 4%");
+    expect(rows(html)[0]).not.toContain("more");
+  });
+});

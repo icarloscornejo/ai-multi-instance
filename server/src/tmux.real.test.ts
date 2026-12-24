@@ -101,6 +101,8 @@ function senderDeps(pane: string): ConversationSenderDeps {
     sleep: async () => {},
     readInput,
     clearInput,
+    commands: async () => [],
+    commandEnded: async () => false,
   } as unknown as ConversationSenderDeps;
 }
 

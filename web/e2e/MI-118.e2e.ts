@@ -61,6 +61,7 @@ async function open(page: Page, theme: Theme = "light"): Promise<Mock> {
     (url) => /^\/api\/instances\/[\w-]+\/conversation\//.test(url.pathname),
     (route) => {
       if (route.request().url().endsWith("/requests")) return route.fulfill({ json: [] });
+      if (route.request().url().endsWith("/commands")) return route.fulfill({ status: 404, json: {} });
       const body = route.request().postDataJSON() as Sent;
       mock.sends.push(body);
       const reply: object = mock.replies.shift() ?? { state: "dispatched" };

@@ -1,8 +1,7 @@
-import { isComposerCommand, type SlashCommand } from "../../server/src/slashCommands";
-import type { AgentProvider } from "../../server/src/types";
+import type { SlashCommand } from "../../server/src/slashCommands";
 
 // The command token a draft starts with, when what follows is nothing or a space.
-const TOKEN: RegExp = /^\/[\w-]*(?=\s|$)/;
+const TOKEN: RegExp = /^\/[\w.:-]*(?=\s|$)/;
 
 // Only while the caret is in that first token, so a path or a sentence never opens the list.
 export function slashMatches(draft: string, commands: readonly SlashCommand[], caret: number = draft.length): SlashCommand[] {
@@ -15,9 +14,9 @@ export function completeCommand(draft: string, name: string): { text: string; ca
   return { text: `${name} ${draft.replace(TOKEN, "").replace(/^ +/, "")}`, caret: name.length + 1 };
 }
 
-// What is sent for a composer command: the transcript rebuilds it as name, one space, arguments.
-export function normalizeCommand(provider: AgentProvider, draft: string): string {
-  const [, name, args] = /^\s*(\/[\w-]+)(?:[ \t]+(.*?))?\s*$/.exec(draft) ?? [];
-  if (name === undefined || !isComposerCommand(provider, name)) return draft;
+// What is sent for a command: the transcript rebuilds it as name, one space, arguments.
+export function normalizeCommand(draft: string): string {
+  const [, name, args] = /^\s*(\/[\w][\w.:-]*)(?:[ \t]+(.*?))?\s*$/.exec(draft) ?? [];
+  if (name === undefined) return draft;
   return args ? `${name} ${args}` : name;
 }

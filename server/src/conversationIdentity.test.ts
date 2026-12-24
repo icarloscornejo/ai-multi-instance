@@ -124,6 +124,9 @@ describe("identity of a reported session", () => {
     expect(identity.generation).toMatch(/^[0-9a-f]{32}$/);
     expect(identity.conversationKey).toMatch(/^[0-9a-f]{32}$/);
     expect(identity.conversationKey).not.toContain(SESSION);
+    // What the command list needs to read the project and to trust its files.
+    expect(identity.cwd).toEqual(expect.any(String));
+    expect(identity.startedAtMs).toEqual(expect.any(Number));
   });
 
   it("uses the detected provider and reads Codex's profile from its rollout", async () => {

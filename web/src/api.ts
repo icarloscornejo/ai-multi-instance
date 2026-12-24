@@ -19,6 +19,7 @@ import type {
   PendingRequest,
   RequestChoice,
 } from "./types";
+import type { SlashCommand } from "../../server/src/slashCommands";
 import { ApiError } from "./apiError";
 import { dayQuery, type DateFilter } from "./history";
 import { consumeLaunchStream, type LaunchEvent } from "./launchSteps";
@@ -76,6 +77,9 @@ export const api = {
     requestJson(`/api/instances/${instanceId}/conversation/send`, { method: "POST", body: JSON.stringify(message) }),
   stopConversationTurn: (instanceId: string, turn: { actionId: string; conversationKey: string; turnStartedAt: string }): Promise<unknown> =>
     requestJson(`/api/instances/${instanceId}/conversation/stop`, { method: "POST", body: JSON.stringify(turn) }),
+
+  getConversationCommands: (instanceId: string): Promise<SlashCommand[]> =>
+    requestJson(`/api/instances/${instanceId}/conversation/commands`),
 
   getConversationRequests: (instanceId: string): Promise<PendingRequest[]> =>
     requestJson(`/api/instances/${instanceId}/conversation/requests`),

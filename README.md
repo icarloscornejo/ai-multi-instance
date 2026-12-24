@@ -162,8 +162,11 @@ MI types the message into the agent's own pane, only while the agent is idle,
 and you confirm each send. If the terminal input holds a draft, nothing is typed
 and MI says so; the grey suggestion Claude draws is not a draft. An open menu
 that leaves the input box on screen is not seen. It refuses messages that
-start with `!` or `/`, are just `exit` or `quit`, end in `;` or `\`, hold
-control characters or exceed 4000 bytes.
+start with `!`, are just `exit` or `quit`, end in `;` or `\`, hold control
+characters or exceed 4000 bytes. Typing `/` lists the session's commands:
+those that open no dialog (`/clear`, `/compact`, `/context` and the session's
+skills and commands) run from the tab, the rest say to use the Terminal
+([which and why](docs/adr/MI-123-conversation-commands.md)).
 It never retries. A session that has not had a first prompt yet has no
 transcript, so type that one in the Terminal. A `/clear` or a kill in the split
 second before Enter cannot be caught.

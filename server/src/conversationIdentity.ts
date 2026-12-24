@@ -45,6 +45,9 @@ export interface LiveIdentity {
   // How sure the link is: the process reported the session (or holds its rollout open), or was only
   // launched to resume it.
   link: "reported" | "launch-argument";
+  // Server side only: the folder the agent runs in (Claude) and when its process started.
+  cwd?: string;
+  startedAtMs?: number;
 }
 
 export type IdentityResolution =
@@ -273,6 +276,8 @@ async function resolveAgent(
       sessionId,
       transcript,
       link,
+      ...(cwd !== null && { cwd }),
+      startedAtMs: startMs,
     },
   };
 }

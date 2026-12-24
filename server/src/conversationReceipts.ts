@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { CONVERSATION_SCHEMA_VERSION } from "./conversationContract";
 import type { ConversationEvent, ConversationMessage } from "./conversationContract";
 import { sentText } from "./sentText";
+import { COMMAND_REFUSALS } from "./slashCommands";
 
 export type SendReceipt = Extract<ConversationMessage, { type: "receipt" }>;
 
@@ -42,6 +43,9 @@ const ERRORS = {
   "queue-full": ["MI already holds 20 messages for this conversation. Wait for one to be sent, or take one back.", true],
   "queue-stopped": ["A message before this one could not be sent, so this one was not typed.", true],
   "turn-stopped": ["The turn was stopped before this message was typed.", true],
+  "shell-line": [COMMAND_REFUSALS["shell-line"], false],
+  "closes-agent": [COMMAND_REFUSALS["closes-agent"], false],
+  "terminal-command": [COMMAND_REFUSALS["terminal-command"], false],
 } as const satisfies Record<string, readonly [string, boolean]>;
 
 export type SendError = keyof typeof ERRORS;
@@ -75,6 +79,8 @@ interface Entry {
   // When it stopped being pending or dispatched.
   endedAt?: number;
   receipt: SendReceipt;
+  // Set on a /clear: the process it was typed into.
+  clears?: string;
 }
 
 const hash = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -175,12 +181,18 @@ export function createReceiptStore(now: () => number = Date.now) {
       }
     },
 
+    // A /clear leaves no record in its conversation: the move is what confirms it.
+    clears(actionId: string, generation: string): void {
+      const entry: Entry | undefined = entries.get(actionId);
+      if (entry) entry.clears = generation;
+    },
+
     // The pane runs another conversation now (null: none): what was not confirmed never will be.
-    moved(instanceId: string, conversationKey: string | null): void {
+    moved(instanceId: string, conversationKey: string | null, generation?: string): void {
       for (const entry of current().values()) {
-        if (entry.instanceId === instanceId && entry.conversationKey !== conversationKey && entry.receipt.state === "dispatched") {
-          giveUp(entry);
-        }
+        if (entry.instanceId !== instanceId || entry.conversationKey === conversationKey || entry.receipt.state !== "dispatched") continue;
+        if (entry.clears !== undefined && entry.clears === generation) settle(entry, receipt(entry.receipt.actionId, "confirmed"));
+        else giveUp(entry);
       }
     },
 

@@ -237,30 +237,36 @@ const MIN_CLAUDE_EXTRAS: readonly number[] = [2, 1, 347];
 
 export const claudeHasExtras = (version: string | null): boolean => atLeast(version, MIN_CLAUDE_EXTRAS);
 
+// The records at the end of a transcript, oldest first.
+export async function tailRecords(transcript: string): Promise<Record<string, unknown>[]> {
+  const file = await fs.open(transcript, "r");
+  try {
+    const { size } = await file.stat();
+    const buffer: Buffer = Buffer.alloc(Math.min(size, VERSION_TAIL_BYTES));
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, size - buffer.length);
+    return buffer
+      .toString("utf8", 0, bytesRead)
+      .split("\n")
+      .flatMap((line) => {
+        try {
+          const record: unknown = JSON.parse(line);
+          return typeof record === "object" && record !== null ? [record as Record<string, unknown>] : [];
+        } catch {
+          // The first line of the tail is cut, the last may be half written.
+          return [];
+        }
+      });
+  } finally {
+    await file.close();
+  }
+}
+
 // The version that wrote the newest record carrying one, null when none can be read.
 export async function claudeVersionOf({ transcript }: Pick<LiveIdentity, "transcript">): Promise<string | null> {
   if (transcript === null) return null;
-  try {
-    const file = await fs.open(transcript, "r");
-    try {
-      const { size } = await file.stat();
-      const buffer: Buffer = Buffer.alloc(Math.min(size, VERSION_TAIL_BYTES));
-      const { bytesRead } = await file.read(buffer, 0, buffer.length, size - buffer.length);
-      for (const line of buffer.toString("utf8", 0, bytesRead).split("\n").reverse()) {
-        try {
-          const version: unknown = (JSON.parse(line) as { version?: unknown } | null)?.version;
-          if (typeof version === "string") return version;
-        } catch {
-          // The first line of the tail is cut, the last may be half written.
-        }
-      }
-      return null;
-    } finally {
-      await file.close();
-    }
-  } catch {
-    return null;
-  }
+  const records: Record<string, unknown>[] = await tailRecords(transcript).catch(() => []);
+  const newest: unknown = records.reverse().find((record) => typeof record.version === "string")?.version;
+  return (newest as string | undefined) ?? null;
 }
 
 const unknownRead = (reason: string): ConversationCapability => ({ support: "unknown", reason });

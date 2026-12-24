@@ -35,9 +35,11 @@ A held head stopped at a draft is answered like any draft: the same id and body 
 `replaceDraft`. A `failed` held message keeps its id until the receipt expires, so sending it again
 takes a new action id.
 
-`/clear` leaves the new session without a transcript for a moment: the head waits as `not-ready`
-until the new conversation is known, then fails `identity-changed`. `/clear` followed by `/resume` to
-the same session in the same process gives the same key, and the held messages are typed there.
+A `/clear` typed by MI ends the held messages `identity-changed` at once
+([commands](MI-123-conversation-commands.md)). One typed in Terminal leaves the new session without a
+transcript for a moment: the head waits as `not-ready` until the new conversation is known, then fails
+`identity-changed`. `/clear` followed by `/resume` to the same session in the same process gives the
+same key, and the held messages are typed there.
 
 ## What a restart of MI forgets, and how a client finds out
 

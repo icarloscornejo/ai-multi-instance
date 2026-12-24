@@ -3,6 +3,7 @@
 import { memo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MAX_TEXT, MAX_TOOL_RESULT_BYTES } from "../../../server/src/conversationContract";
+import { COMMAND_OUTPUT } from "../../../server/src/slashCommands";
 import type { Outcome } from "../conversationGroups";
 import type { ConversationEvent, ConversationFileChange } from "../types";
 import { CopyButton } from "./Markdown";
@@ -291,7 +292,11 @@ export const Tool = memo(function Tool({ call, result, outcome, open, rail, fold
       >
         <Icon name={call?.tool ?? "unknown"} rail={rail && !live} />
         <span className="flex-none font-[650] text-txt-primary">{label}</span>
-        <span className="min-w-0 flex-1 truncate">{call?.summary?.slice(0, 200) || paths}</span>
+        <span className="min-w-0 flex-1 truncate">
+          {call?.summary?.slice(0, 200) ||
+            paths ||
+            (call?.name === COMMAND_OUTPUT ? result?.output?.split("\n")[0].slice(0, 200) : undefined)}
+        </span>
         {result?.exitCode !== undefined && <span className={`flex-none ${failed}`}>{`exit ${result.exitCode}`}</span>}
         <OutcomeMark outcome={outcome} />
       </summary>

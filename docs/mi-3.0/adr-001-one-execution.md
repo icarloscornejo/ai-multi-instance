@@ -77,8 +77,8 @@ about is now seen. The web sends at once and shows a card only on `terminal-draf
 revision or cancel. Continue, offered after a confirmed Stop, is confirmed by its own press: a draft
 in the box refuses it like any send.
 
-A verified composer command may carry arguments on its own line. They pass the same text checks as a
-message.
+A command that opens no dialog runs from the box, with arguments on its own line, after the same checks
+as a message. Which ones, and by which signal: [commands](../adr/MI-123-conversation-commands.md).
 
 Residual races that no check closes: `/clear` or a kill between the check and the keystroke, and
 anyone typing in Terminal or an outside tmux client at the same time. Server locks do not reach them.
@@ -145,8 +145,8 @@ type between the last check and the keystroke, and a local menu or dialog that r
 state and leaves the input box on screen is not seen. A text already in the input is seen (see
 "Sending").
 
-So what that race would make unacceptable stays blocked: commands (`!`, `/` except the verified
-composer commands, `exit`, `quit`), approvals and questions answered by keystrokes, interrupting
+So what that race would make unacceptable stays blocked: commands (`!`, `/` except those
+[MI-123](../adr/MI-123-conversation-commands.md) allows, `exit`, `quit`), approvals and questions answered by keystrokes, interrupting
 anything but a Claude turn that Stop has positively verified (one Escape, never twice for a turn),
 attachments other than the pasted images, sending to Codex or Cursor, and resending an attempt on its own. The two
 unattended paths (child messages, PR events) stay allowed, with the hold above. A capability leaves
