@@ -144,10 +144,10 @@ function readRequest(body: unknown): SendRequest | SendError {
   if (!images.every((name): name is string => typeof name === "string" && PASTED_IMAGE_NAME.test(name))) return "invalid-payload";
   if (text.trim() === "" && images.length === 0) return "invalid-payload";
   // Send is Claude only, so these are its commands. One takes no images.
-  if (isComposerCommand("claude", text)) {
-    return images.length > 0 ? "invalid-payload" : { actionId, conversationKey, text, images, replaceDraft, queue };
-  }
-  if (COMMAND.test(text)) return "unsupported-text";
+  // Its arguments still go through the checks below.
+  const command: boolean = isComposerCommand("claude", text);
+  if (command && images.length > 0) return "invalid-payload";
+  if (!command && COMMAND.test(text)) return "unsupported-text";
   if (CONTROL.test(text) || LINE_CONTINUATION.test(text)) return "unsafe-text";
   try {
     assertPasteable(text);

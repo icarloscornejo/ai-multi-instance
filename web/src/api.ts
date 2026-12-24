@@ -71,7 +71,7 @@ export const api = {
   // The receipt, unchecked like the page: sendResult reads it.
   sendConversationMessage: (
     instanceId: string,
-    message: { actionId: string; conversationKey: string; text: string; images?: string[] },
+    message: { actionId: string; conversationKey: string; text: string; images?: string[]; replaceDraft?: string },
   ): Promise<unknown> =>
     requestJson(`/api/instances/${instanceId}/conversation/send`, { method: "POST", body: JSON.stringify(message) }),
   stopConversationTurn: (instanceId: string, turn: { actionId: string; conversationKey: string; turnStartedAt: string }): Promise<unknown> =>

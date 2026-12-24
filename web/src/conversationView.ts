@@ -3,7 +3,7 @@ import { parseConversationReceipt } from "../../server/src/conversationContract"
 import { sensitiveActionsAllowed, type ConversationState } from "./conversationStore";
 import type { ConversationEvent, WaitEvidence } from "./types";
 
-// Only the terminal delivery has a send box: its confirm step is what that delivery needs.
+// Only the terminal delivery has a send box.
 export function canCompose({ identity, capabilities }: ConversationState): boolean {
   const send = capabilities?.send;
   return identity !== undefined && send?.support === "supported" && send.delivery === "guarded-terminal";
@@ -56,7 +56,8 @@ export function sendsOnEnter(press: KeyPress, touch: boolean): boolean {
 }
 
 // `refused`: the server said nothing was done.
-export type SendResult = { sent: true } | { sent: false; refused: boolean; title: string; detail: string };
+// `draft`: the revision of the Terminal draft that stopped it.
+export type SendResult = { sent: true } | { sent: false; refused: boolean; title: string; detail: string; draft?: string };
 
 // `answer` is the body of the reply, undefined when none came.
 export function sendResult(answer: unknown): SendResult {
@@ -66,7 +67,9 @@ export function sendResult(answer: unknown): SendResult {
   const detail: string = (parsed.ok && parsed.value.error?.message) || "Check the terminal before sending it again.";
   // Only the server can say nothing was typed.
   const refused: boolean = state === "failed";
-  return { sent: false, refused, title: refused ? "Not sent" : "It may have been sent", detail };
+  const draft: string | undefined =
+    refused && parsed.ok && parsed.value.error?.code === "terminal-draft" ? parsed.value.draft?.revision : undefined;
+  return { sent: false, refused, title: refused ? "Not sent" : "It may have been sent", detail, ...(draft !== undefined && { draft }) };
 }
 
 // Undefined once the agent said it stopped; anything less is shown, with the way to the terminal.

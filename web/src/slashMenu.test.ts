@@ -1,17 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { slashMatches } from "./slashMenu";
+import { completeCommand, normalizeCommand, slashMatches } from "./slashMenu";
 import type { SlashCommand } from "../../server/src/slashCommands";
 
 const commands: SlashCommand[] = ["/clear", "/code-review", "/config"].map((name) => ({ name, description: name, runs: "terminal" }));
-const names = (draft: string): string[] => slashMatches(draft, commands).map((command) => command.name);
+const names = (draft: string, caret?: number): string[] => slashMatches(draft, commands, caret).map((command) => command.name);
 
 describe("slashMatches", () => {
   it("lists the commands that start with what was typed", () => {
     expect(names("/")).toEqual(["/clear", "/code-review", "/config"]);
     expect(names("/co")).toEqual(["/code-review", "/config"]);
+    expect(names("/co fix it", 3)).toEqual(["/code-review", "/config"]);
   });
 
-  it("lists nothing once the draft is not just a command being typed", () => {
+  it("lists nothing outside the command being typed", () => {
     for (const draft of ["", "hello", " /co", "/co ", "/clear\n", "/Users/me/x.png", "see /co"]) expect(names(draft)).toEqual([]);
+  });
+});
+
+describe("commands", () => {
+  it("completes keeping what followed, one space after the name and the caret after it", () => {
+    expect(completeCommand("/co fix the rate", "/code-review")).toEqual({ text: "/code-review fix the rate", caret: 13 });
+    expect(completeCommand("/co", "/code-review")).toEqual({ text: "/code-review ", caret: 13 });
+  });
+
+  it("sends a composer command as the transcript will show it, and other text as typed", () => {
+    expect(normalizeCommand("claude", "/code-review ")).toBe("/code-review");
+    expect(normalizeCommand("claude", "/code-review   fix ")).toBe("/code-review fix");
+    for (const text of ["/model  opus ", "  hello ", "/code-review a\nb"]) expect(normalizeCommand("claude", text)).toBe(text);
   });
 });

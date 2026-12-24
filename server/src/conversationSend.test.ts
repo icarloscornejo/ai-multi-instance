@@ -92,6 +92,7 @@ describe("sending a prompt", () => {
   it("types nothing for <row> (every row)", async () => await eachRowAsync([
     ["a shell command of Claude's", "!rm -rf /", "unsupported-text"],
     ["a slash command after blank lines", "\n /clear", "unsupported-text"],
+    ["a control character in a command's arguments", "/code-review a\u0003b", "unsafe-text"],
     ["an escape sequence", "a\u001b[201~b", "unsafe-text"],
     ["a control character", "a\u0003b", "unsafe-text"],
     ["a trailing semicolon", "ls;", "unsafe-text"],

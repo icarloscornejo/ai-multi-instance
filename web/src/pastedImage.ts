@@ -14,6 +14,13 @@ export function imageProblem(file: File, attached: number): string | undefined {
   return attached >= MAX_IMAGES ? `A message can have ${MAX_IMAGES} images at most.` : undefined;
 }
 
+// The files a paste into the send box attaches. A copy in Finder also carries the file names as
+// text; any other text means it is a paste of text (see pickPastedImage).
+export function pastedFiles(files: File[], plainText: string): File[] {
+  const names: string[] = plainText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return names.every((name) => files.some((file) => file.name === name)) ? files : [];
+}
+
 // Decides whether a paste is an image to upload or ordinary text for xterm.
 //
 // Copying cells or text in Numbers, Excel, Keynote or Word puts the text AND a picture of the

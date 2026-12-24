@@ -189,6 +189,11 @@ describe("sending", () => {
     expect(sendResult(answer)).toMatchObject({ sent: false, title: "It may have been sent" });
   }));
 
+  it("keeps the revision of a Terminal draft that stopped a send", () => {
+    const error = { code: "terminal-draft", message: "There is a draft.", retryable: true };
+    expect(sendResult({ ...receipt("failed", error), draft: { revision: "r1" } })).toMatchObject({ draft: "r1" });
+  });
+
   it("calls a stop confirmed only when the server says so", () => {
     expect(stopResult(receipt("confirmed"))).toBeUndefined();
     expect(stopResult(receipt("failed", { code: "stop-not-running", message: "Nothing was running.", retryable: true }))).toEqual({

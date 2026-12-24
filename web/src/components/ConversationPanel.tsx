@@ -213,7 +213,9 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
                 aria-label="You"
                 className="max-w-[85%] self-end rounded-lg border border-dashed border-line2 bg-panel3 px-[14px] py-[8px] text-[15px] leading-[1.55] text-txt-primary"
               >
-                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
+                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {message.text || `${message.images} image${message.images === 1 ? "" : "s"}`}
+                </p>
                 <p className={`text-[12px] ${message.phase === "uncertain" ? "text-status-warn" : "text-txt-secondary"}`}>
                   {DELIVERY[message.phase]}
                 </p>

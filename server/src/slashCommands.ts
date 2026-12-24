@@ -24,5 +24,8 @@ export const SLASH_COMMANDS: Partial<Record<AgentProvider, SlashCommand[]>> = {
   ],
 };
 
-export const isComposerCommand = (provider: AgentProvider, text: string): boolean =>
-  SLASH_COMMANDS[provider]?.some((command) => command.runs === "composer" && command.name === text) ?? false;
+// The name alone, or the name, one space and arguments on the same line.
+export function isComposerCommand(provider: AgentProvider, text: string): boolean {
+  const name: string | undefined = /^(\/[\w-]+)(?: \S.*)?$/.exec(text)?.[1];
+  return SLASH_COMMANDS[provider]?.some((command) => command.runs === "composer" && command.name === name) ?? false;
+}

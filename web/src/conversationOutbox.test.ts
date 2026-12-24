@@ -170,6 +170,16 @@ describe("outbox images", () => {
     expect(outbox.get("k").files).toHaveLength(7);
   });
 
+  it("keeps the Terminal draft conflict until the next send, and no empty line for an image alone", () => {
+    const outbox = createOutbox();
+    outbox.add("k", { actionId: "a1", text: "", since: SINCE, images: 1 });
+    outbox.setDraft("k", "typed since");
+    outbox.refused("k", "a1", "", [png("a.png")], "r1");
+    expect(outbox.get("k")).toMatchObject({ draft: "typed since", conflict: "r1" });
+    outbox.add("k", { actionId: "a2", text: "typed since", since: SINCE });
+    expect(outbox.get("k").conflict).toBeUndefined();
+  });
+
   it("drops a message with images once the transcript has it, markers and all", () => {
     const outbox = createOutbox();
     outbox.add("k", { actionId: "a1", text: "look", since: SINCE, images: 1 });

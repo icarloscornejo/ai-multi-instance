@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { imageProblem, MAX_IMAGE_BYTES, MAX_IMAGES, pickPastedImage } from "./pastedImage";
+import { imageProblem, MAX_IMAGE_BYTES, MAX_IMAGES, pastedFiles, pickPastedImage } from "./pastedImage";
+
+describe("pastedFiles", () => {
+  it("attaches files alone or with only their names, never with other text", () => {
+    const files: File[] = [new File(["x"], "a.png"), new File(["x"], "b.png")];
+    expect(pastedFiles(files, "")).toEqual(files);
+    expect(pastedFiles(files, "a.png\nb.png")).toEqual(files);
+    expect(pastedFiles(files, "A1\tB1")).toEqual([]);
+  });
+});
 
 describe("imageProblem", () => {
   it("accepts a supported image within the limits, and names what is wrong otherwise", () => {

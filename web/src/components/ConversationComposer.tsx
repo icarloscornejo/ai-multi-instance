@@ -1,20 +1,19 @@
-// The send box of the Conversation view. A typed message is confirmed before it goes: nothing can
-// tell whether the terminal holds a draft or a menu. It shows in the thread at once, marked until the
-// transcript has it. Stop is one press: Interrupted only once the agent says so, and then Continue
-// sends a new turn with its own press. Attached images stay here until Send; "/" lists the commands,
-// and picking one only fills the draft.
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+// The send box of the Conversation view. Enter or the button sends at once: the server reads the
+// terminal input first, and a draft found there is asked about. A sent message shows in the thread
+// at once, marked until the transcript has it. Stop is one press: Interrupted only once the agent
+// says so, and then Continue sends a new turn with its own press. Images are picked, pasted or
+// dropped and stay here until the send; "/" lists the commands, and picking one only completes it.
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isComposerCommand, SLASH_COMMANDS, type SlashCommand } from "../../../server/src/slashCommands";
 import { api } from "../api";
-import { imageProblem, MAX_IMAGES, PASTABLE_IMAGE_ACCEPT, pickPastedImage } from "../pastedImage";
-import { slashMatches } from "../slashMenu";
+import { imageProblem, MAX_IMAGES, PASTABLE_IMAGE_ACCEPT, pastedFiles } from "../pastedImage";
+import { completeCommand, normalizeCommand, slashMatches } from "../slashMenu";
 import { conversationOutbox, useOutbox } from "../conversationOutbox";
 import { conversationStore, sensitiveActionsAllowed, type ConversationState } from "../conversationStore";
 import { planCount, sendBlocked, sendResult, sendsOnEnter, stopResult, turnRunning, type SendResult } from "../conversationView";
 import { useMediaQuery } from "../hooks/useIsMobile";
-import { inputClassName } from "../ui";
 import type { ConversationEvent, WaitEvidence } from "../types";
-import { Button } from "./primitives";
+import { Button, IconButton } from "./primitives";
 
 const CONTINUE_TEXT = "Continue from where you were interrupted, with the same context.";
 
@@ -93,6 +92,43 @@ export type Refusal = Extract<SendResult, { sent: false }>;
 
 const note: string = "flex flex-wrap items-center gap-[8px] text-[13px] text-txt-secondary";
 const column: string = "mx-auto w-full max-w-[860px] flex-none px-[20px] max-md:px-[14px]";
+const popup: string = "rounded-[15px] border border-line2 bg-panel2";
+const round: string = "rounded-full!";
+
+const icon = (path: string): ReactNode => (
+  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+    <path d={path} />
+  </svg>
+);
+const CLIP: string = "M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.700 4.700L10 17.400a1.700 1.700 0 0 1-2.400-2.400L15 7.500";
+const ARROW_UP: string = "M12 19V5M5 12l7-7 7 7";
+const SQUARE: string = "M7 7h10v10H7z";
+
+function Thumbnail({ file, onRemove }: { file: File; onRemove: () => void }): ReactNode {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const made: string = URL.createObjectURL(file);
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [file]);
+  return (
+    <li className="relative flex-none">
+      <img src={url} alt={file.name} className="h-[64px] w-[84px] rounded-md border border-line2 object-cover" />
+      {/* The circle stays small; on touch the button around it is 44 px. */}
+      <button
+        type="button"
+        aria-label={`Remove ${file.name}`}
+        title={`Remove ${file.name}`}
+        onClick={onRemove}
+        className="absolute right-0 top-0 flex items-start justify-end p-[2px]"
+      >
+        <span aria-hidden="true" className="flex h-[20px] w-[20px] items-center justify-center rounded-full border border-line2 bg-surface text-[13px] leading-none text-txt-primary">
+          ×
+        </span>
+      </button>
+    </li>
+  );
+}
 
 // Apart from the composer: the conversation can change under a send (/clear, a restart), and the
 // warning must outlive the composer it was sent from.
@@ -116,20 +152,21 @@ export function SendRefusal({ refusal, onOpenTerminal }: { refusal?: Refusal; on
 export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerminal, hideTerminal, onResult, onWithdraw, onSent }: ComposerProps): ReactNode {
   const conversationKey: string = state.identity!.conversationKey;
   // Outside the component, so it is still there after another view, tab or session.
-  const { draft: text, files, sent } = useOutbox(conversationKey);
+  const { draft: text, files, sent, conflict } = useOutbox(conversationKey);
   const provider = state.identity!.provider;
   const canAttach: boolean = state.capabilities?.attachments.support === "supported";
-  const known: SlashCommand[] = (state.capabilities?.slashCommands.support === "supported" && SLASH_COMMANDS[provider]) || [];
-  // Not while the agent may be waiting: these put the keyboard in the terminal, where its dialog is.
-  const commands: SlashCommand[] = wait === undefined ? known : known.filter((command) => command.runs !== "terminal");
+  const commands: SlashCommand[] = (state.capabilities?.slashCommands.support === "supported" && SLASH_COMMANDS[provider]) || [];
   const [problem, setProblem] = useState<string>();
   const picker = useRef<HTMLInputElement>(null);
   const listId: string = useId();
   // The draft the list was closed on, by Escape or by picking: typing anything else opens it again.
   const [dismissed, setDismissed] = useState<string>();
   const [active, setActive] = useState(0);
-  const [confirming, setConfirming] = useState(false);
+  const [caret, setCaret] = useState<number>();
+  // Where the caret goes once a completion is in the box.
+  const moveCaret = useRef<number>();
   const box = useRef<HTMLTextAreaElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const touch: boolean = useMediaQuery("(pointer: coarse)");
 
   const stored: Stop | undefined = useSyncExternalStore(subscribeHeld, readHeld, readHeld);
@@ -180,12 +217,21 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
   // The request can outlive its message: the transcript may have it before the answer arrives.
   const [posting, setPosting] = useState(false);
   const inFlight: boolean = posting || sent.some((each) => each.phase === "sending");
-  const commandWithImages: boolean = files.length > 0 && isComposerCommand(provider, text);
+  const outgoing: string = normalizeCommand(provider, text);
+  const commandWithImages: boolean = files.length > 0 && isComposerCommand(provider, outgoing);
   // A refused send gives its images back, on top of any added meanwhile.
   const tooMany: boolean = files.length > MAX_IMAGES;
-  const sendOff: boolean = blocked !== undefined || inFlight || text.trim() === "" || commandWithImages || tooMany;
-  const matches: SlashCommand[] = confirming || dismissed === text ? [] : slashMatches(text, commands);
+  const nothing: boolean = text.trim() === "" && files.length === 0;
+  const sendOff: boolean = blocked !== undefined || inFlight || nothing || commandWithImages || tooMany;
+  const matches: SlashCommand[] =
+    dismissed === text ? [] : slashMatches(text, commands, Math.min(caret ?? text.length, text.length));
   const highlighted: number = Math.min(active, matches.length - 1);
+
+  useLayoutEffect(() => {
+    if (moveCaret.current === undefined) return;
+    box.current?.setSelectionRange(moveCaret.current, moveCaret.current);
+    moveCaret.current = undefined;
+  });
 
   const attach = (added: File[]): void => {
     const kept: File[] = [...conversationOutbox.get(conversationKey).files];
@@ -198,22 +244,49 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     conversationOutbox.setFiles(conversationKey, kept);
     setProblem(refusedWhy);
     onResult(undefined);
+    box.current?.focus();
   };
+
+  // The window, so a drop that misses the box never makes the browser open the file and lose the draft.
+  const drop = useRef<(files: File[]) => void>(attach);
+  drop.current = canAttach ? attach : () => {};
+  useEffect(() => {
+    const over = (event: DragEvent): void => {
+      // Not while another view covers this one.
+      if (!event.dataTransfer?.types.includes("Files") || box.current?.offsetParent === null) return;
+      event.preventDefault();
+      if (event.type === "drop") drop.current(Array.from(event.dataTransfer.files));
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", over);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", over);
+    };
+  }, []);
+
+  // React 18 does not deliver onCancel on a file input.
+  useEffect(() => {
+    const input: HTMLInputElement | null = picker.current;
+    const back = (): void => box.current?.focus();
+    input?.addEventListener("cancel", back);
+    return () => input?.removeEventListener("cancel", back);
+  }, [canAttach]);
 
   const pick = (command: SlashCommand): void => {
-    const draft: string = command.runs === "composer" ? command.name : "";
-    conversationOutbox.setDraft(conversationKey, draft);
-    setDismissed(draft);
-    if (command.runs === "terminal") onOpenTerminal(true);
-  };
-
-  const askToSend = (): void => {
-    onResult(undefined);
-    setConfirming(true);
+    const completed = completeCommand(text, command.name);
+    conversationOutbox.setDraft(conversationKey, completed.text);
+    setDismissed(completed.text);
+    setCaret(completed.caret);
+    moveCaret.current = completed.caret;
   };
 
   // `continuing`: Continue's own text, which leaves the draft and its images as they are.
-  const send = async (message: string, attached: File[], continuing: boolean = false): Promise<void> => {
+  const send = async (
+    message: string,
+    attached: File[],
+    { continuing = false, replaceDraft }: { continuing?: boolean; replaceDraft?: string } = {},
+  ): Promise<void> => {
     const actionId: string = newActionId();
     const keepingDraft = (change: () => void): void => {
       const { draft, files: kept } = conversationOutbox.get(conversationKey);
@@ -232,30 +305,42 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     keepingDraft(() =>
       conversationOutbox.add(conversationKey, { actionId, text: message, since: newestAt(state.events), images: attached.length }),
     );
-    setConfirming(false);
     setProblem(undefined);
+    onResult(undefined);
     onSent();
     if (!continuing) box.current?.focus();
     setPosting(true);
-    // Uploaded only now that Send is confirmed. The server takes back its own names, not paths.
+    // The server takes back its own names, not paths.
     const images: string[] | undefined = await Promise.all(
       attached.map(async (file) => (await api.uploadPastedImage(file)).path.split("/").pop()!),
     ).catch(() => undefined);
     if (images === undefined) {
       setPosting(false);
-      keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, message, attached));
+      keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, text, attached));
       settle("confirmed");
       return onResult({ sent: false, refused: true, title: "Not sent", detail: "An image could not be uploaded." });
     }
     const answer: unknown = await api
-      .sendConversationMessage(instanceId, { actionId, conversationKey, text: message, ...(images.length > 0 && { images }) })
+      .sendConversationMessage(instanceId, {
+        actionId,
+        conversationKey,
+        text: message,
+        ...(images.length > 0 && { images }),
+        ...(replaceDraft !== undefined && { replaceDraft }),
+      })
       .catch(() => undefined);
     setPosting(false);
     const result: SendResult = sendResult(answer);
     if (result.sent) return conversationOutbox.answered(conversationKey, actionId, "sent");
     // Nothing typed: the stop offers Continue again. Anything less certain never does.
     settle(result.refused ? "confirmed" : "over");
-    if (result.refused) keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, message, attached));
+    if (result.refused) {
+      // Not for Continue: "Replace and send" would send what the box holds instead.
+      const draft: string | undefined = continuing ? undefined : result.draft;
+      keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, text, attached, draft));
+      // The card says it.
+      if (draft !== undefined) return;
+    }
     // Already in the transcript: there is nothing left to warn about.
     else if (!conversationOutbox.get(conversationKey).sent.some((each) => each.actionId === actionId)) return;
     else conversationOutbox.answered(conversationKey, actionId, "uncertain");
@@ -287,7 +372,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     if (held?.phase !== "confirmed") return;
     keepFocus(button);
     onResult(undefined);
-    void send(CONTINUE_TEXT, [], true);
+    void send(CONTINUE_TEXT, [], { continuing: true });
   };
 
   const openTerminal = <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>;
@@ -298,7 +383,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
         <div className={note}>
           {running && <Working turn={turn} />}
           <span className="min-w-0 flex-[1_1_180px]">{waitingTurn ? "Waiting for the new turn to start." : blocked}</span>
-          {!hideTerminal && !confirming && live && wait === undefined && !running && !waitingTurn && openTerminal}
+          {!hideTerminal && live && wait === undefined && !running && !waitingTurn && openTerminal}
         </div>
       )}
       <div role="status" className={`${note} empty:hidden`}>
@@ -308,33 +393,34 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
         <div className={note}>
           <strong className="text-txt-primary">Interrupted</strong>
           {count !== undefined && <span>{`${count.done}/${count.total} steps done`}</span>}
-          <Button disabled={blocked !== undefined || inFlight || confirming} onClick={(event) => resume(event.currentTarget)}>
+          {/* Off over the conflict card: a send would take the card away unanswered. */}
+          <Button disabled={blocked !== undefined || inFlight || conflict !== undefined} onClick={(event) => resume(event.currentTarget)}>
             Continue
           </Button>
           <span className="basis-full">Sends a new turn that asks the agent to go on with the same context.</span>
         </div>
       )}
-      {confirming ? (
-        <div role="group" aria-label="Confirm sending" className={note}>
+      {conflict !== undefined && (
+        <div ref={card} role="group" aria-label="Terminal draft" className={`${popup} ${note} p-[12px]`}>
           <span className="min-w-0 flex-[1_1_240px]">
-            MI cannot see a draft or a menu in the terminal. Anything already typed there is sent along.
+            <strong className="block text-txt-primary">Replace the draft in Terminal?</strong>
+            The terminal input holds text that was not sent. Replacing it erases it.
           </span>
-          <Button variant="primary" disabled={sendOff} onClick={() => void send(text, files)}>
-            Send now
+          <Button variant="primary" disabled={sendOff} onClick={() => void send(outgoing, files, { replaceDraft: conflict })}>
+            Replace and send
           </Button>
-          {/* Focused, so a second Enter never confirms. */}
           <Button
-            autoFocus
+            data-cancel
             onClick={() => {
-              setConfirming(false);
+              conversationOutbox.setConflict(conversationKey, undefined);
               box.current?.focus();
             }}
           >
             Cancel
           </Button>
-          {!hideTerminal && openTerminal}
+          {blocked === undefined && !hideTerminal && openTerminal}
         </div>
-      ) : null}
+      )}
       <div role="status" className={`${note} empty:hidden`}>
         {commandWithImages
           ? "A command takes no images. Remove them to send it."
@@ -342,36 +428,8 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             ? `A message can have ${MAX_IMAGES} images at most. Remove some to send it.`
             : problem}
       </div>
-      {files.length > 0 && (
-        <ul aria-label="Attached images" className="flex flex-wrap gap-[8px]">
-          {files.map((file, index) => (
-            <li
-              key={index}
-              className="flex max-w-full items-center gap-[8px] rounded-md border border-line2 bg-panel2 py-[4px] pl-[10px] pr-[4px] text-[13px] text-txt-primary"
-            >
-              <span className="min-w-0 truncate">{file.name}</span>
-              <Button
-                aria-label={`Remove ${file.name}`}
-                disabled={confirming}
-                onClick={() => {
-                  conversationOutbox.setFiles(conversationKey, files.filter((each) => each !== file));
-                  setProblem(undefined);
-                  box.current?.focus();
-                }}
-              >
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
       {matches.length > 0 && (
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label="Commands"
-          className="max-h-[220px] overflow-auto rounded-md border border-line2 bg-panel2 py-[4px]"
-        >
+        <ul id={listId} role="listbox" aria-label="Commands" className={`${popup} max-h-[220px] overflow-auto p-[5px]`}>
           {matches.map((command, index) => (
             <li
               key={command.name}
@@ -382,37 +440,53 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
               // The textarea keeps the focus and the phone keyboard.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => pick(command)}
-              className={`flex cursor-pointer items-center gap-[10px] px-[10px] py-[6px] text-[13px] pointer-coarse:min-h-[44px] ${
+              className={`flex cursor-pointer items-center gap-[10px] rounded-md px-[10px] py-[6px] text-[13px] pointer-coarse:min-h-[44px] ${
                 index === highlighted ? "bg-panel3" : ""
               }`}
             >
               <span className="flex-none font-mono text-txt-primary">{command.name}</span>
               <span className="min-w-0 flex-1 text-txt-secondary">{command.description}</span>
-              {command.runs === "terminal" && <span className="flex-none text-[12px] text-txt-secondary">Opens Terminal</span>}
+              {command.runs === "terminal" && <span className="flex-none text-[12px] text-txt-secondary">Terminal only</span>}
             </li>
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-end gap-[8px]">
+      <div className="flex flex-wrap items-end gap-[5px] rounded-[12px] border border-line2 bg-surface px-[10px] py-[9px] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-status-info">
+        {files.length > 0 && (
+          <ul aria-label="Attached images" className="flex w-full gap-[6px] overflow-x-auto">
+            {files.map((file, index) => (
+              <Thumbnail
+                key={index}
+                file={file}
+                onRemove={() => {
+                  conversationOutbox.setFiles(conversationKey, files.filter((each) => each !== file));
+                  setProblem(undefined);
+                  box.current?.focus();
+                }}
+              />
+            ))}
+          </ul>
+        )}
         <textarea
           ref={box}
           aria-label="Message"
           aria-controls={matches.length > 0 ? listId : undefined}
           aria-activedescendant={matches.length > 0 ? `${listId}-${highlighted}` : undefined}
           placeholder="Message Claude…"
-          rows={2}
+          rows={1}
           value={text}
-          readOnly={confirming}
           onPaste={(event) => {
-            const image: File | null = canAttach
-              ? pickPastedImage(Array.from(event.clipboardData.files), event.clipboardData.getData("text/plain"))
-              : null;
-            if (image === null || confirming) return;
+            const pasted: File[] = canAttach
+              ? pastedFiles(Array.from(event.clipboardData.files), event.clipboardData.getData("text/plain"))
+              : [];
+            if (pasted.length === 0) return;
             event.preventDefault();
-            attach([image]);
+            attach(pasted);
           }}
+          onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
           onChange={(event) => {
             conversationOutbox.setDraft(conversationKey, event.target.value);
+            setCaret(event.target.selectionStart);
             setDismissed(undefined);
             setActive(0);
             onResult(undefined);
@@ -436,41 +510,54 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             if (!sendsOnEnter({ key, shiftKey, ctrlKey, metaKey, altKey, keyCode, isComposing }, touch)) return;
             // Never a new line, also while Send is off.
             event.preventDefault();
-            if (!sendOff && !confirming) askToSend();
+            // Cancel, so a second Enter never erases the draft in Terminal.
+            if (conflict !== undefined) card.current?.querySelector<HTMLButtonElement>("[data-cancel]")?.focus();
+            else if (!sendOff) void send(outgoing, files);
           }}
-          className={`${inputClassName} max-h-[160px] min-w-[180px] flex-1 resize-none [field-sizing:content] pointer-coarse:text-[16px]`}
+          className="max-h-[160px] min-h-[34px] min-w-[180px] flex-1 resize-none bg-transparent px-[4px] py-[7px] text-[13px] text-txt-primary focus-visible:outline-none! [field-sizing:content] placeholder:text-txt-dim max-md:basis-full pointer-coarse:text-[16px]"
         />
-        {canAttach && (
-          <>
-            <input
-              ref={picker}
-              type="file"
-              accept={PASTABLE_IMAGE_ACCEPT}
-              multiple
-              hidden
-              aria-label="Images to attach"
-              onChange={(event) => {
-                attach(Array.from(event.target.files ?? []));
-                // So the same file can be picked again after removing it.
-                event.target.value = "";
-              }}
-            />
-            <Button disabled={confirming} onClick={() => picker.current?.click()}>
-              Attach
-            </Button>
-          </>
-        )}
-        <Button variant="primary" disabled={sendOff || confirming} onClick={askToSend}>
-          Send
-        </Button>
-        {stoppable && (
+        <div className="ml-auto flex items-center gap-[5px]">
+          {canAttach && (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                accept={PASTABLE_IMAGE_ACCEPT}
+                multiple
+                hidden
+                aria-label="Images to attach"
+                onChange={(event) => {
+                  attach(Array.from(event.target.files ?? []));
+                  // So the same file can be picked again after removing it.
+                  event.target.value = "";
+                }}
+              />
+              <IconButton label="Attach" className={round} onClick={() => picker.current?.click()}>
+                {icon(CLIP)}
+              </IconButton>
+            </>
+          )}
+          {stoppable && (
+            <IconButton
+              label="Stop"
+              className={round}
+              disabled={!live || wait !== undefined || turn === undefined || (phase !== undefined && phase !== "failed")}
+              onClick={(event) => void stop(turn!, event.currentTarget)}
+            >
+              {icon(SQUARE)}
+            </IconButton>
+          )}
           <Button
-            disabled={!live || wait !== undefined || turn === undefined || (phase !== undefined && phase !== "failed")}
-            onClick={(event) => void stop(turn!, event.currentTarget)}
+            variant="primary"
+            aria-label="Send"
+            title="Send"
+            className={`${round} min-w-[34px] px-0!`}
+            disabled={sendOff || conflict !== undefined}
+            onClick={() => void send(outgoing, files)}
           >
-            Stop
+            {icon(ARROW_UP)}
           </Button>
-        )}
+        </div>
       </div>
     </div>
   );

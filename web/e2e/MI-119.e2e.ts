@@ -287,13 +287,12 @@ test.describe("protections", () => {
     for (let read = 0; read < 2; read += 1) await page.waitForResponse("**/api/instances/agent-states");
     await box(page).fill("hello");
     await box(page).press("Enter");
-    await expect(panel(page).getByRole("group", { name: "Confirm sending" })).toHaveCount(0);
     await expect(box(page)).toHaveValue("hello");
 
     await box(page).fill("/model");
     await box(page).press("Enter");
     await expect(panel(page)).toBeVisible();
-    await expect(box(page)).toHaveValue("/model");
+    await expect(box(page)).toHaveValue("/model ");
     await expect(card).toBeVisible();
     expect(mock.sends).toEqual([]);
 

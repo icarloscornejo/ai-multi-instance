@@ -11,9 +11,10 @@ describe("slash commands", () => {
     expect(SLASH_COMMANDS.codex).toBeUndefined();
   });
 
-  it("accepts a composer command only as the whole text, for its own provider", () => {
+  it("accepts a composer command with one line of arguments at most, for its own provider", () => {
     expect(isComposerCommand("claude", "/code-review")).toBe(true);
-    for (const text of ["/clear", "/code-review now", " /code-review", "/code-review\nrm", "/nope"]) {
+    expect(isComposerCommand("claude", "/code-review now")).toBe(true);
+    for (const text of ["/clear", "/clear now", "/code-review ", "/code-review  now", " /code-review", "/code-review\nrm", "/code-review now\nrm", "/nope"]) {
       expect(isComposerCommand("claude", text)).toBe(false);
     }
     expect(isComposerCommand("codex", "/code-review")).toBe(false);

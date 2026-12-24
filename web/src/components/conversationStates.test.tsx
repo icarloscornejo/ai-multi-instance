@@ -313,7 +313,6 @@ describe("Stop", () => {
     await statusEvent("send-warning", 2, "idle");
     await panel.type("hello");
     await panel.press("Send");
-    await panel.press("Send now");
     await sends[0].answer(receipt("failed", "busy"));
     await panel.update({ turn: NEXT_TURN });
     expect(panel.text()).toContain("Not sent");
@@ -551,12 +550,12 @@ describe("Open Terminal, once at most", () => {
     expect(count(await running("o-wait", { wait: "pending" }))).toBe(1);
   });
 
-  it("is there once on the confirm step and after a refused send, also with a wait", async () => {
+  it("is there once after a refused send, also with a wait", async () => {
     const panel = await running("o-send", { turn: undefined }, { status: "idle" });
     await panel.type("hello");
     await panel.press("Send");
-    expect(count(panel)).toBe(1);
-    await panel.press("Send now");
+    // Sent at once: nothing to open while it is on its way.
+    expect(count(panel)).toBe(0);
     await sends[0].answer(receipt("failed", "busy"));
     expect(count(panel)).toBe(1);
     await panel.update({ wait: "pending" });

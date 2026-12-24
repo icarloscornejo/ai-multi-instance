@@ -20,6 +20,8 @@ export interface Box {
   // Attached to the draft, not uploaded yet.
   files: File[];
   sent: Outgoing[];
+  // A send was refused for a draft in Terminal: its revision, until the person answers.
+  conflict?: string;
 }
 
 const EMPTY: Box = { draft: "", files: [], sent: [] };
@@ -56,15 +58,19 @@ export function createOutbox() {
     setFiles(key: string, files: File[]): void {
       set(key, { ...get(key), files });
     },
+    setConflict(key: string, conflict: string | undefined): void {
+      set(key, { ...get(key), conflict });
+    },
     add(key: string, message: Omit<Outgoing, "phase">): void {
       set(key, { draft: "", files: [], sent: [...get(key).sent, { ...message, phase: "sending" }] });
     },
     answered: advance,
     // Nothing was typed: the text and images go back, in front of anything added since.
-    refused(key: string, actionId: string, text: string, files: File[] = []): void {
+    refused(key: string, actionId: string, text: string, files: File[] = [], conflict?: string): void {
       const box: Box = get(key);
       set(key, {
-        draft: box.draft === "" ? text : `${text}\n${box.draft}`,
+        conflict,
+        draft: [text, box.draft].filter(Boolean).join("\n"),
         // May pass the limit: none is dropped, the composer keeps Send off until some are removed.
         files: [...files, ...box.files],
         sent: without(box, actionId),
