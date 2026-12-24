@@ -95,8 +95,9 @@ test("an action shows a short preview and a full view that holds the focus and g
   const close: Locator = dialog.getByRole("button", { name: "Close dialog" });
   await expect(close).toBeFocused();
   expect((await dialog.boundingBox())?.width).toBe(940);
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect((await dialog.boundingBox())?.width).toBeLessThanOrEqual(390 * 0.94);
+  // The narrowest desktop: at a phone width the app goes home and the thread, dialog included, unmounts.
+  await page.setViewportSize({ width: 768, height: 844 });
+  await expect.poll(async () => (await dialog.boundingBox())?.width).toBeLessThanOrEqual(768 * 0.94);
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // More presses than it has controls, both ways: the focus never leaves.
@@ -134,7 +135,8 @@ test("a 50,000 line output opens without freezing, and copies or selects exactly
   });
 
   const long: Locator = row(page, "cat build.log");
-  await long.locator("summary").click();
+  // The last action of a running turn is already open.
+  await expect(long).toHaveAttribute("open", "");
   await long.getByRole("button", { name: "View full output: Command" }).click();
   const dialog: Locator = page.getByRole("dialog", { name: "Command" });
   const full: Locator = dialog.getByRole("group", { name: "Full Command" });

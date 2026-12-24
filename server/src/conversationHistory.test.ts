@@ -49,8 +49,9 @@ const identity = (overrides: Partial<LiveIdentity> = {}): LiveIdentity => ({
 // The fake provider: `{"n":1}` is one message, `text` overrides its text, `copies` repeats it.
 const parser: HistoryParser = (record, { conversationKey, eventId }) => {
   if (record.boom === true) throw new Error(`secret ${String(record.text)}`);
-  if (record.status === true) {
-    return [{ conversationKey, eventId, timestamp: NOW, source: "transcript", kind: "status", value: "running" }];
+  if (record.status === true || record.status === "interrupted") {
+    const value = record.status === true ? "running" : "interrupted";
+    return [{ conversationKey, eventId, timestamp: NOW, source: "transcript", kind: "status", value }];
   }
   if (record.broken === true) return [{ kind: "message" } as unknown as ConversationEvent];
   const copies: number = typeof record.copies === "number" ? record.copies : 1;
@@ -327,6 +328,13 @@ describe("states", () => {
     writeFileSync(path.join(root, "elsewhere.jsonl"), numbered(1, 1));
     expect(await failure(undefined)).toEqual([500, "transcript-unreadable", true]);
     expect(counters.snapshot().stream).toEqual({ "outside-roots": 1 });
+  });
+
+  it("serves an interruption as an event without taking the status from it", async () => {
+    writeFileSync(transcript, numbered(1, 1) + record({ status: "interrupted" }));
+    const body = await snapshot();
+    expect(texts(body.events)).toEqual(["message 1", "status"]);
+    expect(body.status).toBe("unknown");
   });
 
   it("takes the status from runtime evidence only", async () => {

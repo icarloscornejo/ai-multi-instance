@@ -1,7 +1,9 @@
 // One tool call of the thread, with its result. Everything shown comes from the events: no line, count,
 // exit code or success is made up, and nothing here runs or sends anything.
 import { memo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { MAX_TEXT, MAX_TOOL_RESULT_BYTES } from "../../../server/src/conversationContract";
+import type { Outcome } from "../conversationGroups";
 import type { ConversationEvent, ConversationFileChange } from "../types";
 import { CopyButton } from "./Markdown";
 import { Modal } from "./Modal";
@@ -14,7 +16,6 @@ export interface ToolProps {
 }
 
 const LABELS = { read: "Read", search: "Search", edit: "Edit", command: "Command", unknown: undefined };
-const STATUS_WORD: Record<Of<"tool_result">["status"], string> = { success: "Done", error: "Failed", unknown: "Unknown" };
 const CHANGE_WORD: Record<ConversationFileChange["change"], string> = { add: "Added", modify: "Modified", delete: "Deleted", unknown: "Changed" };
 
 const isBinary = ({ binary, diff = "" }: ConversationFileChange): boolean =>
@@ -71,9 +72,67 @@ function errorLine(output: string): string {
   return (found ?? lines[lines.length - 1] ?? output.split("\n")[0]).slice(0, 200);
 }
 
-// The line that opens a row: tools, plans and subagent blocks share it.
+const ICONS = {
+  check: "M5 12.5l4.5 4.5L19 7",
+  circle: "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
+  run: "M20 12a8 8 0 1 1-8-8",
+  read: "M6 3h8l4 4v14H6zM9 11h6M9 15h6",
+  search: "M16 10.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 1 1 11 0M15 15l5 5",
+  edit: "M5 19l1-4L16 5l3 3L9 18z",
+  command: "M5 6l6 6-6 6M13 18h6",
+  unknown: "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
+  agent: "M4 4h6v6H4zM14 14h6v6h-6zM7 10v7h7",
+  plan: "M4 6l1.5 1.5L8 5M11 6h9M4 12l1.5 1.5L8 11M11 12h9M4 18h4M11 18h9",
+  author: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4M8.6 3.7l6.8 16.6M15.4 3.7L8.6 20.3M3.7 8.6l16.6 6.8M20.3 8.6L3.7 15.4",
+};
+export type IconName = keyof typeof ICONS;
+
+// `rail` marks the icon the timeline hangs on its line.
+export function Icon({ name, size = 17, rail, className = "" }: { name: IconName; size?: number; rail?: boolean; className?: string }): ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      data-rail={rail ? "" : undefined}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`flex-none ${className}`}
+    >
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
+export const Running = (): ReactElement => <Icon name="run" className="animate-spin text-status-info motion-reduce:animate-none" />;
+
+const OUTCOME_WORD: Record<Exclude<Outcome, "success">, string> = { error: "Failed", unknown: "Unknown", open: "No result yet", running: "Running" };
+
+export function OutcomeMark({ outcome }: { outcome: Outcome }): ReactElement {
+  if (outcome === "success") {
+    return (
+      <span className="flex flex-none text-diff-added">
+        <Icon name="check" />
+        <span className="sr-only">Done</span>
+      </span>
+    );
+  }
+  return (
+    <span className={`flex flex-none items-center gap-[6px] ${outcome === "error" ? "font-[650] text-diff-removed" : ""}`}>
+      {OUTCOME_WORD[outcome]}
+      {outcome === "running" && <Running />}
+    </span>
+  );
+}
+
+// The line that opens a row: tools, groups, plans and subagent blocks share it. It ends in a chevron.
 export const SUMMARY: string =
-  "flex min-h-[32px] cursor-pointer list-none items-center gap-[8px] rounded-sm text-txt-secondary before:content-['▸'] max-md:min-h-[44px] [[open]>&]:before:content-['▾'] [&::-webkit-details-marker]:hidden";
+  "flex min-h-[32px] w-full cursor-pointer list-none items-center gap-[8px] rounded-sm text-left text-txt-secondary hover:bg-soft max-md:min-h-[44px] [&::-webkit-details-marker]:hidden after:mx-[4px] after:size-[6px] after:flex-none after:rotate-45 after:border-r-[1.5px] after:border-t-[1.5px] after:content-[''] [[open]>&]:after:rotate-[135deg] aria-expanded:after:rotate-[135deg]";
+export const ROW_FONT: string = "font-mono text-[13px] max-md:text-[12px]";
 
 const BOX = "rounded-md border border-line bg-panel2 font-mono";
 const PRE = "whitespace-pre-wrap font-mono !leading-[20px] [overflow-wrap:anywhere]";
@@ -197,10 +256,20 @@ export function Detail({ call, result, full = false }: ToolProps & { full?: bool
   );
 }
 
+interface RowProps extends ToolProps {
+  outcome: Outcome;
+  open: boolean;
+  rail: boolean;
+  foldKey: string;
+  // The group to hold open while this row is toggled inside it.
+  pin?: string;
+  onFold: (key: string, open: boolean, pin?: string) => void;
+}
+
 // Memoized: every streamed event redraws the thread, and an open row would read its whole diffs again.
-export const Tool = memo(function Tool({ call, result }: ToolProps): ReactElement {
-  const [open, setOpen] = useState(false);
-  const [full, setFull] = useState(false);
+export const Tool = memo(function Tool({ call, result, outcome, open, rail, foldKey, pin, onFold }: RowProps): ReactElement {
+  // Where the full view is mounted: outside the row, which can fold by itself while the view is open.
+  const [full, setFull] = useState<Element | null>(null);
   const label: string = (call?.tool && LABELS[call.tool]) ?? call?.name ?? "Result";
   const changes: ConversationFileChange[] = result?.changes ?? [];
   const paths: string | undefined =
@@ -208,13 +277,23 @@ export const Tool = memo(function Tool({ call, result }: ToolProps): ReactElemen
   const failed: string = result?.status === "error" ? "font-[650] text-diff-removed" : "";
   const recorded: boolean = Boolean(call?.summary || result?.output || changes.length > 0 || result?.status === "error");
   const more: string = `View full ${changes.length > 0 ? "diff" : result?.output ? "output" : "input"}`;
+  // The one at work, held open, stands out from the line it hangs on.
+  const live: boolean = open && (outcome === "running" || outcome === "open");
   return (
-    <details className="text-[13px]" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className={SUMMARY}>
-        <span className="flex-none font-[650]">{label}</span>
+    <details open={open} className={`text-[13px] ${live ? "rounded-r-sm border-l-2 border-status-info bg-panel px-[12px] pb-[8px]" : ""}`}>
+      <summary
+        className={`${SUMMARY} ${ROW_FONT}`}
+        // Not onToggle: it also fires when the code opens a row, which is not the person's choice.
+        onClick={(event) => {
+          event.preventDefault();
+          onFold(foldKey, !open, pin);
+        }}
+      >
+        <Icon name={call?.tool ?? "unknown"} rail={rail && !live} />
+        <span className="flex-none font-[650] text-txt-primary">{label}</span>
         <span className="min-w-0 flex-1 truncate">{call?.summary?.slice(0, 200) || paths}</span>
         {result?.exitCode !== undefined && <span className={`flex-none ${failed}`}>{`exit ${result.exitCode}`}</span>}
-        {result && <span className={`flex-none ${failed}`}>{STATUS_WORD[result.status]}</span>}
+        <OutcomeMark outcome={outcome} />
       </summary>
       {open &&
         (recorded ? (
@@ -228,7 +307,7 @@ export const Tool = memo(function Tool({ call, result }: ToolProps): ReactElemen
               onClick={(event) => {
                 // Safari does not focus a clicked button, and the dialog gives the focus back to what had it.
                 event.currentTarget.focus();
-                setFull(true);
+                setFull(event.currentTarget.closest('[role="tabpanel"]') ?? document.body);
               }}
               className="min-h-[24px] rounded-sm px-[10px] text-[13px] font-[650] text-txt-secondary"
             >
@@ -238,13 +317,15 @@ export const Tool = memo(function Tool({ call, result }: ToolProps): ReactElemen
         ) : (
           note("No detail recorded.")
         ))}
-      {full && (
-        <Modal title={label} widthClassName="w-[min(940px,94vw)]" onClose={() => setFull(false)}>
-          <div role="group" aria-label={`Full ${label}`} tabIndex={0} className="max-h-[72dvh] overflow-y-auto overscroll-contain">
-            <Detail call={call} result={result} full />
-          </div>
-        </Modal>
-      )}
+      {full &&
+        createPortal(
+          <Modal title={label} widthClassName="w-[min(940px,94vw)]" onClose={() => setFull(null)}>
+            <div role="group" aria-label={`Full ${label}`} tabIndex={0} className="max-h-[72dvh] overflow-y-auto overscroll-contain">
+              <Detail call={call} result={result} full />
+            </div>
+          </Modal>,
+          full,
+        )}
     </details>
   );
 });

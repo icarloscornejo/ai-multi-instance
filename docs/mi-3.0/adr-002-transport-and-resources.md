@@ -115,7 +115,9 @@ session and is closed to conductor tokens.
 - **States** come in `capabilities.read`: `supported` (available), `unknown` with a reason (starting,
   no report, no transcript, ambiguous) or `unavailable` (no agent, unsupported). `send` is always
   unavailable, which is what read-only means. `status` comes from the hook or Codex state of the
-  running process, never from the transcript; without evidence it is `unknown`.
+  running process, never from the transcript; without evidence it is `unknown`. A transcript's
+  `interrupted` is the only status event sent from it: it marks that turn and never changes the
+  conversation's `status`.
 - **Cursor:** conversation, epoch, byte offset and a check of the bytes before it. A page copies the
   epoch of its cursor, so it belongs to whoever made the snapshot (at most 64 characters).
   `cursor-stale` cannot be retried: recovery is a new snapshot.

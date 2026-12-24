@@ -30,7 +30,7 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
   const following = useRef<boolean>(saved === undefined);
   const [atEnd, setAtEnd] = useState<boolean>(saved === undefined);
   // The first message on screen and where it was.
-  const anchor = useRef<{ node: HTMLElement; top: number } | null>(null);
+  const anchor = useRef<{ node: HTMLElement; top: number; scroll: number } | null>(null);
 
   const nearEnd = (box: HTMLElement): boolean => box.scrollHeight - box.scrollTop - box.clientHeight <= NEAR_END_PX;
 
@@ -40,7 +40,7 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
     const node = Array.from(content.current?.querySelectorAll<HTMLElement>("[data-item]") ?? []).find(
       (item) => item.offsetTop + item.offsetHeight > box.scrollTop,
     );
-    anchor.current = node === undefined ? null : { node, top: node.offsetTop };
+    anchor.current = node === undefined ? null : { node, top: node.offsetTop, scroll: box.scrollTop };
   };
 
   const place = (): void => {
@@ -48,8 +48,14 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
     // A hidden thread has nothing to place.
     if (box === null || box.clientHeight === 0) return;
     const held = anchor.current;
+    // A row folded into its group is stood for by the group's button.
+    const node = held?.node.hidden ? held.node.closest("[data-group]")?.querySelector<HTMLElement>("[data-item]") : held?.node;
     if (following.current) box.scrollTop = box.scrollHeight;
-    else if (held?.node.isConnected && held.node.offsetTop !== held.top) box.scrollTop += held.node.offsetTop - held.top;
+    else if (held && node?.isConnected && node.offsetTop !== held.top) {
+      // Content that got too short has already moved scrollTop: count from where the reader was.
+      const clamped: boolean = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+      box.scrollTop = (clamped ? held.scroll : box.scrollTop) + node.offsetTop - held.top;
+    }
     remember();
   };
 

@@ -1,21 +1,22 @@
-// The thread of one conversation, as in docs/mi-3.0/ux/conversation-view.html. It knows only the
-// contract's event kinds, never a provider's.
-import { useRef, type ReactElement, type ReactNode } from "react";
+// The thread of one conversation as a timeline: grouped actions, the plan and each subagent. It knows
+// only the contract's event kinds, never a provider's.
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { toItems } from "../../../server/src/conversationReducer";
-import type { ConversationEvent } from "../types";
-import { SUMMARY, Tool, type ToolProps } from "./ConversationTool";
+import { currentKeys, groupActions, groupTitle, outcomeOf, turnState, type Action, type ActionGroup, type TurnState } from "../conversationGroups";
+import type { ConversationEvent, ConversationStatus } from "../types";
+import { Icon, OutcomeMark, ROW_FONT, Running, SUMMARY, Tool } from "./ConversationTool";
 import { Markdown } from "./Markdown";
 
 type Of<K extends ConversationEvent["kind"]> = Extract<ConversationEvent, { kind: K }>;
 
-interface ToolRow extends ToolProps {
-  key: string;
-  // What the person said to its permission prompt.
-  decision?: string;
-}
 interface EventRow {
   key: string;
   event: ConversationEvent;
+}
+// A question the person answered: it reads as said, not as an action.
+interface AnsweredRow {
+  key: string;
+  answered: Of<"tool_result">;
 }
 interface PlanRow {
   key: string;
@@ -30,12 +31,13 @@ interface AgentRow {
   status: Of<"subagent">["status"];
   rows: Row[];
 }
-type Row = ToolRow | EventRow | PlanRow | AgentRow;
+type Row = ActionGroup | EventRow | AnsweredRow | PlanRow | AgentRow;
 
 // Everything between two user messages is one turn of the agent.
 interface Turn {
   user: boolean;
   rows: Row[];
+  interrupted?: boolean;
 }
 
 // A turn keeps the key its rows were first drawn under: an older page can put rows, and even the
@@ -54,6 +56,35 @@ export function keyTurns(turns: { rows: { key: string }[] }[], known: Map<string
     keys[index] = key;
   }
   return keys;
+}
+
+export interface KnownKeys {
+  actions: Map<string, string>;
+  groups: Map<string, string>;
+  turns: Map<string, string>;
+}
+
+const groupsIn = (rows: Row[]): ActionGroup[] =>
+  rows.flatMap((row) => ("actions" in row ? [row] : "rows" in row ? groupsIn(row.rows) : []));
+
+// Keeps every key a row was first drawn under: an action that gains its call or its result, a group
+// that gains members at either end. Actions first, then groups, then turns, which it returns: each
+// level is named by the kept keys of the one below.
+export function keepKeys(turns: Turn[], known: KnownKeys): string[] {
+  const groups: ActionGroup[] = groupsIn(turns.flatMap((turn) => turn.rows));
+  const actions: Action[] = groups.flatMap((group) => group.actions);
+  // Either of its two events may have drawn it first.
+  const drawn = actions.map(({ call, result }) => ({ rows: [call, result].flatMap((event) => (event ? [{ key: `ev:${event.eventId}` }] : [])) }));
+  keyTurns(drawn, known.actions).forEach((key, index) => {
+    actions[index].key = key;
+  });
+  // A former orphan result names the group last: the rows it now joins were drawn as a group of their own.
+  const drawnByCall = ({ key, call }: Action): boolean => key === `ev:${call?.eventId}`;
+  const named = groups.map(({ actions: members }) => ({ rows: [...members.filter(drawnByCall), ...members.filter((member) => !drawnByCall(member))] }));
+  keyTurns(named, known.groups).forEach((key, index) => {
+    groups[index].key = `group:${key}`;
+  });
+  return keyTurns(turns, known.turns);
 }
 
 // A notice about the whole conversation, so it is drawn once and never as something the agent said.
@@ -88,6 +119,9 @@ function rowKey(event: ConversationEvent, shared: Set<string>): string {
   return shared.has(item) ? `m:${event.turnId ?? ""}:${item}` : `m:${item}`;
 }
 
+// A plan with no steps is not drawn, so it does not end a group either.
+const arranged = (rows: Row[]): Row[] => groupActions(rows.filter((row) => !("plan" in row) || row.plan.items.length > 0));
+
 export function toTurns(events: ConversationEvent[]): Turn[] {
   const turns: Turn[] = [];
   const shared: Set<string> = sharedItems(events);
@@ -102,6 +136,8 @@ export function toTurns(events: ConversationEvent[]): Turn[] {
       agentTurn = { user: false, rows: [] };
       turns.push(agentTurn);
     }
+    // The agent went on after an interruption.
+    agentTurn.interrupted = false;
     return agentTurn.rows;
   };
   const agentRow = (agentId: string): AgentRow => {
@@ -125,10 +161,17 @@ export function toTurns(events: ConversationEvent[]): Turn[] {
   for (const item of toItems(events)) {
     if (!("event" in item)) {
       const first: Of<"tool_call"> | Of<"tool_result"> = item.call ?? item.result;
-      rowsOf(first.agentId).push({ key: rowKey(first, shared), ...item, decision: decisions.get(first.callId) });
+      const key: string = rowKey(first, shared);
+      if (item.result?.answers) rowsOf(first.agentId).push({ key, answered: item.result });
+      else rowsOf(first.agentId).push({ key, actions: [{ key, ...item, decision: decisions.get(first.callId) }] });
       continue;
     }
     const { event } = item;
+    if (event.kind === "status" && event.value === "interrupted" && event.agentId === undefined) {
+      const last: Turn | undefined = turns.at(-1);
+      if (last && !last.user) last.interrupted = true;
+      continue;
+    }
     if (!shown(event) || (event.kind === "approval" && decisions.has(event.requestId))) continue;
     if (event.kind === "message" && event.role === "user" && event.agentId === undefined) {
       turns.push({ user: true, rows: [{ key: rowKey(event, shared), event }] });
@@ -158,11 +201,30 @@ export function toTurns(events: ConversationEvent[]): Turn[] {
     rowsOf(event.agentId).push({ key: rowKey(event, shared), event });
   }
   for (const row of latest.values()) row.active = true;
-  return turns;
+  for (const row of agents.values()) row.rows = arranged(row.rows);
+  for (const turn of turns) turn.rows = arranged(turn.rows);
+  return turns.filter((turn) => turn.rows.length > 0);
 }
 
+// What the person opened or closed by hand, over what the thread does on its own.
+interface Folds {
+  choices: ReadonlyMap<string, boolean>;
+  onFold: (key: string, open: boolean, pin?: string) => void;
+}
+const FoldContext = createContext<Folds>({ choices: new Map(), onFold: () => {} });
+
+// The end of a turn starts afresh: what was chosen while it ran no longer applies.
+const foldKey = (state: TurnState, key: string): string => `${state === "ended" ? "after" : "during"}:${key}`;
+
+const onClickFold =
+  (onFold: Folds["onFold"], key: string, open: boolean) =>
+  (event: { preventDefault: () => void }): void => {
+    event.preventDefault();
+    onFold(key, !open);
+  };
+
 const muted = (text: string): ReactNode => <p className="break-words text-[13px] text-txt-secondary">{text}</p>;
-const caption = (text: string): ReactNode => <p className="text-[12px] font-[650] text-txt-secondary">{text}</p>;
+const caption = (text: string): ReactNode => <p className="text-[13px] font-[650] text-txt-secondary">{text}</p>;
 
 function Content({ event }: { event: ConversationEvent }): ReactNode {
   switch (event.kind) {
@@ -193,21 +255,35 @@ const STEP_WORD: Record<Of<"plan">["items"][number]["state"], string> = {
   unknown: "Unknown",
 };
 
-// Only the steps and states the provider sent: nothing is counted or worked out from them.
-function Plan({ plan, active }: Omit<PlanRow, "key">): ReactElement {
+// The last list the provider sent, counted as it is. Completed only when every step is done.
+function Plan({ row, state }: { row: PlanRow; state: TurnState }): ReactElement {
+  const { choices, onFold } = useContext(FoldContext);
+  const { items } = row.plan;
+  const done: number = items.filter((item) => item.state === "completed").length;
+  const live: boolean = row.active && state !== "ended";
+  const title: string = done === items.length ? "Plan completed" : live ? "Plan" : "Plan incomplete";
+  const key: string = foldKey(state, row.key);
+  const open: boolean = choices.get(key) ?? live;
   return (
-    <details data-plan="" open={active} className="text-[13px]">
-      <summary className={SUMMARY}>
-        <span className="font-[650]">{active ? "Plan" : "Earlier plan"}</span>
+    <details data-plan="" open={open} className="rounded-sm border border-line bg-panel text-[13px]">
+      <summary className={`${SUMMARY} px-[14px]`} onClick={onClickFold(onFold, key, open)}>
+        <Icon name="plan" />
+        <span className="min-w-0 flex-1 font-[650] text-txt-primary">{title}</span>
+        <span className="flex-none">{`${done}/${items.length} steps`}</span>
       </summary>
-      <ol className="flex flex-col gap-[4px] pl-[18px]">
+      <ol className="grid grid-cols-2 gap-[7px] px-[14px] pb-[12px] pt-[4px] max-md:grid-cols-1 max-md:gap-[10px]">
         {/* The list is replaced whole and ids may repeat or be missing: position is the key. */}
-        {plan.items.map((item, index) => (
-          <li key={index} className="flex gap-[8px]">
-            <span className="w-[76px] flex-none text-txt-secondary">{STEP_WORD[item.state]}</span>
-            <span className="min-w-0 [overflow-wrap:anywhere]">{item.text}</span>
-          </li>
-        ))}
+        {items.map((item, index) => {
+          const working: boolean = live && item.state === "in_progress";
+          return (
+            <li key={index} className={`flex min-w-0 items-start gap-[8px] ${working ? "font-[600] text-txt-primary" : "text-txt-secondary"}`}>
+              {working ? <Running /> : <Icon name={item.state === "completed" ? "check" : "circle"} />}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{item.text}</span>
+              {/* Unknown would look like pending without its word. */}
+              <span className={item.state === "unknown" ? "flex-none" : "sr-only"}>{STEP_WORD[item.state]}</span>
+            </li>
+          );
+        })}
       </ol>
     </details>
   );
@@ -222,62 +298,130 @@ const AGENT_WORD: Record<AgentRow["status"], string> = {
 };
 
 // A subagent lives inside its own agent's process: there is nothing here to open or stop on its own.
-function Subagent({ row }: { row: AgentRow }): ReactElement {
+function Subagent({ row, state }: { row: AgentRow; state: TurnState }): ReactElement {
+  const { choices, onFold } = useContext(FoldContext);
+  // Its bare key: the end of the turn does not close it.
+  const open: boolean = choices.get(row.key) ?? false;
   return (
-    <details data-agent={row.agentId} className="text-[13px]">
-      <summary className={SUMMARY}>
-        <span className="flex-none font-[650]">Subagent</span>
-        <span className="min-w-0 flex-1 truncate">{row.label}</span>
-        <span className={`flex-none ${row.status === "error" ? "font-[650] text-diff-removed" : ""}`}>{AGENT_WORD[row.status]}</span>
+    <details data-agent={row.agentId} open={open} className="rounded-md border border-l-[3px] border-line2 border-l-accent-border bg-panel text-[13px]">
+      <summary className={`${SUMMARY} flex-wrap px-[14px]`} onClick={onClickFold(onFold, row.key, open)}>
+        <Icon name="agent" />
+        <span className="min-w-0 flex-1 font-[650] text-txt-primary [overflow-wrap:anywhere]">
+          {row.label ? `Subagent · ${row.label}` : "Subagent"}
+        </span>
+        <span className={`flex flex-none items-center gap-[6px] ${row.status === "error" ? "font-[650] text-diff-removed" : ""}`}>
+          {row.status === "running" && <Running />}
+          {row.status === "completed" && <Icon name="check" className="text-diff-added" />}
+          {AGENT_WORD[row.status]}
+        </span>
       </summary>
-      <div className="ml-[4px] flex min-w-0 flex-col gap-[8px] border-l border-line pl-[12px] text-[15px]">
-        {row.rows.length === 0
-          ? muted("No activity recorded")
-          : row.rows.map((inner) => (
-              <div key={inner.key} className="min-w-0">
-                <RowView row={inner} />
-              </div>
-            ))}
+      <div className="mx-[14px] mb-[14px] flex min-w-0 flex-col gap-[8px] border-l-2 border-line2 pl-[12px] text-[15px]">
+        {row.rows.length === 0 ? (
+          muted("No activity recorded")
+        ) : (
+          <Rows rows={row.rows} state={row.status === "unknown" ? state : turnState(row.status)} />
+        )}
       </div>
     </details>
   );
 }
 
 // What the person answered: not a message of theirs, so not an article.
-const answered = (text: string): ReactNode => (
+const answer = (text: string): ReactNode => (
   <div className="border-l-[3px] border-line2 pl-[14px]">
     {caption("Answer")}
     <p className="[overflow-wrap:anywhere]">{text}</p>
   </div>
 );
 
-function ToolView({ call, result, decision }: Omit<ToolRow, "key">): ReactNode {
-  if (result?.answers) {
-    return (
-      <div className="flex flex-col gap-[8px]">
-        {result.answers.map(({ question, answer }, index) => (
-          <div key={index} className="flex flex-col gap-[4px]">
-            <p className="[overflow-wrap:anywhere]">{question}</p>
-            {answered(answer)}
+function Answered({ result }: { result: Of<"tool_result"> }): ReactElement {
+  return (
+    <div className="flex flex-col gap-[8px]">
+      {result.answers?.map(({ question, answer: given }, index) => (
+        <div key={index} className="flex flex-col gap-[4px]">
+          <p className="[overflow-wrap:anywhere]">{question}</p>
+          {answer(given)}
+        </div>
+      ))}
+      {result.truncated && muted("Cut by the source.")}
+    </div>
+  );
+}
+
+// A run of actions: the settled ones under one button, those at work always on screen.
+function Group({ group, state, current, top }: { group: ActionGroup; state: TurnState; current: Set<string>; top: boolean }): ReactElement {
+  const { choices, onFold } = useContext(FoldContext);
+  const settled: Action[] = group.actions.filter(({ key }) => !current.has(key));
+  const grouped: boolean = settled.length > 1;
+  const id: string = foldKey(state, group.key);
+  // A row opened by hand opens the group it falls into, unless the person closed that group.
+  const open: boolean = choices.get(id) ?? settled.some(({ key }) => choices.get(foldKey(state, key)) === true);
+  // The scroll holds its place by what is really on screen (useThreadScroll).
+  const anchor = (visible: boolean): "" | undefined => (top && visible ? "" : undefined);
+  const failed: number = settled.filter((action) => outcomeOf(action, state) === "error").length;
+  const unknown: number = settled.filter((action) => outcomeOf(action, state) === "unknown").length;
+  return (
+    <div data-group="">
+      {grouped && (
+        <button type="button" data-item={anchor(!open)} aria-expanded={open} onClick={() => onFold(id, !open)} className={`${SUMMARY} ${ROW_FONT}`}>
+          <Icon name={settled[0].call?.tool ?? "unknown"} rail />
+          <span className="min-w-0 font-[650] text-txt-primary">{groupTitle(settled)}</span>
+          <span className="flex-1" />
+          {failed > 0 && <span className="flex-none font-[650] text-diff-removed">{`! ${failed} failed`}</span>}
+          {unknown > 0 && <span className="flex-none">{`${unknown} unknown`}</span>}
+          {failed === 0 && unknown === 0 && <OutcomeMark outcome="success" />}
+        </button>
+      )}
+      {group.actions.map((action) => {
+        const working: boolean = current.has(action.key);
+        const key: string = foldKey(state, action.key);
+        return (
+          <div
+            key={action.key}
+            data-item={anchor(!grouped || open || working)}
+            hidden={grouped && !open && !working}
+            className={grouped && !working ? "pl-[12px]" : undefined}
+          >
+            <Tool
+              call={action.call}
+              result={action.result}
+              outcome={outcomeOf(action, state)}
+              rail={!grouped}
+              foldKey={key}
+              pin={grouped && open ? id : undefined}
+              open={choices.get(key) ?? working}
+              onFold={onFold}
+            />
+            {/* A question's hook record says "Allowed", which is not what was answered. */}
+            {action.decision !== undefined && action.call?.name !== "AskUserQuestion" && answer(action.decision)}
           </div>
-        ))}
-        {result.truncated && muted("Cut by the source.")}
-      </div>
-    );
-  }
+        );
+      })}
+    </div>
+  );
+}
+
+// The rows of one scope: a turn's (`top`) or a subagent's.
+function Rows({ rows, state, top = false }: { rows: Row[]; state: TurnState; top?: boolean }): ReactElement {
+  const current: Set<string> = currentKeys(rows, state);
   return (
     <>
-      <Tool call={call} result={result} />
-      {/* A question's hook record says "Allowed", which is not what was answered. */}
-      {decision !== undefined && call?.name !== "AskUserQuestion" && answered(decision)}
+      {rows.map((row) => (
+        // data-item is what the scroll holds its place by. Not plans nor subagent blocks: an older
+        // page can move them up. A group places its own.
+        <div key={row.key} data-item={top && ("event" in row || "answered" in row) ? "" : undefined} className="min-w-0">
+          <RowView row={row} state={state} current={current} top={top} />
+        </div>
+      ))}
     </>
   );
 }
 
-function RowView({ row }: { row: Row }): ReactNode {
-  if ("plan" in row) return <Plan plan={row.plan} active={row.active} />;
-  if ("rows" in row) return <Subagent row={row} />;
-  if (!("event" in row)) return <ToolView call={row.call} result={row.result} decision={row.decision} />;
+function RowView({ row, state, current, top }: { row: Row; state: TurnState; current: Set<string>; top: boolean }): ReactNode {
+  if ("plan" in row) return <Plan row={row} state={state} />;
+  if ("rows" in row) return <Subagent row={row} state={state} />;
+  if ("actions" in row) return <Group group={row} state={state} current={current} top={top} />;
+  if ("answered" in row) return <Answered result={row.answered} />;
   const { event } = row;
   // Only a subagent's task gets here: the person's own messages open a turn of their own.
   const task: boolean = event.kind === "message" && event.role === "user" && event.agentId !== undefined;
@@ -289,34 +433,51 @@ function RowView({ row }: { row: Row }): ReactNode {
   );
 }
 
-export function Thread({ events, agent }: { events: ConversationEvent[]; agent: string }): ReactElement {
-  const known = useRef(new Map<string, string>());
+// The line the agent's work hangs on. The icons of its own actions sit on it, not a subagent's.
+const RAIL: string =
+  "ml-[10px] flex min-w-0 flex-col gap-[10px] border-l border-line2 pb-[6px] pl-[24px] max-md:pl-[16px] [&>div>[data-group]_[data-rail]]:-ml-[33px] [&>div>[data-group]_[data-rail]]:bg-terminal [&>div>[data-group]_[data-rail]]:outline-4 [&>div>[data-group]_[data-rail]]:outline-solid [&>div>[data-group]_[data-rail]]:outline-terminal max-md:[&>div>[data-group]_[data-rail]]:-ml-[25px]";
+
+export function Thread({ events, agent, status }: { events: ConversationEvent[]; agent: string; status: ConversationStatus }): ReactElement {
+  const known = useRef<KnownKeys>({ actions: new Map(), groups: new Map(), turns: new Map() });
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const onFold = useCallback((key: string, open: boolean, pin?: string): void => {
+    setChoices((held) => {
+      const next = new Map(held).set(key, open);
+      return pin === undefined ? next : next.set(pin, true);
+    });
+  }, []);
+  const folds: Folds = useMemo(() => ({ choices, onFold }), [choices, onFold]);
   const turns: Turn[] = toTurns(events);
-  const keys: string[] = keyTurns(turns, known.current);
+  const keys: string[] = keepKeys(turns, known.current);
   return (
-    // Markdown's own sizes are for the inspector; the variants give it the thread's.
-    <div className="flex flex-col gap-[24px] text-[15px] leading-[1.55] text-txt-primary empty:hidden [&_h3]:text-[15px] [&_p]:whitespace-pre-wrap [&_pre]:text-[12px] [&_pre]:leading-[1.5]">
-      {events.some(isUnverified) && (
-        <p role="note" className="rounded-md border border-line px-[12px] py-[8px] text-[13px] text-txt-secondary">
-          This CLI version is not verified. Parts of the conversation may be missing.
-        </p>
-      )}
-      {turns.map((turn, index) => (
-        <article
-          key={keys[index]}
-          aria-label={turn.user ? "You" : agent}
-          className={turn.user ? "max-w-[85%] self-end rounded-lg bg-panel3 px-[14px] py-[8px]" : "flex min-w-0 flex-col gap-[8px]"}
-        >
-          {!turn.user && caption(agent)}
-          {turn.rows.map((row) => (
-            // data-item is what the scroll holds its place by (useThreadScroll). Not plans nor
-            // subagent blocks: an older page can move them up.
-            <div key={row.key} data-item={"plan" in row || "rows" in row ? undefined : ""} className="min-w-0">
-              <RowView row={row} />
-            </div>
-          ))}
-        </article>
-      ))}
-    </div>
+    <FoldContext.Provider value={folds}>
+      {/* Markdown's own sizes are for the inspector; the variants give it the thread's. */}
+      <div className="flex flex-col gap-[24px] text-[15px] leading-[1.55] text-txt-primary empty:hidden [&_h3]:text-[15px] [&_p]:whitespace-pre-wrap [&_pre]:text-[12px] [&_pre]:leading-[1.5]">
+        {events.some(isUnverified) && (
+          <p role="note" className="rounded-md border border-line px-[12px] py-[8px] text-[13px] text-txt-secondary">
+            This CLI version is not verified. Parts of the conversation may be missing.
+          </p>
+        )}
+        {turns.map((turn, index) => {
+          const state: TurnState = index === turns.length - 1 && !turn.interrupted ? turnState(status) : "ended";
+          return turn.user ? (
+            <article aria-label="You" key={keys[index]} className="min-w-0 border-l-[3px] border-line2 py-[2px] pl-[16px] pr-[14px]">
+              {caption("You")}
+              <Rows rows={turn.rows} state={state} top />
+            </article>
+          ) : (
+            <article aria-label={agent} key={keys[index]} className="flex min-w-0 flex-col gap-[8px]">
+              <div className="flex items-center gap-[10px]">
+                <Icon name="author" size={21} />
+                <p className="text-[14px] font-[650]">{agent}</p>
+              </div>
+              <div className={RAIL}>
+                <Rows rows={turn.rows} state={state} top />
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </FoldContext.Provider>
   );
 }

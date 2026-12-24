@@ -150,7 +150,11 @@ function applyDelta(state: ConversationState, delta: Message<"event">): Conversa
   return {
     ...state,
     seq: delta.seq,
-    status: delta.event.kind === "status" && delta.event.agentId === undefined ? delta.event.value : state.status,
+    // A transcript says how a turn ended, never what the session does now: only runtime evidence does.
+    status:
+      delta.event.kind === "status" && delta.event.source !== "transcript" && delta.event.agentId === undefined
+        ? delta.event.value
+        : state.status,
     events: addEvent(state.events, delta.event),
   };
 }

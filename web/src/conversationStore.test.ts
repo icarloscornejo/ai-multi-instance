@@ -135,6 +135,15 @@ describe("snapshot and deltas", () => {
     expect(store.getState().status).toBe("running");
   });
 
+  it("keeps a transcript interruption as an event and leaves the session status alone", () => {
+    const { store, socket } = opened();
+    const status = (eventId: string, source: string, value: string): object => ({ conversationKey: "k-a", eventId, timestamp: AT, source, kind: "status", value });
+    socket().send(delta(2, status("e2", "hook", "running")));
+    socket().send(delta(3, status("e3", "transcript", "interrupted")));
+    expect(store.getState().events.map((event) => event.eventId)).toContain("e3");
+    expect(store.getState().status).toBe("running");
+  });
+
   it("applies a duplicate once", () => {
     const { store, socket } = opened();
     socket().send(delta(2, message("e2", "two")));

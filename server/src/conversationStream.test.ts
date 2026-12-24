@@ -361,6 +361,16 @@ describe("AC2: slow clients and changed identities", () => {
     expect(texts(socket.messages)).toEqual(["snapshot:one", "1:two"]);
   });
 
+  it("publishes an interruption read from the transcript", async () => {
+    const hub: ConversationHub = makeHub();
+    const socket: FakeSocket = await join(hub);
+    say("u2", "[Request interrupted by user]");
+    await hub.tick();
+
+    const published = socket.messages.flatMap((message) => (message.type === "event" && message.event.kind === "status" ? [message.event.value] : []));
+    expect(published).toEqual(["interrupted"]);
+  });
+
   it("closes the socket when the new snapshot cannot be read, so old content goes stale", async () => {
     const hub: ConversationHub = makeHub();
     const socket: FakeSocket = await join(hub);

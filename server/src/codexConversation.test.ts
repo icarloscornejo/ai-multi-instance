@@ -191,8 +191,8 @@ describe("codex contract invariants", () => {
     expect(ofKind(events, "unsupported")).toEqual([]);
     // Newest first and one at a time, as history reads them.
     expect([...input].reverse().map((record) => parse([record])).reverse().flat()).toEqual(events);
-    // The history serves them all but the statuses, which come from the runtime.
-    expect(served(input)).toEqual(events.filter((event) => event.kind !== "status"));
+    // The history serves them all but the statuses, which come from the runtime. An interruption stays.
+    expect(served(input)).toEqual(events.filter((event) => event.kind !== "status" || event.value === "interrupted"));
   }));
 
   it("given record types it does not know then they are ignored", () => {

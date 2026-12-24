@@ -112,8 +112,9 @@ export function eventsOfRecord(
     for (const event of parser(record.value, { conversationKey, eventId, timestamp })) {
       const checked = parseConversationEvent(event);
       if (!checked.ok) return [broken("invalid-event")];
-      // A transcript may be old: the runtime status never comes from it.
-      if (checked.value.kind !== "status") events.push({ ...checked.value, conversationKey });
+      // A transcript may be old: the runtime status never comes from it. An interruption is kept: it says
+      // how that turn ended, and Claude reports it nowhere else.
+      if (checked.value.kind !== "status" || checked.value.value === "interrupted") events.push({ ...checked.value, conversationKey });
     }
   } catch {
     // A parser that throws or gives no list.

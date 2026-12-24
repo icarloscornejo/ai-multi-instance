@@ -183,7 +183,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
             {/* Headings inside a message are h3: this keeps the page's outline in order. */}
             <h2 className="sr-only">Messages</h2>
             <History state={state} instanceId={instanceId} />
-            <Thread events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} />
+            <Thread events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} status={state.status} />
             {sent.map((message) => (
               <article
                 key={message.actionId}

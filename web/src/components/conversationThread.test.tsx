@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MAX_TEXT, parseConversationEvent } from "../../../server/src/conversationContract";
-import type { ConversationEvent } from "../types";
+import type { ConversationEvent, ConversationStatus } from "../types";
 import { Thread, keyTurns, toTurns } from "./ConversationThread";
 import { Detail } from "./ConversationTool";
 import { eachRow } from "../../../test-support/eachRow";
@@ -27,7 +27,8 @@ const say = (role: "user" | "assistant", text: string, extra: object = {}): Conv
 const call = (callId: string, name: string, extra: object = {}): ConversationEvent => event({ kind: "tool_call", callId, name, ...extra });
 const result = (callId: string, status: string, output?: string): ConversationEvent => event({ kind: "tool_result", callId, status, output });
 
-const render = (events: ConversationEvent[], agent = "Claude"): string => renderToStaticMarkup(<Thread events={events} agent={agent} />);
+const render = (events: ConversationEvent[], agent = "Claude", status: ConversationStatus = "idle"): string =>
+  renderToStaticMarkup(<Thread events={events} agent={agent} status={status} />);
 const count = (html: string, part: string): number => html.split(part).length - 1;
 const rows = (html: string): string[] => html.match(/<details.*?<\/details>/gs) ?? [];
 
@@ -35,7 +36,9 @@ const rows = (html: string): string[] => html.match(/<details.*?<\/details>/gs) 
 function detail(events: ConversationEvent[]): string {
   type Rows = ReturnType<typeof toTurns>[number]["rows"];
   const tools = (all: Rows): ReactElement[] =>
-    all.flatMap((row) => ("rows" in row ? tools(row.rows) : "event" in row || "plan" in row ? [] : [<Detail {...row} full key={row.key} />]));
+    all.flatMap((row) =>
+      "rows" in row ? tools(row.rows) : "actions" in row ? row.actions.map(({ key, call, result }) => <Detail call={call} result={result} full key={key} />) : [],
+    );
   return renderToStaticMarkup(<>{tools(toTurns(events).flatMap((turn) => turn.rows))}</>);
 }
 // The text of the <pre> blocks, as the browser shows it.
@@ -135,9 +138,10 @@ describe("Thread", () => {
     expect(html).toContain("The request was rejected.");
   }));
 
-  it("shows no status word while a tool runs, and an orphan result as its own row", () => {
-    const running: string = render([call("a", "Read")]);
+  it("says a tool without a result is running, and draws an orphan result as its own row", () => {
+    const running: string = render([call("a", "Read")], "Claude", "running");
     expect(rows(running)).toHaveLength(1);
+    expect(running).toContain("Running");
     expect(running).not.toMatch(/Done|Failed|Unknown|No result/);
     const orphan: string = render([result("gone", "success", "kept output")]);
     expect(rows(orphan)).toHaveLength(1);
@@ -401,10 +405,19 @@ const TWO_AGENTS: ConversationEvent[] = [
 ];
 
 describe("plans", () => {
-  it("shows only the emitted steps and states, with nothing computed", () => {
+  it("shows the emitted steps and states, and counts the done ones", () => {
     const [shown] = plans(render([say("user", "Go"), plan("p", ["completed", "in_progress", "pending", "unknown"])]));
-    for (const word of ["Done", "In progress", "Pending", "Unknown", "p step 3"]) expect(shown).toContain(word);
-    expect(shown).not.toMatch(/%|\d of \d|\d\/\d/);
+    for (const word of ["Done", "In progress", "Pending", "Unknown", "p step 3", "1/4 steps"]) expect(shown).toContain(word);
+    expect(shown).not.toContain("%");
+  });
+
+  it("says completed only when every step is done, and draws nothing with no steps", () => {
+    const [full] = plans(render([plan("p", ["completed", "completed"])]));
+    expect(full).toContain("Plan completed");
+    const [part] = plans(render([plan("p", ["completed", "unknown"])]));
+    expect(part).toContain("Plan incomplete");
+    expect(part).not.toContain("Plan completed");
+    expect(render([plan("p", [])])).not.toContain("data-plan");
   });
 
   it("replaces a plan where it is, never a second copy", () => {
@@ -417,14 +430,65 @@ describe("plans", () => {
   it("opens only the latest plan since the last user message, per scope", () => {
     // The agent's plan sits in its block, which is where the agent first appeared: before "new".
     const events = [say("user", "One"), plan("old", ["pending"]), plan("sub", ["pending"], { agentId: "a1" }), plan("new", ["pending"])];
-    const [old, sub, latest] = plans(render(events));
+    const [old, sub, latest] = plans(render(events, "Claude", "running"));
     expect([isOpen(old), isOpen(sub), isOpen(latest)]).toEqual([false, true, true]);
-    expect(old).toContain("Earlier plan");
-    expect(latest).not.toContain("Earlier plan");
-    const after = plans(render([...events, say("user", "Two")]));
+    expect(old).toContain("Plan incomplete");
+    expect(latest).not.toContain("Plan incomplete");
+    const after = plans(render([...events, say("user", "Two")], "Claude", "running"));
     expect(after.map(isOpen)).toEqual([false, false, false]);
-    for (const shown of after) expect(shown).toContain("Earlier plan");
+    for (const shown of after) expect(shown).toContain("Plan incomplete");
   });
+});
+
+// A folded group's own button: its title and what it says about the outcomes.
+const groupButtons = (html: string): string[] => html.match(/<button[^>]*aria-expanded.*?<\/button>/gs) ?? [];
+const reads = (...statuses: string[]): ConversationEvent[] =>
+  statuses.flatMap((status, index) => [call(`g${index}`, "Read", { tool: "read", summary: `${index}.ts` }), result(`g${index}`, status)]);
+
+describe("groups and turns", () => {
+  it("says on a folded group how many failed or are unknown, and never Done then", () => {
+    const [failed] = groupButtons(render(reads("success", "error")));
+    expect(failed).toContain("Read 2 files");
+    expect(failed).toContain("1 failed");
+    const [unknown] = groupButtons(render(reads("success", "unknown")));
+    expect(unknown).toContain("1 unknown");
+    expect(unknown).not.toContain("Done");
+  });
+
+  it("opens the running action with its full text, not the one before", () => {
+    const events = [call("a", "Bash", { tool: "command", summary: "ls" }), result("a", "success"), call("b", "Bash", { tool: "command", summary: "npm test -- --all" })];
+    const [before, running] = rows(render(events, "Claude", "running"));
+    expect(isOpen(before)).toBe(false);
+    expect(isOpen(running)).toBe(true);
+    expect(running).toContain("npm test -- --all</pre>");
+  });
+
+  it("folds the groups and the plan when the turn ends or is interrupted, keeping what was said", () => {
+    const events = [say("user", "Go"), say("assistant", "On it."), plan("p", ["in_progress"]), ...reads("success", "success"), say("assistant", "Answer.")];
+    const stopped = event({ kind: "status", value: "interrupted" });
+    for (const html of [render(events), render([...events, stopped], "Claude", "running")]) {
+      expect(isOpen(plans(html)[0])).toBe(false);
+      expect(groupButtons(html)[0]).toContain('aria-expanded="false"');
+      expect(html).toContain("On it.");
+      expect(html).toContain("Answer.");
+    }
+  });
+
+  it("keeps an interrupted turn folded while the next one runs", () => {
+    const events = [say("user", "One"), call("a", "Read"), event({ kind: "status", value: "interrupted" }), say("user", "Two"), call("b", "Read")];
+    const [old, next] = rows(render(events, "Claude", "running"));
+    expect(isOpen(old)).toBe(false);
+    expect(old).not.toContain("Running");
+    expect(isOpen(next)).toBe(true);
+    expect(next).toContain("Running");
+  });
+
+  it("names the person and each agent once (every row)", () =>
+    eachRow(["Claude", "Codex", "Cursor"], (name) => {
+      const html: string = render([say("user", "Hi"), say("assistant", "Hello")], name);
+      expect(count(html, ">You<")).toBe(1);
+      expect(count(html, `>${name}<`)).toBe(1);
+    }));
 });
 
 describe("subagents", () => {
@@ -440,7 +504,7 @@ describe("subagents", () => {
     // Its own Agent call: a result leaked from a block would add a row.
     expect(count(root, "<details")).toBe(1);
     // Nothing to press but the thread's own copy buttons.
-    expect((html.match(/<button[^>]*>[^<]*/g) ?? []).filter((button) => !button.includes("Copy"))).toEqual([]);
+    expect((html.match(/<button[^>]*>[^<]*/g) ?? []).filter((button) => !/Copy|View full/.test(button))).toEqual([]);
     expect(found[0]).toContain("Done");
     expect(found[1]).toContain("Running");
   });
@@ -459,7 +523,7 @@ describe("subagents", () => {
   });
 
   it("keeps the plan of the turn active while agents report", () => {
-    const html: string = render([say("user", "Go"), plan("p", ["in_progress"]), ...TWO_AGENTS.slice(1)]);
+    const html: string = render([say("user", "Go"), plan("p", ["in_progress"]), ...TWO_AGENTS.slice(1)], "Claude", "running");
     expect(isOpen(plans(html)[0])).toBe(true);
     expect(count(html, '<article aria-label="You"')).toBe(1);
   });

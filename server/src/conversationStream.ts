@@ -325,8 +325,8 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
       return;
     }
     for (const event of read.events) {
-      // A transcript may be old: the status never comes from it (the history leaves it out too).
-      if (event.kind === "status" && event.source === "transcript") continue;
+      // A transcript may be old: only its interruption is sent (as the history does).
+      if (event.kind === "status" && event.source === "transcript" && event.value !== "interrupted") continue;
       publish(watcher, event);
     }
   }
