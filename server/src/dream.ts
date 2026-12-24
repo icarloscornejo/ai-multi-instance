@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { createReadStream, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { claudeProjectDirName } from "./agentFallback";
 import { DreamError, git, gitSucceeds, resolveBase, withRepoLock } from "./dreamGit";
+import { readLines } from "./transcriptReader";
 
 export { DreamError } from "./dreamGit";
 
@@ -39,6 +40,16 @@ const REQUIRED_FLAGS = ["--tools", "--safe-mode", "--effort", "--no-session-pers
 // Applied to everything sent to a model; a model reply it would still change is never kept.
 export function redact(text: string): string {
   return SECRET_RES.reduce((result, pattern) => result.replace(pattern, "[redacted]"), text).replace(/\/(?:Users|home)\/[^/\s"'`]+/g, "~");
+}
+
+// What the log says of a failure. A JSON error quotes the text it could not parse, so the quote goes.
+export function failureLine(error: unknown): string {
+  if (error instanceof DreamError) {
+    return `dream: ${error.message}`;
+  }
+  const { name, message } = error instanceof Error ? error : new Error(String(error));
+  const safe: string = error instanceof SyntaxError ? message.replace(/"[\s\S]*"/, "[text]") : message;
+  return `dream: unexpected failure: ${oneLine(redact(`${name}: ${safe}`)).slice(0, 300)}`;
 }
 
 export interface DreamOptions {
@@ -131,10 +142,23 @@ function repoLocationTest(repo: string): (location: string) => boolean {
   return (location) => location.startsWith(`${roots[0]}-`) || roots.some((root) => location === root || location.startsWith(`${root}/`));
 }
 
+// Null for what the file system refuses (deleted meanwhile, no permission). Anything else is a bug and must surface.
+async function unlessUnreadable<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (error) {
+    if (typeof (error as NodeJS.ErrnoException).errno !== "number") {
+      throw error;
+    }
+    return null;
+  }
+}
+
 // Candidates by mtime only; whether a file has events on the day is decided by its digest.
-async function selectTranscripts(locations: string[], projectsDir: string, window: DayWindow, isOwn: (location: string) => boolean): Promise<Array<{ file: string; ownRepo: boolean }>> {
+async function selectTranscripts(locations: string[], projectsDir: string, window: DayWindow, isOwn: (location: string) => boolean): Promise<{ files: Array<{ file: string; ownRepo: boolean }>; unreadable: number }> {
   const realProjects: string = await fs.realpath(projectsDir).catch(() => "");
   const files: Array<{ file: string; ownRepo: boolean }> = [];
+  let unreadable = 0;
   for (const name of [...new Set(locations.map(claudeProjectDirName))].sort()) {
     // Two folders can encode to one name; it is ours only if every one of them is.
     const ownRepo: boolean = locations.filter((location) => claudeProjectDirName(location) === name).every(isOwn);
@@ -143,26 +167,36 @@ async function selectTranscripts(locations: string[], projectsDir: string, windo
     if (!info?.isDirectory()) {
       continue;
     }
-    for (const entry of (await fs.readdir(folder)).sort()) {
-      const stat = entry.endsWith(".jsonl") ? await fs.lstat(path.join(folder, entry)) : null;
-      if (stat?.isFile() && stat.mtimeMs >= window.startMs) {
+    const names: string[] | null = await unlessUnreadable(fs.readdir(folder));
+    if (names === null) {
+      unreadable += 1;
+      continue;
+    }
+    for (const entry of names.sort().filter((name) => name.endsWith(".jsonl"))) {
+      const stat = await unlessUnreadable(fs.lstat(path.join(folder, entry)));
+      if (stat === null) {
+        unreadable += 1;
+      } else if (stat.isFile() && stat.mtimeMs >= window.startMs) {
         files.push({ file: path.join(folder, entry), ownRepo });
       }
     }
   }
   // This repository first, so the call budget never drops the sessions that can produce proposals.
-  return files.sort((first, second) => Number(second.ownRepo) - Number(first.ownRepo));
+  return { files: files.sort((first, second) => Number(second.ownRepo) - Number(first.ownRepo)), unreadable };
 }
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-export function buildDigest(text: string, window: DayWindow): { digest: string; eventCount: number } {
-  const lines: string[] = [];
+export async function buildDigest(lines: AsyncIterable<string>, window: DayWindow): Promise<{ digest: string; eventCount: number }> {
+  let digest = "";
+  const add = (line: string): void => {
+    digest += digest ? `\n${line}` : line;
+  };
   const toolCalls = new Map<string, string>();
   let eventCount = 0;
   // Redact before cutting: a cut secret would no longer match its pattern.
   const short = (value: unknown, limit: number): string => oneLine(redact(String(value ?? ""))).slice(0, limit);
-  for (const raw of text.split("\n")) {
+  for await (const raw of lines) {
     let event: any;
     try {
       event = JSON.parse(raw);
@@ -181,17 +215,21 @@ export function buildDigest(text: string, window: DayWindow): { digest: string; 
         const target: string = short(block.input?.command ?? block.input?.file_path, 100);
         toolCalls.set(block.id, target ? `${block.name}: ${target}` : block.name);
         if (block.name === "Bash" && /\bgit\s+(revert|reset\s+--hard|checkout\s+--|restore|stash\s+drop)\b/.test(String(block.input?.command))) {
-          lines.push("REVERT");
+          add("REVERT");
         }
       } else if (event.type === "user" && block.type === "text") {
-        lines.push(`U: ${short(block.text, 240)}`);
+        add(`U: ${short(block.text, 240)}`);
       } else if (event.type === "user" && block.type === "tool_result" && block.is_error === true) {
         const output: unknown = Array.isArray(block.content) ? block.content.map((part: any) => part?.text ?? "").join(" ") : block.content;
-        lines.push(`ERR ${toolCalls.get(block.tool_use_id) ?? "unknown"} => ${short(output, 200)}`);
+        add(`ERR ${toolCalls.get(block.tool_use_id) ?? "unknown"} => ${short(output, 200)}`);
       }
     }
+    // Nothing past the limit is kept, so the rest of the file does not need reading.
+    if (digest.length >= DIGEST_LIMIT) {
+      break;
+    }
   }
-  return { digest: lines.join("\n").slice(0, DIGEST_LIMIT), eventCount };
+  return { digest: digest.slice(0, DIGEST_LIMIT), eventCount };
 }
 
 export function countServerLogErrors(text: string, window: DayWindow): number {
@@ -359,7 +397,7 @@ async function resendOlder(options: DreamOptions): Promise<void> {
   for (const name of names.sort()) {
     const date: string = name.replace(/\.jsonl$/, "");
     if (date !== name && date !== options.date && isRealDate(date) && !names.includes(`${date}.sent`)) {
-      await sendFindings(options, date).catch((error: Error) => console.error(`dream: ${error.message}`));
+      await sendFindings(options, date).catch((error: unknown) => console.error(failureLine(error)));
     }
   }
 }
@@ -380,11 +418,18 @@ async function dream(options: DreamOptions, maxCalls: number): Promise<DreamOutc
   const state: unknown = await fs.readFile(path.join(options.dataDir, "instances.json"), "utf8").then((text) => parseJson(text), () => null);
   const locations: string[] = collectLocations(state);
   const units: Unit[] = [];
-  for (const { file, ownRepo } of await selectTranscripts(locations, options.projectsDir, window, repoLocationTest(repo))) {
-    const found = buildDigest(await fs.readFile(file, "utf8"), window);
-    if (found.eventCount > 0) {
+  const selected = await selectTranscripts(locations, options.projectsDir, window, repoLocationTest(repo));
+  let unreadable: number = selected.unreadable;
+  for (const { file, ownRepo } of selected.files) {
+    const found = await unlessUnreadable(buildDigest(readLines(createReadStream(file)), window));
+    if (found === null) {
+      unreadable += 1;
+    } else if (found.eventCount > 0) {
       units.push({ session: path.basename(file, ".jsonl").replace(/[^\w-]/g, "").slice(0, 36), ownRepo, digest: found.digest });
     }
+  }
+  if (unreadable > 0) {
+    console.error(`dream: skipped ${unreadable} unreadable transcripts or folders`);
   }
   outcome.skippedOverBudget = Math.max(0, units.length - (maxCalls - 1));
   units.length -= outcome.skippedOverBudget;
@@ -540,7 +585,7 @@ async function main(): Promise<void> {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error: unknown) => {
-    console.error(error instanceof DreamError ? `dream: ${error.message}` : "dream: unexpected failure");
+    console.error(failureLine(error));
     process.exit(error instanceof DreamError ? error.exitCode : 1);
   });
 }

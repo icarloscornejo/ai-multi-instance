@@ -2,8 +2,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { claudeFallback, claudeProjectDirName, displayModelName } from "./agentFallback";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { claudeFallback, claudeProjectDirName, displayModelName, enrichCodexStatus } from "./agentFallback";
+import type { Snapshot } from "./liveStatus";
 import type { AgentFound } from "./paneAgent";
 
 const children: ChildProcess[] = [];
@@ -125,5 +126,61 @@ describe("claudeFallback", () => {
   it("returns null when the session has no transcript yet", async () => {
     const { cwd, configDir } = await setup("empty");
     expect(await claudeFallback(await startFakeAgent(configDir, cwd), new Set())).toBeNull();
+  });
+});
+
+describe("enrichCodexStatus", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const MODIFIED = new Date("2026-12-02T12:00:00.000Z");
+  const TURN = JSON.stringify({ type: "turn_context", payload: { model: "gpt-x", collaboration_mode: { settings: { reasoning_effort: "high" } } } });
+  const COUNT = JSON.stringify({
+    type: "event_msg",
+    payload: {
+      type: "token_count",
+      info: { total_token_usage: { total_tokens: 500 }, model_context_window: 1000 },
+      rate_limits: { primary: { used_percent: 10, resets_at: 100 }, secondary: { used_percent: 20, resets_at: 200 } },
+    },
+  });
+  const FACTS = {
+    model: "gpt-x",
+    effort: "high",
+    contextUsed: 500,
+    contextSize: 1000,
+    contextPct: 50,
+    fiveHourPct: 10,
+    fiveHourResetsAt: 100,
+    sevenDayPct: 20,
+    sevenDayResetsAt: 200,
+    updatedAt: MODIFIED.toISOString(),
+  };
+
+  async function rollout(content: string): Promise<Snapshot> {
+    const directory: string = await fs.mkdtemp(path.join(os.tmpdir(), "ai-mi-rollout-"));
+    temporaryDirectories.push(directory);
+    const sessionFile: string = path.join(directory, "rollout.jsonl");
+    await fs.writeFile(sessionFile, content);
+    await fs.utimes(sessionFile, MODIFIED, MODIFIED);
+    return { sessionFile };
+  }
+
+  it("adds model, effort, context, limits and the rollout's own time to a Codex snapshot", async () => {
+    const snapshot: Snapshot = await rollout(`${TURN}\n${COUNT}\n`);
+    expect(await enrichCodexStatus(snapshot)).toEqual({ ...snapshot, ...FACTS });
+  });
+
+  it("leaves the snapshot unchanged when a line is half written or the rollout is gone", async () => {
+    const snapshot: Snapshot = await rollout(`${TURN}\n{"type":"ev`);
+    expect(await enrichCodexStatus(snapshot)).toEqual(snapshot);
+    const gone: Snapshot = { sessionFile: `${String(snapshot.sessionFile)}.gone` };
+    expect(await enrichCodexStatus(gone)).toEqual(gone);
+  });
+
+  it("reads the usage of a rollout without holding it as one string", async () => {
+    const snapshot: Snapshot = await rollout(`${TURN}\n${COUNT}\n`);
+    vi.spyOn(fs, "readFile").mockRejectedValue(new RangeError("Invalid string length"));
+    expect(await enrichCodexStatus(snapshot)).toMatchObject(FACTS);
   });
 });

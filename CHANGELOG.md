@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- MI-128: the nightly dream reads transcripts line by line, so one over 512 MB no longer ends the night. Unreadable ones are skipped and counted in the log, and an unexpected failure says its name and message, redacted. Codex state and usage read their rollout the same way.
 - MI-127: Gemini (the `agy` CLI) is an agent like the others: New instance, Settings and `mi child create --provider gemini`, with messages, states, usage and resume. It is turned on once in an existing install and shows as not available when `agy` is missing. Close Gemini instances before going back to an older MI.
 - MI-125: Conversation was tried against a real agent, row by row (docs/mi-3.0/acceptance.md, with what is still open). A message refused for a Terminal draft is no longer joined with what was typed since, opened rows stay open after visiting Settings or Terminal, and the composer, Stop, thumbnails and new conversation match the design.
 

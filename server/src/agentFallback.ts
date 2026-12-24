@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { createReadStream, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { currentBranch } from "./git";
 import type { AgentFound } from "./paneAgent";
 import type { Snapshot } from "./liveStatus";
+import { readLines } from "./transcriptReader";
 
 const execFileAsync = promisify(execFile);
 
@@ -29,15 +30,12 @@ export async function findCodexSessionFile(sessionId: string): Promise<string | 
 export async function enrichCodexStatus(snapshot: Snapshot): Promise<Snapshot> {
   if (typeof snapshot.sessionFile !== "string") return snapshot;
   try {
-    const content: string = await fs.readFile(snapshot.sessionFile, "utf8");
-    // The rollout's own mtime is the last time this session did anything, which is what the
-    // sidebar's "stale" check needs; stamping "now" here made every Codex session look fresh.
-    const modifiedAt: Date = (await fs.stat(snapshot.sessionFile)).mtime;
     let model: string | undefined;
     let effort: string | undefined;
     let tokenInfo: Record<string, unknown> | null = null;
     let rateLimits: Record<string, unknown> | null = null;
-    for (const line of content.trim().split("\n")) {
+    for await (const line of readLines(createReadStream(snapshot.sessionFile))) {
+      if (line.trim() === "") continue;
       const event = JSON.parse(line) as { type?: string; payload?: Record<string, unknown> };
       if (event.type === "turn_context") {
         if (typeof event.payload?.model === "string") model = event.payload.model;
@@ -49,7 +47,10 @@ export async function enrichCodexStatus(snapshot: Snapshot): Promise<Snapshot> {
         rateLimits = (event.payload.rate_limits as Record<string, unknown> | null) ?? null;
       }
     }
-    const totalUsage = tokenInfo?.total_token_usage as { total_tokens?: number } | undefined;
+    // The rollout's own mtime is the last time this session did anything, which is what the
+    // sidebar's "stale" check needs; stamping "now" here made every Codex session look fresh.
+    const modifiedAt: Date = (await fs.stat(snapshot.sessionFile)).mtime;
+    const totalUsage =tokenInfo?.total_token_usage as { total_tokens?: number } | undefined;
     const contextSize = tokenInfo?.model_context_window;
     const primary = rateLimits?.primary as { used_percent?: number; resets_at?: number } | undefined;
     const secondary = rateLimits?.secondary as { used_percent?: number; resets_at?: number } | undefined;

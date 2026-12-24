@@ -10,6 +10,8 @@
 
 The day is the local calendar day. A transcript that spans midnight counts on both nights.
 
+Transcripts are read line by line, so their size does not matter. One that cannot be read (deleted meanwhile, no permission) is skipped, and the log says how many were.
+
 ## What it does
 
 1. Builds a short digest per transcript on this machine: the lines typed to the agent, each failed tool call with a short piece of its error, and whether a `git revert`, `reset --hard`, `checkout --`, `restore` or `stash drop` ran. Successful tool output and subagent turns are left out, and tokens, passwords, emails and home folder names are redacted.

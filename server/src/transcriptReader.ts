@@ -1,11 +1,12 @@
 // Follows one JSONL transcript by byte offset and hands out its records without knowing what they
 // mean (docs/mi-3.0/adr-002-transport-and-resources.md). It never reads the whole file, holds no
 // descriptor between reads, and opens only a regular file under roots the server verified: the path
-// never comes from a browser.
+// never comes from a browser. readLines is the exception: it streams a whole file the caller already chose.
 import { createHash } from "node:crypto";
 import { constants, promises as fs, type Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
+import type { Readable } from "node:stream";
 import type { ConversationEvent } from "./conversationContract";
 
 export interface TranscriptLimits {
@@ -406,4 +407,17 @@ export function markerEvent(
     category: `${record.type}-entry`,
     ...(record.type === "oversized" && { truncated: true }),
   };
+}
+
+// Every line of a file of any size, never held as one string. Not readline: it also ends lines at a lone "\r".
+export async function* readLines(input: Readable): AsyncGenerator<string> {
+  const chunks: AsyncIterable<string> = input.setEncoding("utf8");
+  let rest = "";
+  for await (const chunk of chunks) {
+    const parts: string[] = chunk.split("\n");
+    parts[0] = rest + parts[0];
+    rest = parts.pop() ?? "";
+    yield* parts;
+  }
+  if (rest !== "") yield rest;
 }

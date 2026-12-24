@@ -1,10 +1,11 @@
 // Codex has no state hook the dashboard can install without the person's trust, so its state is
 // derived from the rollout the session watcher claimed. Whatever the rollout cannot prove is null:
 // no state is better than a guessed one.
-import { promises as fs } from "node:fs";
+import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import type { ParsedAgentStateFile } from "./agentState";
 import { snapshotDirectory } from "./liveStatus";
+import { readLines } from "./transcriptReader";
 
 export interface CodexSnapshot {
   sessionId: string;
@@ -54,9 +55,9 @@ const CANDIDATE_MARGIN_MS = 2_000;
 const MAX_CACHE_ENTRIES = 50;
 const LISTING_TTL_MS = 1_000;
 
-function parseRollout(content: string): RolloutFacts {
+async function parseRollout(lines: AsyncIterable<string>): Promise<RolloutFacts> {
   const facts: RolloutFacts = { meta: {}, turn: null, approvalsOff: false, pending: new Map(), updatedAt: "", error: null, limits: null };
-  for (const line of content.split("\n")) {
+  for await (const line of lines) {
     let event: { timestamp?: unknown; type?: string; payload?: Record<string, unknown> };
     try {
       event = JSON.parse(line);
@@ -103,7 +104,7 @@ async function readFacts(file: string): Promise<RolloutFacts> {
   const key: string = `${file}:${stats.mtimeMs}:${stats.size}`;
   const cached: RolloutFacts | undefined = factsCache.get(key);
   if (cached !== undefined) return cached;
-  const facts: RolloutFacts = parseRollout(await fs.readFile(file, "utf8"));
+  const facts: RolloutFacts = await parseRollout(readLines(createReadStream(file)));
   if (factsCache.size >= MAX_CACHE_ENTRIES) factsCache.clear();
   factsCache.set(key, facts);
   return facts;

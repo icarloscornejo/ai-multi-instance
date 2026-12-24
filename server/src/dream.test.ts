@@ -1,18 +1,23 @@
+import { constants } from "node:buffer";
+import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 import lockfile from "proper-lockfile";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildClaudeArgs,
   buildDigest,
   collectLocations,
   countServerLogErrors,
   DreamError,
+  failureLine,
   localDayWindow,
   redact,
   runDream,
   type DreamOptions,
 } from "./dream";
+import { readLines } from "./transcriptReader";
 import {
   addSession,
   bashToolUse,
@@ -40,6 +45,7 @@ beforeEach(async () => {
   world = await makeWorld();
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await world.cleanup();
 });
 
@@ -127,7 +133,7 @@ describe("pure helpers", () => {
     expect(countServerLogErrors(text, localDayWindow(DAY))).toBe(1);
   });
 
-  it("digests typed lines and short redacted errors, never successful output, sidechains or other days", () => {
+  it("digests typed lines and short redacted errors, never successful output, sidechains or other days", async () => {
     const text = transcript([
       userText("typed by the user"),
       userText("subagent prompt", 10, { isSidechain: true }),
@@ -137,7 +143,7 @@ describe("pure helpers", () => {
       toolResult("t2", "SUCCESS-BODY", false),
       userText("old day line", 10, { timestamp: localIso(10, "2026-11-30") }),
     ]);
-    const { digest } = buildDigest(text, localDayWindow(DAY));
+    const { digest } = await buildDigest(Readable.from(text.split("\n")), localDayWindow(DAY));
     expect(digest).toContain("typed by the user");
     expect(digest).toContain("REVERT");
     expect(digest).toMatch(/ERR Bash: git revert HEAD => conflict in app\.ts \[redacted\]/);
@@ -145,7 +151,7 @@ describe("pure helpers", () => {
     expect(digest).not.toContain("subagent prompt");
     expect(digest).not.toContain("SUCCESS-BODY");
     expect(digest).not.toContain("old day line");
-    expect(buildDigest("x".repeat(50000) + "\nnot json\n", localDayWindow(DAY)).digest.length).toBeLessThanOrEqual(20000);
+    expect((await buildDigest(Readable.from(["x".repeat(50000), "not json"]), localDayWindow(DAY))).digest.length).toBeLessThanOrEqual(20000);
   });
 
   it("passes an empty --tools argument, safe mode and the cheap model", () => {
@@ -504,5 +510,146 @@ describe("repository", () => {
     await release();
     expect((await runDream(options())).status).toBe("no-findings");
     await (await lock())();
+  });
+});
+
+// The CLI as launchd runs it. Both calls below stop before touching anything.
+function cli(argument: string[]): Promise<{ code: number | string | null | undefined; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(process.execPath, ["--import", "tsx", path.join(import.meta.dirname, "dream.ts"), ...argument], { cwd: import.meta.dirname }, (error, _stdout, stderr) =>
+      resolve({ code: error?.code, stderr: stderr.trim() }),
+    );
+  });
+}
+
+// fs.readFile as Node answers it for a transcript too long for one string.
+function refuseWholeTranscripts(): void {
+  const original = fs.readFile;
+  vi.spyOn(fs, "readFile").mockImplementation((async (file: string, ...rest: []) => {
+    if (String(file).endsWith(".jsonl")) {
+      throw new RangeError("Invalid string length");
+    }
+    return original(file, ...rest);
+  }) as typeof fs.readFile);
+}
+
+// The digest the analyzer got: what follows the last blank line of its prompt.
+async function analyzerDigest(events: Parameters<typeof transcript>[0]): Promise<string> {
+  await oneSession(transcript(events));
+  await setReplies(world, [envelope({ snags: [] })]);
+  await runDream(options());
+  return (await stubFile(world, "stdin-1.txt")).split("\n\n").at(-1) as string;
+}
+
+describe("transcripts of any size", () => {
+  it("never reads a transcript as one string", async () => {
+    await oneSession();
+    refuseWholeTranscripts();
+    expect((await runDream(options({ dryRun: true }))).units).toBe(1);
+  });
+
+  it("digests a transcript longer than the longest string Node can hold", async () => {
+    const size: number = 16 * 1024 * 1024;
+    const filler: Buffer = Buffer.alloc(size, "x");
+    filler[size - 1] = 10;
+    function* chunks(): Generator<Buffer> {
+      for (let index = 0; index <= Math.ceil(constants.MAX_STRING_LENGTH / size); index += 1) {
+        yield filler;
+      }
+      yield Buffer.from(transcript([userText("after the big part")]));
+    }
+    const found = await buildDigest(readLines(Readable.from(chunks(), { objectMode: false })), localDayWindow(DAY));
+    expect(found.digest).toBe("U: after the big part");
+  });
+
+  it("reads lines cut between chunks, also inside a character, and gives the digest of the whole text", async () => {
+    const text: string = transcript([userText("año \u{1F600} uno\u2028dos"), userText("señal")]);
+    const bytes: Buffer = Buffer.from(text);
+    const expected: string[] = text.replace(/\n$/, "").split("\n");
+    const window = localDayWindow(DAY);
+    const whole = await buildDigest(Readable.from(text.split("\n")), window);
+    for (const size of [1, 2, 3, 7]) {
+      const chunks = (): Readable => Readable.from(Array.from({ length: Math.ceil(bytes.length / size) }, (_, index) => bytes.subarray(index * size, (index + 1) * size)), { objectMode: false });
+      const lines: string[] = [];
+      for await (const line of readLines(chunks())) {
+        lines.push(line);
+      }
+      expect(lines, `chunks of ${size}`).toEqual(expected);
+      expect(await buildDigest(readLines(chunks()), window), `chunks of ${size}`).toEqual(whole);
+    }
+  });
+
+  it("skips the transcripts it cannot read, says how many, and reviews the others", async () => {
+    await writeState(world, dashboardState(["/work/alpha"]));
+    for (const name of ["gone-before", "gone-after", "locked", "good"]) {
+      await addSession(world, "/work/alpha", name, transcript([userText(`work ${name}`)]));
+    }
+    await fs.chmod(path.join(world.projectsDir, "-work-alpha", "locked.jsonl"), 0o000);
+    const lstat = fs.lstat;
+    vi.spyOn(fs, "lstat").mockImplementation((async (file: string) => {
+      if (file.endsWith("gone-before.jsonl")) {
+        await fs.rm(file);
+      }
+      const info = await lstat(file);
+      if (file.endsWith("gone-after.jsonl")) {
+        await fs.rm(file);
+      }
+      return info;
+    }) as typeof fs.lstat);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await runDream(options({ dryRun: true }))).units).toBe(1);
+    expect(errors).toHaveBeenCalledWith("dream: skipped 3 unreadable transcripts or folders");
+  });
+
+  it("sends the analyzer exactly this digest", async () => {
+    const digest: string = await analyzerDigest([
+      bashToolUse("t1", "git revert HEAD"),
+      toolResult("t1", "conflicto en año.ts token=abcdef123456", true),
+      bashToolUse("t2", "cat big"),
+      toolResult("t2", "\u{1F600}".repeat(40_000), false),
+      userText("uno\u2028dos \u{1F600}"),
+    ]);
+    expect(digest).toBe("REVERT\nERR Bash: git revert HEAD => conflicto en año.ts [redacted]\nU: uno dos \u{1F600}");
+  });
+
+  it("cuts the digest at 20000 characters", async () => {
+    const prompts: string[] = Array.from({ length: 120 }, (_, index) => `prompt ${index} ${"word ".repeat(40)}end`);
+    const digest: string = await analyzerDigest(prompts.map((prompt) => userText(prompt)));
+    expect(digest).toBe(prompts.map((prompt) => `U: ${prompt}`).join("\n").slice(0, 20_000));
+  });
+});
+
+describe("what the log says of a failure", () => {
+  it("prints the name and the redacted message of an unexpected failure", async () => {
+    const { code, stderr } = await cli(["--someone@example.com"]);
+    expect(code).toBe(1);
+    expect(stderr).toContain("dream: unexpected failure: TypeError: Unknown option '[redacted]'");
+    expect(stderr).not.toContain("someone@example.com");
+  });
+
+  it("refuses a wrong --date with its own message and exit 2", async () => {
+    expect(await cli(["--date", "nope"])).toEqual({ code: 2, stderr: "dream: invalid --date or --max-calls" });
+  });
+
+  it("keeps session text and secrets out of a failure line", () => {
+    let parseError: unknown;
+    try {
+      JSON.parse("my private session text");
+    } catch (error) {
+      parseError = error;
+    }
+    expect(failureLine(parseError)).toContain("SyntaxError");
+    expect(failureLine(parseError)).not.toContain("my private");
+    expect(failureLine(new Error("a\ntoken=abcdef123456"))).toBe("dream: unexpected failure: Error: a [redacted]");
+    expect(failureLine(new DreamError("claude call failed"))).toBe("dream: claude call failed");
+  });
+
+  it("redacts an unexpected failure while resending an older night", async () => {
+    await fs.mkdir(path.join(world.dataDir, "dreams"), { recursive: true });
+    await fs.writeFile(path.join(world.dataDir, "dreams", "2026-11-30.jsonl"), "{}\n");
+    vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("broken at token=abcdef123456"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect((await runDream(options())).status).toBe("no-units");
+    expect(errors).toHaveBeenCalledWith("dream: unexpected failure: Error: broken at [redacted]");
   });
 });

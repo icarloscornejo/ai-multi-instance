@@ -1,7 +1,7 @@
 import { promises as fs, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveAgentStates } from "./agentState";
 import { readCodexSnapshot, readCodexState, type CodexSnapshot } from "./codexState";
 import type { PaneAgent } from "./paneAgent";
@@ -230,5 +230,17 @@ describe("resolveAgentStates with Codex and Cursor", () => {
     ["another pane job", paneOf("codex", 9)],
   ])("shows nothing for %s", async (_name, agent) => {
     expect(await resolve(agent)).toEqual({});
+  });
+});
+
+describe("a rollout of any size", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reads a rollout without holding it as one string", async () => {
+    const file: string = await writeRollout(RECORDED.slice(0, TURN_COMPLETE));
+    vi.spyOn(fs, "readFile").mockRejectedValue(new RangeError("Invalid string length"));
+    expect(await readCodexState(snapshotOf(file), STARTED_AT, NOW)).toMatchObject({ state: "idle" });
   });
 });
