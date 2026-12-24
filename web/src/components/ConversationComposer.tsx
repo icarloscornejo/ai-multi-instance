@@ -641,7 +641,8 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             if (conflict !== undefined) card.current?.querySelector<HTMLButtonElement>("[data-cancel]")?.focus();
             else submit();
           }}
-          className="max-h-[160px] min-h-[34px] min-w-[180px] flex-1 resize-none bg-transparent px-[4px] py-[7px] text-[15px] text-txt-primary focus-visible:outline-none! [field-sizing:content] placeholder:text-txt-dim max-md:basis-full pointer-coarse:text-[16px]"
+          // A placeholder that wrapped would make the empty box two lines.
+          className="max-h-[160px] min-h-[34px] min-w-[180px] flex-1 resize-none bg-transparent px-[4px] py-[7px] text-[15px] text-txt-primary focus-visible:outline-none! [field-sizing:content] placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-txt-dim max-md:min-w-0 pointer-coarse:min-h-[44px] pointer-coarse:py-[10px] pointer-coarse:text-[16px]"
         />
         <div className="ml-auto flex items-center gap-[5px]">
           {canAttach && (

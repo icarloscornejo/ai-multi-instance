@@ -58,7 +58,7 @@ export function StateIcon({ kind, className = "h-[14px] w-[14px]" }: { kind: Sta
 const SETTLED: readonly StatusKind[] = ["completed", "failed", "cancelled", "closed"];
 
 // Icon and name, so color is never the only sign.
-export function StatusLabel({ kind, instanceId }: { kind: StatusKind; instanceId?: string }): ReactElement {
+export function StatusLabel({ kind, instanceId, iconOnly = false }: { kind: StatusKind; instanceId?: string; iconOnly?: boolean }): ReactElement {
   const stale: boolean = useContext(StatesStaleContext) && !SETTLED.includes(kind);
   const boss: string | undefined = useContext(AgentEntriesContext)[instanceId ?? ""]?.reported?.orchestrator;
   const { tone } = STATES[kind];
@@ -71,7 +71,13 @@ export function StatusLabel({ kind, instanceId }: { kind: StatusKind; instanceId
       className={`inline-flex items-center gap-[5px] whitespace-nowrap text-[11px] font-[650] leading-[normal] ${stale ? "text-txt-secondary" : tone}`}
     >
       <StateIcon kind={kind} />
-      {stale ? (
+      {iconOnly ? (
+        <>
+          <span className="sr-only">{name}</span>
+          {stale && <span aria-hidden="true">?</span>}
+          {stale && <span className="sr-only">, last known state: MI is not connected</span>}
+        </>
+      ) : stale ? (
         <>
           <span>{name}?</span>
           <span className="sr-only">, last known state: MI is not connected</span>

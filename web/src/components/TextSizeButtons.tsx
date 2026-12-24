@@ -2,6 +2,9 @@
 import { MAX_TEXT_SIZE, MIN_TEXT_SIZE, setHostTextSize, stepHostTextSize, type TextSizeScope } from "../hostPrefs";
 import { useTextSize } from "../hooks/useHostPrefs";
 
+// What 100% is for a phone's terminal; on desktop it is the session's own fontSize.
+export const MOBILE_DEFAULT_FONT_SIZE = 12;
+
 interface TextSizeButtonsProps {
   scope: TextSizeScope;
   // What 100% means for a terminal, in px.

@@ -123,6 +123,16 @@ const PROVIDERS = [
 ];
 
 describe("Thread", () => {
+  it("puts the person's message in a bubble on phones only, still naming them", () => {
+    const html: string = render([say("user", "hello"), say("assistant", "hi")]);
+    const [own, agent] = html.match(/<article[^>]*>/g)!;
+    expect(own).toContain("max-md:ml-auto");
+    expect(own).toContain("max-md:max-w-[84%]");
+    expect(own).toContain("border-l-[3px]");
+    expect(agent).not.toContain("max-md:max-w");
+    expect(html).toMatch(/<p class="[^"]*max-md:sr-only[^"]*">You<\/p>/);
+  });
+
   it("tells user, agent, tool and error apart for $agent (every row)", () => eachRow(PROVIDERS, ({ agent, events }) => {
     const html: string = render(events, agent);
     expect(count(html, '<article aria-label="You"')).toBe(1);

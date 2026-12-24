@@ -10,7 +10,7 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype dra
 
 ## Composer
 
-- A textarea that grows up to 160 px, in one box with Attach, Stop and Send (they drop below it on narrow screens).
+- A textarea that grows up to 160 px, in one box with Attach, Stop and Send. Empty, it is one line with the three in the same row, phones included.
 - With a keyboard Enter sends and Shift+Enter adds a line. On a touch screen Enter adds a line and Send sends.
 - Enter never sends during an IME composition.
 - Sending clears the box. The message shows in the thread, or above the box while it waits (MI holds it while the agent works).
@@ -33,7 +33,8 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype dra
 
 - Thread column and message box share one width, centered: 820 px by default, dragged by either edge on desktop from 360 px to the free space. Text size 70 to 120% scales the whole view. 20 px side padding, 14 px on phones.
 - Text 15 px with line height 1.55; 24 px between turns, 10 px between the rows of an agent's turn.
-- Your messages have a left border and "You". The agent's text has no box and hangs on a timeline under its name.
+- On desktop your messages have a left border and "You". On phones they are a bubble at the right, at most 84% wide, with "You" for screen readers only. The agent's text has no box and hangs on a timeline under its name.
+- A phone has one row of 49 px: Back, the session name with the icon of its state, the icon tabs and the menu. In Conversation it lies over the thread and leaves while you read down; a small move up, reaching the start, the menu or a dialog, or focus on the row brings it back. In Terminal and Details it stays.
 - Small text uses the secondary text color; the dim one misses AA contrast in light.
 
 ## Focus
@@ -45,7 +46,7 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype dra
 ## Keyboard
 
 - Tabs: only the selected one is in the Tab order; arrows, Home and End move and select.
-- Tab order in Conversation: session rows, Inspector, the selected tab, tool rows, the state's buttons, composer, Attach, Stop, Send. On the phone it starts with Inspector and Switch instance, with no session rows.
+- Tab order in Conversation: session rows, Inspector, the selected tab, tool rows, the state's buttons, composer, Attach, Stop, Send. On the phone it starts with Back, the session name (which opens Switch session), the selected tab and Menu, with no session rows.
 - Escape closes a phone dialog. The desktop inspector is a toggled panel, as today: no Escape.
 - Escape in the composer goes one step per press: close the command list, then take back the last held message, then stop the turn.
 - With the on-screen keyboard open the app follows `visualViewport.height`, up to 767 px wide and on touch screens.
@@ -78,7 +79,7 @@ Open Terminal only switches the view; it does not answer the request.
 
 ## Drawn only
 
-Shown so the navigation reads as today's, but inert in the prototype: Needs you, Workspace, the orchestrator row, New instance, Appearance, History, Settings, the phone's Back, Needs you, Settings and Session actions buttons, and the phone key bar. The switcher's "+ New instance" row and the orchestrator's row are left out. The product keeps all of them as they are.
+Shown so the navigation reads as today's, but inert in the prototype: Needs you, Workspace, the orchestrator row, New instance, Appearance, History, Settings, the phone's Back, Needs you, Settings and Session actions buttons, and the phone key bar. The switcher's "+ New instance" row and the orchestrator's row are left out. The product keeps what they do; on phones Needs you, Settings and the session's actions are in the menu of the one row.
 
 ## Open questions
 

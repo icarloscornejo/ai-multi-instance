@@ -1,74 +1,41 @@
-import { useContext, useEffect, useState, type ReactNode } from "react";
-import { api } from "../api";
+import { useContext, useEffect, useImperativeHandle, useState, type MutableRefObject, type ReactNode } from "react";
 import { useLiveStatus } from "../hooks/useLiveStatus";
-import type { AgentState, AgentStatesResponse, ChildState,Instance, PrEventsResponse, UpdateInstancePayload } from "../types";
+import { usePhoneRow, type OnRead } from "../hooks/usePhoneRow";
+import { sessionStatus } from "../liveStatusFormatting";
+import { restartBlockReason } from "../restartAction";
+import type { AgentState, AgentStatesResponse, ChildState, Instance, UpdateInstancePayload } from "../types";
+import { AgentEntriesContext, shownState, type StatusKind } from "../agentState";
+import { BottomSheet } from "./BottomSheet";
+import { LineIcon } from "./InstanceCard";
 import { Modal } from "./Modal";
-import { AgentEntriesContext, shownState } from "../agentState";
 import { StatusLabel } from "./primitives";
-import { InspectorContent } from "./Sidebar";
+import { MOBILE_DEFAULT_FONT_SIZE, TextSizeButtons } from "./TextSizeButtons";
 
-interface MobileTerminalChromeProps {
+interface PhoneMenuProps {
   instance: Instance;
-  instances: Instance[];
-  onBack: () => void;
-  // Opens the History of this orchestrator, from the Details dialog.
-  onOpenHistory: () => void;
-  onUpdate: (instanceId: string, payload: UpdateInstancePayload) => void;
-  onCloseRequest: (instance: Instance) => void;
+  // Whose size the menu's buttons change: the open tab's.
+  textScope: "main" | "conversation";
   agentState: AgentState | undefined;
   restartPending: boolean;
-  onRestartRequest: (instance: Instance) => void;
-  prEventsInfo?: PrEventsResponse[string];
   needCount: number;
   onNeedsClick: () => void;
-  onSettingsClick: () => void;
   onSwitch: () => void;
-  onActions: () => void;
+  onSettingsClick: () => void;
+  onRestartRequest: (instance: Instance) => void;
+  onCloseRequest: (instance: Instance) => void;
 }
 
-// V4's .topbar ghost button at phone width.
-function HeaderButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      className="flex min-h-[40px] shrink-0 items-center justify-center rounded-sm border border-transparent bg-transparent px-[11px] py-[8px] text-[13px] leading-[normal] text-txt-primary hover:bg-soft pointer-coarse:min-h-[44px] pointer-coarse:min-w-[40px]"
-    >
-      {children}
-    </button>
-  );
-}
-
-function Icon({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      aria-hidden="true"
-      className="h-[17px] w-[17px] shrink-0"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.65"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {children}
-    </svg>
-  );
-}
-
-// Mounted only while open, so the inspector's polling stops with it.
-function DetailsDialog({
-  onClose,
-  ...inspector
-}: Omit<Parameters<typeof InspectorContent>[0], "liveStatus" | "gitBranch"> & { onClose: () => void }) {
-  const { liveStatus, gitBranch } = useLiveStatus(inspector.instance.id, true);
-  return (
-    <Modal title="Details" onClose={onClose}>
-      <InspectorContent {...inspector} liveStatus={liveStatus} gitBranch={gitBranch} showHeading={false} />
-    </Modal>
-  );
+interface MobileTerminalChromeProps extends PhoneMenuProps {
+  instances: Instance[];
+  onBack: () => void;
+  shown?: StatusKind;
+  tabs: ReactNode;
+  // The row lies over what comes under it, so it can leave without resizing it.
+  over: boolean;
+  // The thread whose reading hides the row; null where the row stays.
+  rowScope: string | null;
+  // Filled with what hides and shows the row, so that a scroll draws only the row.
+  readRef: MutableRefObject<OnRead | null>;
 }
 
 export function SwitcherDialog({
@@ -90,7 +57,7 @@ export function SwitcherDialog({
     "flex min-h-[37px] w-full shrink-0 items-center gap-[8px] rounded-sm border border-transparent px-[9px] py-[7px] text-left text-[13px] leading-[normal] text-txt-primary hover:bg-soft";
 
   return (
-    <Modal title="Switch instance" onClose={onClose}>
+    <Modal title="Switch session" onClose={onClose}>
       {instances.map((candidate) => {
         const state: ChildState | undefined = shownState(states[candidate.id]);
         return (
@@ -123,73 +90,179 @@ export function SwitcherDialog({
   );
 }
 
-export function MobileTerminalChrome({
+// The Label of a session, renamed on blur. A phone has no rail to rename from.
+export function RenameField({
   instance,
-  instances,
-  onBack,
-  onOpenHistory,
   onUpdate,
-  onCloseRequest,
+}: {
+  instance: Instance;
+  onUpdate: (instanceId: string, payload: UpdateInstancePayload) => void;
+}) {
+  const [labelDraft, setLabelDraft] = useState<string>(instance.label);
+
+  useEffect(() => {
+    setLabelDraft(instance.label);
+  }, [instance.id, instance.label]);
+
+  return (
+    <div>
+      <div className="mb-[6px] text-[10px] font-bold uppercase tracking-[.06em] text-txt-secondary">Label</div>
+      <input
+        aria-label="Label"
+        className="w-full rounded-sm border border-txt-dim bg-app px-[11px] py-[9px] text-[13px] text-txt-body outline-none focus:border-accent"
+        value={labelDraft}
+        onChange={(event) => setLabelDraft(event.target.value)}
+        onBlur={() => {
+          const trimmed: string = labelDraft.trim();
+          if (trimmed !== "" && trimmed !== instance.label) {
+            onUpdate(instance.id, { label: trimmed });
+          } else {
+            setLabelDraft(instance.label);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+export function PhoneMenu({
+  instance,
+  textScope,
   agentState,
   restartPending,
-  onRestartRequest,
-  prEventsInfo,
   needCount,
   onNeedsClick,
-  onSettingsClick,
   onSwitch,
-  onActions,
-}: MobileTerminalChromeProps) {
-  const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
-  const activeChildren: number = instances.filter((candidate) => candidate.parentId === instance.id).length;
-  const inspectorProps = {
-    instance,
-    onUpdate,
-    onDeleteRequest: onCloseRequest,
-    agentState,
-    restartPending,
-    onRestartRequest,
-    prEventsInfo,
-    activeChildren,
-    onOpenHistory,
-  };
+  onSettingsClick,
+  onRestartRequest,
+  onCloseRequest,
+  onClose,
+}: PhoneMenuProps & { onClose: () => void }) {
+  const restartBlocked: string | null = restartBlockReason(agentState, restartPending, instance.provider);
+  const rowClassName: string =
+    "flex min-h-[50px] w-full shrink-0 items-center gap-[12px] rounded-sm px-[10px] text-left text-[15px]";
+  // Closed first, so a dialog the action opens gives the focus back to the Menu button.
+  const row = (icon: ReactNode, label: string, onSelect: () => void, extra: ReactNode = null, color = "text-txt-primary", blocked: string | null = null) => (
+    <button
+      type="button"
+      disabled={blocked !== null}
+      title={blocked ?? undefined}
+      aria-label={extra === null ? undefined : `${label}, ${needCount} sessions`}
+      onClick={() => {
+        onClose();
+        onSelect();
+      }}
+      className={`${rowClassName} hover:bg-soft disabled:opacity-40 ${color}`}
+    >
+      <LineIcon>{icon}</LineIcon>
+      {label}
+      {extra}
+    </button>
+  );
+
+  return (
+    <BottomSheet onClose={onClose} label="Menu">
+      <div className="flex max-h-[75dvh] flex-col overflow-y-auto px-[12px] pb-[12px]">
+        <div className={`${rowClassName} text-txt-primary`}>
+          <LineIcon>
+            <path d="M4 7V5h16v2M12 5v14M9 19h6" />
+          </LineIcon>
+          <span className="min-w-0 flex-1">Text size</span>
+          <TextSizeButtons scope={textScope} basePx={MOBILE_DEFAULT_FONT_SIZE} percent className="h-[44px] w-[44px] rounded-sm text-[15px] text-txt-primary" />
+        </div>
+        {row(
+          <path d="M3 5h18v14H3zM3 13h5l2 3h4l2-3h5" />,
+          "Needs you",
+          onNeedsClick,
+          <span className="ml-auto tabular-nums">{needCount}</span>,
+        )}
+        {row(
+          <>
+            <rect x="3" y="4" width="18" height="6" rx="1.5" />
+            <rect x="3" y="14" width="18" height="6" rx="1.5" />
+          </>,
+          "Switch session",
+          onSwitch,
+        )}
+        {row(
+          <>
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+          </>,
+          "Settings",
+          onSettingsClick,
+        )}
+        {row(<path d="M4 12a8 8 0 1 0 3-6M4 4v4h4" />, "Restart", () => onRestartRequest(instance), null, "text-txt-primary", restartBlocked)}
+        {row(
+          <path d="M6 6l12 12M18 6 6 18" />,
+          // A child's dialog is called that.
+          instance.parentId !== undefined ? "Cancel session" : "Close session",
+          () => onCloseRequest(instance),
+          null,
+          "text-diff-removed",
+        )}
+      </div>
+    </BottomSheet>
+  );
+}
+
+const rowButtonClassName: string = "flex h-[44px] w-[40px] shrink-0 items-center justify-center rounded-sm text-txt-primary hover:bg-soft";
+
+// The phone's only bar: back, the session, its views and the menu.
+export function MobileTerminalChrome({ instances, onBack, shown, tabs, over, rowScope, readRef, ...menu }: MobileTerminalChromeProps) {
+  const { instance, onSwitch } = menu;
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  // Both live here, not in App: their changes must not draw the thread again.
+  const { hidden, onRead } = usePhoneRow(rowScope);
+  useImperativeHandle(readRef, () => onRead, [onRead]);
+  const { liveStatus } = useLiveStatus(instance.id, true);
+  const state: StatusKind | null = sessionStatus(instance, liveStatus, shown);
 
   return (
     <>
-      <header className="flex min-h-[58px] shrink-0 flex-wrap items-center gap-[6px] border-b border-line bg-panel px-[12px] py-[8px]">
-        <HeaderButton label="Back" onClick={onBack}>
-          <Icon>
-            <path d="m15 6-6 6 6 6" />
-          </Icon>
-        </HeaderButton>
-        <span className="min-w-0 flex-1 truncate text-[14px] font-[650] text-txt-bright">{instance.label}</span>
-        <HeaderButton label={`Needs you, ${needCount} sessions`} onClick={onNeedsClick}>
-          <Icon>
-            <path d="M3 5h18v14H3zM3 13h5l2 3h4l2-3h5" />
-          </Icon>
-          {needCount}
-        </HeaderButton>
-        <HeaderButton label="Settings" onClick={onSettingsClick}>
-          ⚙
-        </HeaderButton>
-        <HeaderButton label="Inspector" onClick={() => setDetailsOpen(true)}>
-          <Icon>
-            <rect x="3" y="4" width="18" height="16" rx="2" />
-            <path d="M15 4v16" />
-          </Icon>
-        </HeaderButton>
-        <HeaderButton label="Switch instance" onClick={onSwitch}>
-          <Icon>
-            <rect x="3" y="4" width="18" height="6" rx="1.5" />
-            <rect x="3" y="14" width="18" height="6" rx="1.5" />
-          </Icon>
-        </HeaderButton>
-        <HeaderButton label="Session actions" onClick={onActions}>
-          ⋯
-        </HeaderButton>
-      </header>
-
-      {detailsOpen && <DetailsDialog {...inspectorProps} onClose={() => setDetailsOpen(false)} />}
+      {/* Clips the row as it leaves, so it never crosses the update banner or the phone's status bar. */}
+      <div className={`pointer-events-none relative z-10 h-[49px] shrink-0 overflow-hidden ${over ? "-mb-[49px]" : ""}`}>
+        {/* Never invisible or inert while hidden: taking the focus is one way it comes back. */}
+        <header
+          data-phone-row=""
+          className={`pointer-events-auto flex h-full items-center border-b border-line bg-panel px-[4px] transition-transform duration-[180ms] [&_button]:focus-visible:-outline-offset-2! ${
+            hidden ? "-translate-y-full" : ""
+          }`}
+        >
+          <button type="button" aria-label="Back" title="Back" onClick={onBack} className={rowButtonClassName}>
+            <LineIcon>
+              <path d="m15 6-6 6 6 6" />
+            </LineIcon>
+          </button>
+          <button
+            type="button"
+            title={instance.label}
+            aria-haspopup="dialog"
+            onClick={onSwitch}
+            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-[6px] rounded-sm px-[4px] text-left hover:bg-soft"
+          >
+            <span className="min-w-0 truncate text-[15px] font-[650] text-txt-bright">{instance.label}</span>
+            {state !== null && <StatusLabel kind={state} instanceId={instance.id} iconOnly />}
+            <span className="sr-only">Switch session</span>
+          </button>
+          {tabs}
+          <button
+            type="button"
+            aria-label="Menu"
+            title="Menu"
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(true)}
+            className={rowButtonClassName}
+          >
+            <LineIcon>
+              <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="2.6" />
+            </LineIcon>
+          </button>
+        </header>
+      </div>
+      {/* Outside the header: a translate would hold a fixed child to it. */}
+      {menuOpen && <PhoneMenu {...menu} onClose={() => setMenuOpen(false)} />}
     </>
   );
 }

@@ -215,11 +215,12 @@ describe("WorkspaceHeader", () => {
 });
 
 describe("SessionTabs", () => {
+  // The desktop bar writes each name; the phone's icon tabs carry it in aria-label.
   const names = (inBar: boolean, conversation: boolean): string[] =>
     [
       ...renderToStaticMarkup(
         <SessionTabs value="terminal" inBar={inBar} conversation={conversation} onChange={() => {}} onKeyboardFocus={() => {}} />,
-      ).matchAll(/role="tab"[^>]*>([^<]+)</g),
+      ).matchAll(inBar ? /role="tab"[^>]*>([^<]+)</g : /role="tab"[^>]*aria-label="([^"]+)"/g),
     ].map((match) => match[1]);
 
   it("has no Details tab in the desktop bar, keeps it on a phone, and drops Conversation where there is none", () => {

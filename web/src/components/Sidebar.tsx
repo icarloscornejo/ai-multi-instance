@@ -46,7 +46,6 @@ interface SidebarProps {
   activeChildren?: number;
   // Opens the History of this orchestrator alone.
   onOpenHistory?: () => void;
-  // Absent where Session actions offers it instead.
   onDetach?: (instanceId: string) => Promise<void>;
 }
 

@@ -47,7 +47,13 @@ export interface ThreadScroll {
   enter: (id: string, node: HTMLElement, fresh: boolean) => void;
 }
 
-export function useThreadScroll(instanceId: string, generation: number, onNearTop: () => void): ThreadScroll {
+export function useThreadScroll(
+  instanceId: string,
+  generation: number,
+  onNearTop: () => void,
+  // The person's own movement, 0 for ours and past either end, and where it left the thread.
+  onRead?: (moved: number, top: number) => void,
+): ThreadScroll {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [saved] = useState(() => {
@@ -244,8 +250,12 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
     const box = scroller.current;
     if (box === null) return;
     const at: number = box.scrollTop;
+    let moved = 0;
     // Our own scroll decides nothing: read against a height that grew since, it would.
     if (Math.abs(at - last.current) > 1) {
+      const end: number = box.scrollHeight - box.clientHeight;
+      const within = (top: number): number => Math.min(Math.max(top, 0), end);
+      moved = within(at) - within(last.current);
       // Exactly at the end, it is the content that got shorter.
       const away: boolean = box.scrollHeight - at - box.clientHeight > 1;
       if (at < last.current && away && (reveal.running() || press.current?.wasRunning === true)) stopped.current = true;
@@ -255,6 +265,8 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
       // A drag is never pulled back.
       endPress();
     }
+    // Also for ours: content that shrank can leave the thread at its start.
+    onRead?.(moved, at);
     setAtEnd(following.current);
     // While dragging, the scroll we wrote arrives when the text has wrapped again but before
     // the resize notice: taking the position then would lose the passage.

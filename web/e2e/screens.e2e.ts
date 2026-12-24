@@ -17,8 +17,7 @@ async function waitForCardData(page: Page): Promise<void> {
 
 async function openMobileSettingsSheet(page: Page, stub: SocketStub): Promise<void> {
   await openMobileTerminalOnly(page, stub);
-  await page.getByTitle("Session actions").click();
-  await page.getByRole("button", { name: "Instance settings" }).click();
+  await page.getByRole("tab", { name: "Details" }).click();
 }
 
 const TOUCH_TARGET_PX = 36;
@@ -67,24 +66,20 @@ for (const viewport of PHONE_VIEWPORTS) {
       await page.goto("/");
       await openMobileTerminalOnly(page, stub);
 
-      // The header's Settings glyph is narrower than the target by design (V4: 32x40), and so are
-      // the other glyph buttons. A− and A+ are 36 wide in their row under the terminal.
-      for (const [title, minimumWidth] of [["Back", TOUCH_TARGET_PX], ["Inspector", TOUCH_TARGET_PX], ["Switch instance", 27], ["Session actions", 27]] as const) {
-        const box = await sizeOf(page.getByTitle(title));
-        expect(box.width, `${title} width`).toBeGreaterThanOrEqual(minimumWidth);
+      // A− and A+ are in the menu of the row.
+      for (const title of ["Back", "Menu"] as const) {
+        const box = await sizeOf(page.getByTitle(title, { exact: true }));
+        expect(box.width, `${title} width`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
         expect(box.height, `${title} height`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
       }
-      const zoomOut = page.getByTitle("Decrease text size (Cmd -)").filter({ visible: true });
-      const zoomIn = page.getByTitle("Increase text size (Cmd +)").filter({ visible: true });
-      for (const control of [zoomOut, zoomIn]) {
-        const box = await sizeOf(control);
-        expect(box.width).toBeGreaterThanOrEqual(27);
+      await page.getByTitle("Menu", { exact: true }).click();
+      for (const control of [page.getByTitle("Decrease text size (Cmd -)"), page.getByTitle("Increase text size (Cmd +)")]) {
+        const box = await sizeOf(control.filter({ visible: true }));
+        expect(box.width).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
         expect(box.height).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
       }
+      await page.keyboard.press("Escape");
       await expect(page.getByTitle("Escape")).toBeVisible();
-
-      const xtermBox = await sizeOf(page.locator(".xterm").filter({ visible: true }));
-      expect((await sizeOf(zoomOut)).y, "A- must sit below the xterm rows").toBeGreaterThanOrEqual(xtermBox.y + xtermBox.height - 1);
 
       const keyboardHeight = 300;
       const visibleHeight = viewport.height - keyboardHeight;
@@ -103,7 +98,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       const { stub } = await openPhoneApp(page, viewport);
       await page.goto("/");
       await openMobileSettingsSheet(page, stub);
-      const dialog = page.getByRole("dialog", { name: MOBILE_TERMINAL_TARGET });
+      const dialog = page.getByRole("tabpanel", { name: "Details" });
       for (const section of ["Location", "Branch", "Model", "This session", "5-hour limit", "7-day limit"]) {
         await expect(dialog.getByText(section, { exact: true }), section).toBeVisible();
       }

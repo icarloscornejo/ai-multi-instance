@@ -19,7 +19,7 @@ import { logConnection } from "../connectionLog";
 import { useWakeRetry } from "../hooks/useWakeRetry";
 import { stepHostTextSize } from "../hostPrefs";
 import { useTextSize } from "../hooks/useHostPrefs";
-import { TextSizeButtons } from "./TextSizeButtons";
+import { MOBILE_DEFAULT_FONT_SIZE, TextSizeButtons } from "./TextSizeButtons";
 import { PROVIDER_OPTIONS } from "../providerOptions";
 import { INITIAL_RECONNECT_STATE, reduceConnection, type ReconnectState } from "../reconnectPolicy";
 import {
@@ -57,9 +57,6 @@ const STABLE_AFTER_MS = 1_000;
 const NOT_SENT_NOTICE_MS = 6_000;
 const NOT_SENT_NOTICE = "Not sent: input typed while reconnecting.";
 const SOCKET_STATE_NAMES = ["connecting", "open", "closing", "closed"] as const;
-
-// What 100% is on a phone; on desktop it is the session's own fontSize.
-const MOBILE_DEFAULT_FONT_SIZE = 12;
 
 // ANSI palette aligned to the design tokens. The neutrals (background/foreground/cursor) mirror
 // --color-terminal/-terminal-text/-terminal-muted from index.css so the terminal surface itself
@@ -1581,9 +1578,9 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
           </div>
         )}
       </div>
-      {/* On a phone the zoom buttons get their own row under xterm instead of floating over its
-          last lines, where the agent's input sits. */}
-      {isMobile && (
+      {/* On a phone the side panel gets the zoom buttons in a row of their own under xterm; the
+          full view has them in the menu. */}
+      {isMobile && zoomScope === "panel" && (
         <div className="flex h-[44px] shrink-0 items-center justify-end gap-[6px] px-[14px]" style={{ background: terminalThemesByMode[theme].background }}>
           <TextSizeButtons scope={activeScope} basePx={basePx} />
         </div>

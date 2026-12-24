@@ -627,6 +627,53 @@ const playing = (): number => animations.filter((each) => each.playState !== "fi
 const latest = (panel: Panel): number => panel.named("Latest").length;
 const words = (size: number): string => Array(size).fill("word").join(" ");
 
+describe("what the phone needs", () => {
+  it("reports the person's scroll only, none past the ends, none of its own", async () => {
+    const onRead = vi.fn();
+    const panel = await running("phone-read", { onRead });
+    const box = sized(panel);
+    await scroll(box, 300);
+    await scroll(box, 250);
+    expect(onRead.mock.calls.slice(-1)[0]).toEqual([-50, 250]);
+    await scroll(box, 700);
+    expect(onRead.mock.calls.slice(-1)[0]).toEqual([350, 700]);
+    await scroll(box, 600);
+    expect(onRead.mock.calls.slice(-1)[0]).toEqual([0, 600]);
+    await scroll(box, 200);
+    await panel.press("Latest");
+    await scroll(box, box.scrollTop);
+    expect(onRead.mock.calls.slice(-1)[0][0]).toBe(0);
+    box.scrollHeight = 700;
+    box.scrollTop = 300;
+    await scroll(box, 300);
+    expect(onRead.mock.calls.slice(-1)[0][0]).toBe(0);
+  });
+
+  it("says the start when the thread empties", async () => {
+    const onRead = vi.fn();
+    await running("phone-empty", { onRead });
+    onRead.mockClear();
+    await snapshot("phone-empty", { events: [] });
+    expect(onRead).toHaveBeenCalledWith(0, 0);
+  });
+
+  it("draws the empty box as one line with its buttons beside it", async () => {
+    const panel = await running("phone-box");
+    const box: FakeElement = panel.all().find((each) => each.tagName === "TEXTAREA")!;
+    expect(box.getAttribute("class")).not.toContain("max-md:basis-full");
+    expect(box.getAttribute("class")).toContain("max-h-[160px]");
+    expect(panel.named("Send")).toHaveLength(1);
+  });
+
+  it("draws an unsent message as the same bubble, keeping its own text size", async () => {
+    const panel = await running("phone-local", { turn: undefined }, { status: "idle" });
+    await write(panel, "not there yet");
+    const row: FakeElement = panel.all().filter((each) => each.tagName === "ARTICLE" && each.textContent.includes("not there yet")).at(-1)!;
+    expect(row.getAttribute("class")).toContain("max-md:max-w-[84%]");
+    expect(row.getAttribute("class")).toContain("text-[15px]");
+  });
+});
+
 describe("motion of what arrives", () => {
   it("fades a live answer in by word, all in under a second, with no setting needed", async () => {
     const panel = await running("m-words", {}, { capabilities: capabilities({ send: { support: "unavailable", reason: "why" } }) });

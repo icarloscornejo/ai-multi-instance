@@ -20,7 +20,7 @@ export class ConversationBoundary extends Component<Props, { failed: boolean }> 
   render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div id={this.props.id} role="tabpanel" aria-label="Conversation" className={`${panelClassName} overflow-auto`}>
+      <div id={this.props.id} role="tabpanel" aria-label="Conversation" className={`${panelClassName} overflow-auto pt-[var(--phone-row,0px)]`}>
         <div role="alert" className="m-auto">
           <Notice
             notice={{

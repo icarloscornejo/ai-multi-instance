@@ -1,7 +1,4 @@
-// Shared by the desktop inspector (Sidebar.tsx) and the mobile instance sheet
-// (InstanceSettingsSheet.tsx), which render the same live-status fields in two different
-// layouts. Hoisted here instead of duplicated so a label or a usage-severity threshold only
-// needs to change in one place.
+// Labels and thresholds of the live-status fields, kept in one place so a change is made once.
 import type { AgentProvider, BranchUpstream, Instance, LiveStatus, ReviewRequest } from "./types";
 import type { StatusKind } from "./agentState";
 

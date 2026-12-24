@@ -243,7 +243,13 @@ const onClickFold =
   };
 
 const muted = (text: string): ReactNode => <p className="break-words text-[13px] text-txt-secondary">{text}</p>;
-const caption = (text: string): ReactNode => <p className="text-[13px] font-[650] text-txt-secondary">{text}</p>;
+// The person's message: at the left on desktop, a bubble at the right on a phone.
+export const OWN_MESSAGE: string =
+  "min-w-0 border-l-[3px] border-line2 py-[2px] pl-[16px] pr-[14px] max-md:ml-auto max-md:w-fit max-md:max-w-[84%] max-md:rounded-[18px] max-md:rounded-br-[5px] max-md:border-l-0 max-md:bg-panel3 max-md:px-[14px] max-md:py-[9px]";
+
+const caption = (text: string, hiding: string = ""): ReactNode => (
+  <p className={`text-[13px] font-[650] text-txt-secondary ${hiding}`}>{text}</p>
+);
 
 function Content({ event }: { event: ConversationEvent }): ReactNode {
   const { fresh } = useContext(ArrivalContext);
@@ -519,8 +525,8 @@ export function Thread({ events, agent, status }: { events: ConversationEvent[];
         {turns.map((turn, index) => {
           const state: TurnState = index === turns.length - 1 && !turn.interrupted ? turnState(status) : "ended";
           return turn.user ? (
-            <article aria-label="You" key={keys[index]} className="min-w-0 border-l-[3px] border-line2 py-[2px] pl-[16px] pr-[14px]">
-              {caption("You")}
+            <article aria-label="You" key={keys[index]} className={OWN_MESSAGE}>
+              {caption("You", "max-md:sr-only")}
               <Rows rows={turn.rows} state={state} top />
             </article>
           ) : (

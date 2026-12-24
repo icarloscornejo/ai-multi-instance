@@ -1,15 +1,24 @@
 import type { ReactNode } from "react";
 import { onTabListKeyDown } from "./ExternalData";
 import { remoteLabel, type RemoteOrchestrator } from "../railGroups";
-import { LineIcon, SCREEN_ICON } from "./InstanceCard";
+import { LineIcon, SCREEN_ICON, TERMINAL_ICON } from "./InstanceCard";
 import { MetricRow, SectionHeader } from "./primitives";
 
 export type SessionTabKey = "terminal" | "conversation" | "details";
 
-const SESSION_TABS: { key: SessionTabKey; name: string }[] = [
-  { key: "terminal", name: "Terminal" },
-  { key: "conversation", name: "Conversation" },
-  { key: "details", name: "Details" },
+const SESSION_TABS: { key: SessionTabKey; name: string; icon: ReactNode }[] = [
+  { key: "terminal", name: "Terminal", icon: TERMINAL_ICON },
+  { key: "conversation", name: "Conversation", icon: <path d="M4 5h16v11H10l-6 4z" /> },
+  {
+    key: "details",
+    name: "Details",
+    icon: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v6M12 7h.01" />
+      </>
+    ),
+  },
 ];
 
 interface SessionTabsProps {
@@ -24,7 +33,7 @@ interface SessionTabsProps {
   inBar?: boolean;
 }
 
-// The session's views: in the top bar on desktop, V4's .tabs strip on a phone.
+// The session's views: words in the top bar on desktop, icons in the one row of a phone.
 export function SessionTabs({ value, onChange, onKeyboardFocus, conversation, inBar = false }: SessionTabsProps) {
   const tabs = SESSION_TABS.filter(
     (tab) => (conversation || tab.key !== "conversation") && !(inBar && tab.key === "details"),
@@ -46,7 +55,7 @@ export function SessionTabs({ value, onChange, onKeyboardFocus, conversation, in
         // Told after the focus lands: mid-blur it is on the body, and the terminal would take it.
         if (!event.currentTarget.contains(event.relatedTarget)) setTimeout(() => onKeyboardFocus(false), 0);
       }}
-      className={inBar ? "flex h-full gap-[4px]" : "flex h-[43px] gap-[4px] border-b border-line bg-panel px-[15px]"}
+      className={inBar ? "flex h-full gap-[4px]" : "flex rounded-[10px] bg-panel3"}
     >
       {tabs.map((tab) => (
         <button
@@ -54,16 +63,32 @@ export function SessionTabs({ value, onChange, onKeyboardFocus, conversation, in
           type="button"
           role="tab"
           aria-selected={tab.key === value}
+          aria-label={inBar ? undefined : tab.name}
+          title={inBar ? undefined : tab.name}
           tabIndex={tab.key === value ? 0 : -1}
           onClick={() => {
             onKeyboardFocus(false);
             onChange(tab.key, true);
           }}
-          className={`whitespace-nowrap border-b-2 px-[11px] py-[12px] text-[13px] leading-[normal] focus-visible:-outline-offset-2! ${
-            tab.key === value ? "border-ink font-[650] text-txt-primary" : "border-transparent text-txt-secondary"
-          }`}
+          className={
+            inBar
+              ? `whitespace-nowrap border-b-2 px-[11px] py-[12px] text-[13px] leading-[normal] focus-visible:-outline-offset-2! ${
+                  tab.key === value ? "border-ink font-[650] text-txt-primary" : "border-transparent text-txt-secondary"
+                }`
+              : "flex h-[44px] w-[40px] shrink-0 items-center justify-center focus-visible:-outline-offset-2!"
+          }
         >
-          {tab.name}
+          {inBar ? (
+            tab.name
+          ) : (
+            <span
+              className={`flex h-[38px] w-[36px] items-center justify-center rounded-[8px] ${
+                tab.key === value ? "bg-surface text-txt-primary shadow-[var(--shadow-1)]" : "text-txt-secondary"
+              }`}
+            >
+              <LineIcon>{tab.icon}</LineIcon>
+            </span>
+          )}
         </button>
       ))}
     </div>

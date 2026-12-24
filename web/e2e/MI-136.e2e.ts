@@ -132,9 +132,10 @@ for (const theme of THEMES) {
   test(`phone header at 390 ${theme}, with a saved Board choice`, async ({ page }) => {
     const { errors } = await openApp(page, { width: 390, theme, savedBoard: true });
     await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
-    for (const name of ["Back", "Settings", "Inspector", "Switch instance", "Session actions"]) {
+    for (const name of ["Back", "Menu"]) {
       await expect(page.getByRole("button", { name, exact: true }).first()).toBeVisible();
     }
+    for (const name of ["Terminal", "Conversation", "Details"]) await expect(tab(page, name)).toBeVisible();
     await expect(page.getByRole("group", { name: "View" })).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem("ccdash.boardOrchestrators"))).toBeNull();
     expect(errors).toEqual([]);
@@ -234,18 +235,13 @@ test("a child is detached from Details and the list changes at once", async ({ p
   expect(posts).toEqual(["/api/instances/child-a/detach"]);
 });
 
-test("phone: the orchestrator's History opens from Inspector and from the Details tab", async ({ page }) => {
+test("phone: the orchestrator's History opens from the Details tab", async ({ page }) => {
   await openApp(page, { width: 390 });
   await page.getByRole("button", { name: /kestra \d+ child sessions/ }).click();
-  for (const open of [
-    () => page.getByRole("button", { name: "Inspector", exact: true }).click(),
-    () => tab(page, "Details").click(),
-  ]) {
-    await open();
-    await page.getByRole("button", { name: "History", exact: true }).click();
-    await expect(page.getByText("mine-closed").first()).toBeVisible();
-    await expect(page.getByText("other-closed")).toHaveCount(0);
-    await page.goBack();
-    await expect(tab(page, "Terminal")).toBeVisible();
-  }
+  await tab(page, "Details").click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByText("mine-closed").first()).toBeVisible();
+  await expect(page.getByText("other-closed")).toHaveCount(0);
+  await page.goBack();
+  await expect(tab(page, "Terminal")).toBeVisible();
 });

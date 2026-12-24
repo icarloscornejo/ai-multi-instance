@@ -8,8 +8,9 @@ import { canCompose, clockTime, conversationView, heldRows, type ConversationNot
 import { ConversationComposer, SendRefusal, type Refusal } from "./ConversationComposer";
 import { CLOSED_TITLE, ClosedRequest, ConversationRequest, usePendingRequest } from "./ConversationRequest";
 import { useThreadScroll } from "../hooks/useThreadScroll";
+import type { OnRead } from "../hooks/usePhoneRow";
 import type { ConversationIdentity, WaitEvidence } from "../types";
-import { ArrivalContext, Thread } from "./ConversationThread";
+import { ArrivalContext, OWN_MESSAGE, Thread } from "./ConversationThread";
 import { Icon } from "./ConversationTool";
 import { Button } from "./primitives";
 
@@ -30,8 +31,8 @@ function LocalRow({ conversationKey, message }: { conversationKey: string; messa
   const [problem, setProblem] = useState<string>();
   const failed: boolean = phase === "failed";
   return (
-    <article aria-label="You" className="min-w-0 border-l-[3px] border-line2 py-[2px] pl-[16px] pr-[14px] text-[15px] leading-[1.55] text-txt-primary">
-      <p className="text-[13px] font-[650] text-txt-secondary">You</p>
+    <article aria-label="You" className={`${OWN_MESSAGE} text-[15px] leading-[1.55] text-txt-primary`}>
+      <p className="text-[13px] font-[650] text-txt-secondary max-md:sr-only">You</p>
       {failed && <p className="text-[13px] text-diff-removed">{`Failed: ${detail ?? "it was not typed."}`}</p>}
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
         {message.text || `${files.length} image${files.length === 1 ? "" : "s"}`}
@@ -206,9 +207,11 @@ interface ConversationPanelProps {
   onDisabled: () => void;
   // Desktop, full view: the column's edges can be dragged. Else it uses all the width.
   resizable?: boolean;
+  // Phone: the person's scrolling, for the row over the thread.
+  onRead?: OnRead;
 }
 
-export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, onDisabled, resizable = false }: ConversationPanelProps) {
+export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, onDisabled, resizable = false, onRead }: ConversationPanelProps) {
   // The percent is all that matters here: there is no old px zoom for this scope.
   const size: number = useTextSize("conversation", 0);
   const width: number = useConversationWidth();
@@ -253,7 +256,11 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
   const cardTerminal: boolean = !noticeTerminal && refusal === undefined;
   const { scroller, content, atEnd, onScroll, toEnd, follow, enter } = useThreadScroll(instanceId, state.generation, () => {
     if (!state.pageFailed) void store.loadOlder();
-  });
+  }, onRead);
+  // A thread that empties (/clear) sends no scroll event.
+  useEffect(() => {
+    if (!thread) onRead?.(0, 0);
+  }, [thread, onRead]);
   const arrival = useMemo(() => ({ fresh: state.fresh, enter }), [state.fresh, enter]);
   return (
     <div
@@ -272,7 +279,8 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
           aria-label="Messages"
           tabIndex={0}
           onScroll={onScroll}
-          className="relative h-full overflow-auto px-[20px] py-[calc(20px*var(--convo-size,1))] [overflow-anchor:none] max-md:px-[14px]"
+          // --phone-row: room for the row that lies over the top, so hiding it never resizes this box.
+          className="relative h-full scroll-pt-[var(--phone-row,0px)] overflow-auto px-[20px] pb-[calc(20px*var(--convo-size,1))] pt-[calc(var(--phone-row,0px)_+_20px*var(--convo-size,1))] [overflow-anchor:none] max-md:px-[14px]"
         >
           {/* Holds the edges beside the text, which the hook must not take for rows. */}
           <div className="relative mx-auto min-h-full max-w-[var(--convo-width)]">
@@ -302,7 +310,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
       <div className={thread ? "contents" : "relative flex min-h-0 flex-1"}>
         <div
           role="status"
-          className={`empty:absolute ${thread ? "max-h-[40%] flex-none overflow-auto" : "flex min-h-0 flex-1 overflow-auto"}`}
+          className={`empty:absolute ${thread ? "max-h-[40%] flex-none overflow-auto" : "flex min-h-0 flex-1 overflow-auto pt-[var(--phone-row,0px)]"}`}
         >
           {view.loading && <Loading key={instanceId} />}
           {notice && <Notice notice={notice} docked={thread} onRetry={store.retry} onOpenTerminal={onOpenTerminal} />}

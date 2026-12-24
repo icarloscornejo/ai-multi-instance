@@ -449,6 +449,7 @@ test.describe("phone", () => {
     await expect(panel(page).getByRole("separator")).toHaveCount(0);
     expect(await column(page).evaluate((node) => getComputedStyle(node).zoom)).toBe("1.2");
     await tab(page, "Terminal").click();
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
     await larger(page).click();
     await expect.poll(() => read(page, "ccdash.terminalSize")).toBe("110");
     await smaller(page).click();

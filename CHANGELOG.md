@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- MI-138: a phone has one 49 px row (Back, the session with its state, icon tabs and a menu) that hides while you read a conversation; the message box is one line until you type; your messages are a bubble at the right. Text size, Needs you, Switch session, Settings, Restart and Close session are in the menu; rename, Ctrl+C and Detach are in Details.
 - MI-139: Details is shorter: model and effort in one line, an orchestrator's drivers with their children, a child's ticket stage, limits, cost, folder and branch, and Advanced (provider, command, GitHub updates) closed. External data is no longer drawn; the pending question of a session without a parent keeps its buttons above the sections. The side panel of a child shows the same Details.
 - MI-140: the menu and the phone home show each orchestrator with its drivers (their children inside) and then its own instances. An orchestrator of another computer appears with that computer's name and only says where it runs. The Needs you number counts only the sessions on Your turn; stalled, limited and failed ones stay in the list.
 - MI-137: text size goes from 70 to 120% in steps of 10, with A−, the percent and A+ in the desktop bar for the open tab (Terminal and Conversation are kept apart, on each device). A saved terminal zoom becomes the nearest step, and sizes above 120% come down to it. On desktop the conversation and its message box are as wide as you drag either edge, from 360 px to the free space; a double click returns to 820 px.

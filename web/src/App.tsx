@@ -8,8 +8,9 @@ import { HistoryView } from "./components/HistoryView";
 import { InstanceRail } from "./components/InstanceRail";
 import { MobileHome } from "./components/MobileHome";
 import { MobileKeyBar } from "./components/MobileKeyBar";
-import { MobileTerminalChrome, SwitcherDialog } from "./components/MobileTerminalChrome";
-import { SessionActions } from "./components/SessionActions";
+import { MobileTerminalChrome, RenameField, SwitcherDialog } from "./components/MobileTerminalChrome";
+import { Button } from "./components/primitives";
+import type { OnRead } from "./hooks/usePhoneRow";
 import { ConversationBoundary } from "./components/ConversationBoundary";
 import { ConversationPanel } from "./components/ConversationPanel";
 import { canRead, conversationFlags } from "../../server/src/conversationFlags";
@@ -266,10 +267,11 @@ export function App() {
   // The tab open now and its session; any other session opens with its preferred view.
   const [sessionTab, setSessionTab] = useState<{ instanceId: string; key: SessionTabKey } | null>(null);
   const [tabKeyboardFocus, setTabKeyboardFocus] = useState<boolean>(false);
-  // The session whose "Session actions" menu is open, and the phone's instance switcher.
-  const [actionsId, setActionsId] = useState<string | null>(null);
+  // The phone's session switcher.
   const [switcherOpen, setSwitcherOpen] = useState<boolean>(false);
-  const closeActions = useCallback((): void => setActionsId(null), []);
+  // The thread's scroll goes to the phone's row through a ref, so the row's changes draw only the row.
+  const readRef = useRef<OnRead | null>(null);
+  const onRead = useCallback<OnRead>((moved, top) => readRef.current?.(moved, top), []);
   // What the chips say. agentStates stays the hook's word, which restart and answers depend on.
   const shownStates: Record<string, ChildState> = Object.fromEntries(
     // The answer's `conductors` key is no entry and matches no instance.
@@ -326,7 +328,7 @@ export function App() {
   }, [pendingFocusId, panelChild, panelTerminalId, shownTab, activeInstanceId]);
 
   // Single live-status poll for the active instance, shared by the top bar and Details. Off on
-  // mobile unless the Details tab shows: InstanceSettingsSheet runs its own scoped poll.
+  // mobile unless the Details tab shows: the phone's row runs its own.
   const { liveStatus: activeLiveStatus, gitBranch: activeGitBranch } = useLiveStatus(
     activeInstanceId ?? "",
     activeInstanceId !== null && (!isMobile || detailsShown)
@@ -1110,7 +1112,7 @@ export function App() {
     <SendInputContext.Provider value={sendToTerminal}>
     <div
       // index.html asks for viewport-fit=cover, so a notched phone held sideways needs the insets.
-      className="pl-safe pr-safe flex h-dvh-full flex-col"
+      className="pl-safe pr-safe pt-safe flex h-dvh-full flex-col"
       // dvh already tracks the native keyboard on Android (interactive-widget=resizes-content
       // in index.html), but iOS Safari never shrinks dvh for the keyboard; pinning to the
       // measured visualViewport height covers that case without needing a fixed/offset
@@ -1132,43 +1134,23 @@ export function App() {
           instance={activeInstance}
           instances={instances}
           onBack={closeMobileTerminal}
-          onUpdate={updateInstance}
-          onOpenHistory={() => openHistoryView(activeInstance.id)}
+          shown={shownStates[activeInstance.id] ?? agentStates[activeInstance.id]}
+          tabs={sessionTabs}
+          // Details changes the conversation's size.
+          textScope={shownTab === "terminal" || !readsSession ? "main" : "conversation"}
+          over={conversationShown}
+          rowScope={conversationShown && panelChild === undefined ? activeInstance.id : null}
+          readRef={readRef}
           onCloseRequest={setDeleteRequest}
           agentState={agentStates[activeInstance.id]}
           restartPending={restartingInstanceIds.has(activeInstance.id)}
           onRestartRequest={setRestartRequest}
-          prEventsInfo={prEvents[activeInstance.id]}
           needCount={needCount}
           onNeedsClick={() => openMobileView("needs")}
           onSettingsClick={openSettings}
           onSwitch={() => setSwitcherOpen(true)}
-          onActions={() => setActionsId(activeInstance.id)}
         />
       )}
-
-      {/* Before main: the settings sheet's section headings must not follow the page's h1. */}
-      {instances
-        .filter((candidate) => candidate.id === actionsId)
-        .map((target) => (
-          <SessionActions
-            key={target.id}
-            instance={target}
-            agentState={agentStates[target.id]}
-            restartPending={restartingInstanceIds.has(target.id)}
-            activeChildren={instances.filter((candidate) => candidate.parentId === target.id).length}
-            prEventsInfo={prEvents[target.id]}
-            onUpdate={updateInstance}
-            onRestartRequest={setRestartRequest}
-            onCloseRequest={(closing) => {
-              // From the side panel the dialog outlives the child, see deleteFromPanel.
-              if (closing.id === panelChild?.id) setDeleteFromPanel(true);
-              setDeleteRequest(closing);
-            }}
-            onDetach={detachChild}
-            onClose={closeActions}
-          />
-        ))}
 
       {/* Desktop is a grid so the top bar spans the session and Details; the menu keeps both rows. */}
       <div
@@ -1290,13 +1272,15 @@ export function App() {
               )}
             </main>
           )}
-          {isMobile && sessionTabs}
           {/* bg-terminal only while there are terminals: the empty state sits on the app
               background. Only classes change here, the pool keeps its position in the tree. */}
           {/* Exactly one main: this container, or the view above while it covers it. */}
           <div
             role={view === null ? "main" : undefined}
-            className={`relative flex min-h-0 flex-1 ${!isMobile && instances.length > 0 ? "bg-terminal" : ""}`}
+            // The phone's row lies over the conversation, which keeps that room at its top.
+            className={`relative flex min-h-0 flex-1 ${!isMobile && instances.length > 0 ? "bg-terminal" : ""} ${
+              isMobile && conversationShown ? "[--phone-row:49px]" : ""
+            }`}
           >
             <h1 className="sr-only">AI Multi-Instance</h1>
             {/* Always mounted, so a change is announced even when the count stays the same. */}
@@ -1404,6 +1388,7 @@ export function App() {
                   <ConversationPanel
                     instanceId={activeInstance.id}
                     resizable={!isMobile}
+                    onRead={isMobile ? onRead : undefined}
                     wait={agentEntries[activeInstance.id]?.wait}
                     turn={agentEntries[activeInstance.id]?.turnStartedAt}
                     onOpenTerminal={openTerminalTab}
@@ -1413,6 +1398,7 @@ export function App() {
               )}
               {detailsShown && panelChild === undefined && activeInstance !== undefined && (
                 <DetailsTab key={activeInstance.id}>
+                  {isMobile && <RenameField instance={activeInstance} onUpdate={updateInstance} />}
                   <InspectorContent
                     instance={activeInstance}
                     liveStatus={activeLiveStatus}
@@ -1425,7 +1411,19 @@ export function App() {
                     prEventsInfo={prEvents[activeInstance.id]}
                     activeChildren={instances.filter((candidate) => candidate.parentId === activeInstance.id).length}
                     onOpenHistory={() => openHistoryView(activeInstance.id)}
+                    onDetach={isMobile ? detachChild : undefined}
                   />
+                  {isMobile && (
+                    <Button
+                      onClick={() => {
+                        // Terminal first: one that never connected would drop the key unseen.
+                        openTerminalTab();
+                        sendKeyToActiveTerminal("\x03");
+                      }}
+                    >
+                      Send Ctrl+C
+                    </Button>
+                  )}
                 </DetailsTab>
               )}
               {panelChild !== undefined && isMobile && (

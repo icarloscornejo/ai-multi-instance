@@ -19,6 +19,17 @@ describe("StatusLabel", () => {
     expect(markup).toContain("<svg");
   }));
 
+  it("keeps the name for a screen reader when only the icon shows", () => {
+    expect(renderToStaticMarkup(<StatusLabel kind="stopped" iconOnly />)).toContain(`<span class="sr-only">${STATES.stopped.name}</span>`);
+    const old: string = renderToStaticMarkup(
+      <StatesStaleContext.Provider value={true}>
+        <StatusLabel kind="waiting" iconOnly />
+      </StatesStaleContext.Provider>,
+    );
+    expect(old).toContain(`<span class="sr-only">${STATES.waiting.name}</span>`);
+    expect(old).toContain('aria-hidden="true">?</span>');
+  });
+
   it("says the reported name of the orchestrator", () => {
     const entry = { state: "idle", updatedAt: "x" } as const;
     const entries = {
