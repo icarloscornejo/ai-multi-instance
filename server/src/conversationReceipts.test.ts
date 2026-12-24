@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ConversationEvent } from "./conversationContract";
-import { createReceiptStore, RECEIPT_WINDOW_MS, type ReceiptStore } from "./conversationReceipts";
+import { createReceiptStore, receipt, RECEIPT_WINDOW_MS, type ReceiptStore } from "./conversationReceipts";
 
 const START = Date.parse("2026-12-14T10:00:00.000Z");
 let clock: number;
@@ -33,6 +33,29 @@ const said = (changes: Partial<Record<"eventId" | "text" | "timestamp" | "conver
 
 const states = (): [string, string | undefined, string | undefined][] =>
   store.list("inst").map((receipt) => [receipt.actionId, receipt.state, receipt.error?.code ?? receipt.eventId]);
+
+describe("a held message", () => {
+  it("never expires, and its window and transcript match count from the typing", () => {
+    store.start(request("action-1"), "queued");
+    clock += RECEIPT_WINDOW_MS * 2;
+    store.observe([said()]);
+    expect(states()).toEqual([["action-1", "queued", undefined]]);
+    expect(store.advance("action-1", receipt("action-1", "pending"))).toBe(true);
+    store.finish("action-1", "dispatched");
+    store.observe([said()]);
+    expect(states()).toEqual([["action-1", "dispatched", undefined]]);
+    store.observe([said({ eventId: "u2:0", timestamp: new Date(clock + 1000).toISOString() })]);
+    expect(states()).toEqual([["action-1", "confirmed", "u2:0"]]);
+  });
+
+  it("leaves the queue once only", () => {
+    store.start(request("action-1"), "queued");
+    expect(store.advance("action-1", receipt("action-1", "withdrawn"))).toBe(true);
+    expect(store.advance("action-1", receipt("action-1", "pending"))).toBe(false);
+    expect(store.advance("action-9", receipt("action-9", "pending"))).toBe(false);
+    expect(states()).toEqual([["action-1", "withdrawn", undefined]]);
+  });
+});
 
 describe("confirming a dispatched attempt", () => {
   it("confirms it once the conversation records exactly the text, after the attempt", () => {

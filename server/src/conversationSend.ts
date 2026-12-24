@@ -1,7 +1,7 @@
 // The one way the web types into an agent (docs/mi-3.0/adr-001-one-execution.md, "Sending"), a prompt
 // or the one Escape that stops a turn. Every check runs under the session lock, right before typing
-// (and again before Enter). Anything not positively true types nothing; nothing is ever retried, and
-// the text is never logged.
+// (and again before Enter). Anything not positively true types nothing; a typed text is never retried.
+// A message sent with `queue` may wait here: its text lives in this memory only and is never logged.
 import { createHmac, randomBytes } from "node:crypto";
 import { readAgentStateFile, parseAgentStateFile, type AgentStateEntry } from "./agentState";
 import { canRead, canWrite, type ConversationFlags } from "./conversationFlags";
@@ -32,6 +32,11 @@ const SETTLE_FALLBACK_MS = 30_000;
 // The same pause a restart asks of a terminal client before it types.
 const MIN_CLIENT_IDLE_SECONDS = 2;
 const MAX_REMEMBERED_STOPS = 1000;
+// Held messages per conversation, and how often they are looked at: the pace of an open view.
+const MAX_HELD = 20;
+const QUEUE_TICK_MS = 2_000;
+// Why a held message can never be typed. Anything else may clear up, so it keeps waiting.
+const ENDS_QUEUE = new Set<string>(["identity-changed", "send-disabled", "send-unsupported", "image-missing"]);
 const MAX_PASTE_BYTES = 4000;
 const ACTION_ID = /^[A-Za-z0-9-]{8,64}$/;
 const MAX_IMAGES = 5;
@@ -104,6 +109,24 @@ interface SendRequest {
   images: string[];
   // The revision of the draft the person agreed to lose.
   replaceDraft?: string;
+  // Accepts a wait while the agent cannot take it.
+  queue?: boolean;
+}
+
+interface Held {
+  instance: InstanceRecord;
+  request: SendRequest;
+  // The reason last put in its receipt, "" for a plain wait.
+  why: string;
+}
+
+// What a look at the pane found good: where to type, what, and over which draft.
+interface Ready {
+  pane: string;
+  paths: string[];
+  // The newest keystroke of any terminal client: a newer one before Enter means the input changed.
+  typed: number | null;
+  draft: string;
 }
 
 // Needs a CLI new enough for them (claudeHasExtras).
@@ -111,7 +134,8 @@ const usesExtras = ({ text, images }: SendRequest): boolean => images.length > 0
 
 // The request, or the code that refuses it.
 function readRequest(body: unknown): SendRequest | SendError {
-  const { actionId, conversationKey, text, images = [], replaceDraft } = (body ?? {}) as Record<string, unknown>;
+  const { actionId, conversationKey, text, images = [], replaceDraft, queue } = (body ?? {}) as Record<string, unknown>;
+  if (queue !== undefined && typeof queue !== "boolean") return "invalid-payload";
   if (typeof actionId !== "string" || !ACTION_ID.test(actionId)) return "invalid-payload";
   if (typeof conversationKey !== "string" || conversationKey === "") return "invalid-payload";
   if (typeof text !== "string") return "invalid-payload";
@@ -121,7 +145,7 @@ function readRequest(body: unknown): SendRequest | SendError {
   if (text.trim() === "" && images.length === 0) return "invalid-payload";
   // Send is Claude only, so these are its commands. One takes no images.
   if (isComposerCommand("claude", text)) {
-    return images.length > 0 ? "invalid-payload" : { actionId, conversationKey, text, images, replaceDraft };
+    return images.length > 0 ? "invalid-payload" : { actionId, conversationKey, text, images, replaceDraft, queue };
   }
   if (COMMAND.test(text)) return "unsupported-text";
   if (CONTROL.test(text) || LINE_CONTINUATION.test(text)) return "unsafe-text";
@@ -130,21 +154,32 @@ function readRequest(body: unknown): SendRequest | SendError {
   } catch {
     return Buffer.byteLength(text, "utf8") > MAX_PASTE_BYTES ? "text-too-long" : "unsafe-text";
   }
-  return { actionId, conversationKey, text, images, replaceDraft };
+  return { actionId, conversationKey, text, images, replaceDraft, queue };
 }
 
-interface StopRequest {
+// What Stop and withdraw name: an action of one conversation.
+interface Target {
   actionId: string;
   conversationKey: string;
+}
+
+interface StopRequest extends Target {
   turnStartedAt: string;
 }
 
-function readStopRequest(body: unknown): StopRequest | SendError {
-  const { actionId, conversationKey, turnStartedAt } = (body ?? {}) as Record<string, unknown>;
+function readTarget(body: unknown): Target | SendError {
+  const { actionId, conversationKey } = (body ?? {}) as Record<string, unknown>;
   if (typeof actionId !== "string" || !ACTION_ID.test(actionId)) return "invalid-payload";
   if (typeof conversationKey !== "string" || conversationKey === "") return "invalid-payload";
+  return { actionId, conversationKey };
+}
+
+function readStopRequest(body: unknown): StopRequest | SendError {
+  const target = readTarget(body);
+  if (typeof target === "string") return target;
+  const { turnStartedAt } = body as Record<string, unknown>;
   if (typeof turnStartedAt !== "string" || turnStartedAt === "") return "invalid-payload";
-  return { actionId, conversationKey, turnStartedAt };
+  return { ...target, turnStartedAt };
 }
 
 // Keeps a set of ids from growing for ever.
@@ -159,11 +194,16 @@ const turnKey = (conversationKey: string, turnStartedAt: string): string => `${c
 const isInterrupted = (screen: string): boolean =>
   claudeScreen(screen) === "input" && showsInterrupted(screen) && !showsInterruptHint(screen);
 
-export function createConversationSender(deps: ConversationSenderDeps = defaultSenderDeps) {
+// `tickMs` 0: no timer, the caller drains.
+export function createConversationSender(deps: ConversationSenderDeps = defaultSenderDeps, tickMs: number = 0) {
   // Turns that already got their Escape: a second one can clear the input or open Claude's rewind.
   const stopped = new Set<string>();
   // Turns whose stop was confirmed, with the time: no hook reports them over.
   const interrupted = new Map<string, number>();
+  // Held messages by conversation key, oldest first. A key in here has at least one.
+  const held = new Map<string, Held[]>();
+  const serving = new Set<string>();
+  let timer: NodeJS.Timeout | undefined;
 
   // What stands between a stop and the Escape, or the pane to press it in.
   async function checkStop(instance: InstanceRecord, { conversationKey, turnStartedAt }: StopRequest): Promise<SendError | { pane: string }> {
@@ -210,6 +250,8 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
       return receipt(request.actionId, "failed", "internal");
     }
     remember(stopped, turn);
+    // Before the key: the idle it causes must not type what waited for this turn.
+    end(request.conversationKey, "turn-stopped");
     try {
       await deps.pressKey(pane, "Escape");
     } catch (error) {
@@ -275,19 +317,12 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     return { pane: identity.paneId, idleSince: ended ? stoppedAt! : Date.parse(reported.updatedAt) };
   }
 
-  async function dispatch(instance: InstanceRecord, request: SendRequest): Promise<SendReceipt> {
-    const { actionId, conversationKey, text, images } = request;
-    const extras: boolean = usesExtras(request);
-    const attempt = { actionId, instanceId: instance.id, conversationKey, text, images };
-    const answered: SendReceipt | undefined = deps.receipts.find(attempt);
-    if (answered !== undefined) return answered;
-    let pane: string;
+  // Everything checked before typing: the refusal, or where and over what to type.
+  async function look(instance: InstanceRecord, request: SendRequest): Promise<SendReceipt | Ready> {
+    const { actionId, conversationKey, images } = request;
     const paths: string[] = [];
-    // The newest keystroke of any terminal client: a newer one before Enter means the input changed.
-    let typed: number | null;
-    let draft: string;
     try {
-      const ready = await check(instance, conversationKey, extras);
+      const ready = await check(instance, conversationKey, usesExtras(request));
       if (typeof ready === "string") return receipt(actionId, "failed", ready);
       for (const name of images) {
         const path: string | undefined = await deps.resolveImage(name);
@@ -296,36 +331,38 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
       }
       const pasted: number | undefined = deps.lastPasteAt(instance.tmuxSession);
       if (pasted !== undefined && !(ready.idleSince > pasted) && deps.now() - pasted < SETTLE_FALLBACK_MS) {
-        return receipt(actionId, "failed", "not-ready");
+        // One that can wait is waiting for that turn, not failing a check.
+        return receipt(actionId, "failed", request.queue ? "busy" : "not-ready");
       }
-      pane = ready.pane;
-      typed = await deps.lastClientInput(instance.tmuxSession);
+      const pane: string = ready.pane;
+      const typed: number | null = await deps.lastClientInput(instance.tmuxSession);
       if (typed !== null && Math.floor(deps.now() / 1000) - typed < MIN_CLIENT_IDLE_SECONDS) {
         return receipt(actionId, "failed", "terminal-active");
       }
       // Once, before typing: the check before Enter would find our own message in the box.
-      const input: string | null = await deps.readInput(pane).catch((error: Error) => {
+      const draft: string | null = await deps.readInput(pane).catch((error: Error) => {
         console.error(`[server] send to ${instance.id}: could not read the input (${error.name})`);
         return null;
       });
-      if (input === null) return receipt(actionId, "failed", "needs-terminal");
-      draft = input;
+      if (draft === null) return receipt(actionId, "failed", "needs-terminal");
       if (draft !== "") {
         const revision: string = draftRevision(conversationKey, draft);
         if (revision !== request.replaceDraft) return { ...receipt(actionId, "failed", "terminal-draft"), draft: { revision } };
       }
+      return { pane, paths, typed, draft };
     } catch (error) {
       console.error(`[server] send to ${instance.id}: a check failed (${(error as Error).name})`);
       return receipt(actionId, "failed", "internal");
     }
+  }
 
-    // Again, with no await before the reservation: the same id may have arrived for another session.
-    const taken: SendReceipt | undefined = deps.receipts.find(attempt);
-    if (taken !== undefined) return taken;
-    if (!deps.receipts.start(attempt)) return receipt(actionId, "failed", "too-many-actions");
+  // Types a message whose receipt is already reserved, once.
+  async function type(instance: InstanceRecord, request: SendRequest, ready: Ready): Promise<SendReceipt> {
+    const { actionId, conversationKey, text } = request;
+    const { pane, paths, typed, draft } = ready;
     try {
       const stillReady = async (): Promise<boolean> =>
-        typeof (await check(instance, conversationKey, extras)) !== "string" &&
+        typeof (await check(instance, conversationKey, usesExtras(request))) !== "string" &&
         (await deps.lastClientInput(instance.tmuxSession)) === typed;
       // After the reservation: a full store has to refuse before a draft is erased.
       const clear = (): Promise<boolean> =>
@@ -348,7 +385,154 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     }
   }
 
+  const attemptOf = (instance: InstanceRecord, { actionId, conversationKey, text, images }: SendRequest) => ({
+    actionId,
+    instanceId: instance.id,
+    conversationKey,
+    text,
+    images,
+  });
+
+  async function dispatch(instance: InstanceRecord, request: SendRequest): Promise<SendReceipt> {
+    const { actionId, conversationKey } = request;
+    const attempt = attemptOf(instance, request);
+    const answered: SendReceipt | undefined = deps.receipts.find(attempt);
+    if (answered !== undefined) {
+      // The answer to the draft a held message stopped at.
+      const waiting = held.get(conversationKey)?.find((each) => each.request.actionId === actionId);
+      if (answered.state === "queued" && waiting && request.replaceDraft !== undefined) {
+        waiting.request = { ...waiting.request, replaceDraft: request.replaceDraft };
+      }
+      return answered;
+    }
+    const ready = await look(instance, request);
+    // From here to the reservation there is no await: the same id may have arrived for another session.
+    const taken: SendReceipt | undefined = deps.receipts.find(attempt);
+    if (taken !== undefined) return taken;
+    const refusal: SendReceipt | undefined = "pane" in ready ? undefined : ready;
+    const code: string = refusal?.error?.code ?? "";
+    const first: Held | undefined = held.get(conversationKey)?.[0];
+    // A key names one session's conversation: another one never joins its queue.
+    if (first && first.instance.id !== instance.id) return receipt(actionId, "failed", "identity-changed");
+    const behind: boolean = first !== undefined;
+    if (request.queue && (code === "busy" || code === "needs-terminal" || (behind && !ENDS_QUEUE.has(code)))) {
+      return hold(instance, request, refusal);
+    }
+    if (!("pane" in ready)) return ready;
+    // A new message never passes a held one.
+    if (behind) return receipt(actionId, "failed", "busy");
+    if (!deps.receipts.start(attempt)) return receipt(actionId, "failed", "too-many-actions");
+    return type(instance, request, ready);
+  }
+
+  // No await in here: it joins the queue in the same step that found it.
+  function hold(instance: InstanceRecord, request: SendRequest, refusal: SendReceipt | undefined): SendReceipt {
+    const queue: Held[] = held.get(request.conversationKey) ?? [];
+    if (queue.length >= MAX_HELD) return receipt(request.actionId, "failed", "queue-full");
+    const attempt = attemptOf(instance, request);
+    if (!deps.receipts.start(attempt, "queued")) return receipt(request.actionId, "failed", "too-many-actions");
+    const item: Held = { instance, request, why: "" };
+    held.set(request.conversationKey, [...queue, item]);
+    // Only the head says what it waits for.
+    if (queue.length === 0 && refusal) wait(item, refusal);
+    if (tickMs > 0 && timer === undefined) timer = setInterval(() => void drain(), tickMs).unref();
+    return deps.receipts.find(attempt)!;
+  }
+
+  // Puts the head's reason in its receipt, once per reason: each change goes out on the live stream.
+  function wait(head: Held, refusal: SendReceipt): void {
+    const code: string | undefined = refusal.error?.code;
+    const why: string = code === "busy" ? "" : `${code}|${refusal.draft?.revision ?? ""}`;
+    if (why === head.why) return;
+    head.why = why;
+    const { actionId } = head.request;
+    deps.receipts.advance(actionId, why ? { ...refusal, state: "queued" } : receipt(actionId, "queued"));
+  }
+
+  function remove(conversationKey: string, index: number): void {
+    const queue: Held[] = held.get(conversationKey)!;
+    queue.splice(index, 1);
+    if (queue.length === 0) held.delete(conversationKey);
+  }
+
+  // Nothing held is typed any more. `first` is what the head says when its reason differs.
+  function end(conversationKey: string, code: SendError, first?: SendReceipt): void {
+    const queue: Held[] = held.get(conversationKey) ?? [];
+    held.delete(conversationKey);
+    queue.forEach(({ request: { actionId } }, index) => {
+      deps.receipts.advance(actionId, index === 0 && first ? first : receipt(actionId, "failed", code));
+    });
+  }
+
+  // The last receipt of a head that can never be typed, or undefined while it may still be.
+  async function lastWord(instance: InstanceRecord, refusal: SendReceipt): Promise<SendReceipt | undefined> {
+    const code: string = refusal.error?.code ?? "";
+    if (ENDS_QUEUE.has(code)) return refusal;
+    if (code !== "not-ready" || deps.isRestarting(instance.tmuxSession)) return undefined;
+    // No agent left: the conversation never comes back under this key.
+    const { status } = await deps.resolve(instance);
+    return status === "no-agent" ? receipt(refusal.actionId, "failed", "identity-changed") : undefined;
+  }
+
+  // One look at the head of a queue, under the session lock, and at most one message typed.
+  async function serve(conversationKey: string, instance: InstanceRecord): Promise<void> {
+    await withSessionLock(instance.tmuxSession, async () => {
+      const head: Held | undefined = held.get(conversationKey)?.[0];
+      if (head === undefined) return;
+      const ready = await look(head.instance, head.request);
+      const last: SendReceipt | undefined = "pane" in ready ? undefined : await lastWord(head.instance, ready);
+      // Taken back while MI looked: the next pass looks at what is there then.
+      if (held.get(conversationKey)?.[0] !== head) return;
+      if (!("pane" in ready)) return last ? end(conversationKey, "queue-stopped", last) : wait(head, ready);
+      // Claimed with no await since the check above, and before the first key: a withdraw loses from here.
+      const { actionId } = head.request;
+      if (!deps.receipts.advance(actionId, receipt(actionId, "pending"))) return;
+      remove(conversationKey, 0);
+      const { state } = await type(head.instance, head.request, ready);
+      if (state !== "dispatched" && state !== "confirmed") end(conversationKey, "queue-stopped");
+    });
+  }
+
+  // Each conversation on its own: one that is slow or locked holds back no other.
+  async function drain(): Promise<void> {
+    await Promise.all(
+      [...held].map(async ([conversationKey, [{ instance }]]) => {
+        if (serving.has(conversationKey)) return;
+        serving.add(conversationKey);
+        try {
+          await serve(conversationKey, instance);
+        } catch (error) {
+          console.error(`[server] queue of ${instance.id}: a pass failed (${(error as Error).name})`);
+        } finally {
+          serving.delete(conversationKey);
+        }
+      })
+    );
+    if (held.size === 0) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  }
+
   return {
+    drain,
+
+    // Takes no session lock: a paste holds it for seconds, and this must win or lose at once.
+    async withdraw(instance: InstanceRecord | undefined, body: unknown): Promise<SendReceipt> {
+      const target = readTarget(body);
+      if (typeof target === "string") return receipt("invalid", "failed", target);
+      const { actionId, conversationKey } = target;
+      if (instance === undefined) return receipt(actionId, "failed", "instance-not-found");
+      const index: number =
+        held.get(conversationKey)?.findIndex((each) => each.request.actionId === actionId && each.instance.id === instance.id) ?? -1;
+      if (index >= 0) {
+        remove(conversationKey, index);
+        deps.receipts.advance(actionId, receipt(actionId, "withdrawn"));
+      }
+      // Unknown is not "never typed": MI cannot say that.
+      return deps.receipts.list(instance.id).find((each) => each.actionId === actionId) ?? receipt(actionId, "uncertain", "unconfirmed");
+    },
+
     // `instance` is undefined when the route found none. Never throws.
     async send(instance: InstanceRecord | undefined, body: unknown): Promise<SendReceipt> {
       const request = readRequest(body);
@@ -373,4 +557,4 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
   };
 }
 
-export const conversationSender = createConversationSender();
+export const conversationSender = createConversationSender(defaultSenderDeps, QUEUE_TICK_MS);

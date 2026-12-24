@@ -2169,9 +2169,19 @@ apiRouter.post(
   })
 );
 
+// Takes back a message MI still holds. One already typed answers its receipt and nothing changes.
+apiRouter.post(
+  "/instances/:id/conversation/withdraw",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    response.json(await conversationSender.withdraw(await readableInstance(request.params.id, response), request.body));
+  })
+);
+
 // For a client that lost the answer. A 404 also covers a send refused before typing, but does not
-// prove nothing was typed: the receipt may have expired, MI may have restarted, or the send still
-// waits for the session lock.
+// prove nothing was typed: the receipt may have expired, MI may have restarted (which forgets held
+// messages), or the send still waits for the session lock. For a `queued` id it means MI no longer
+// holds it; it may already have been typed.
 apiRouter.get(
   "/instances/:id/conversation/receipts/:actionId",
   refuseToken,

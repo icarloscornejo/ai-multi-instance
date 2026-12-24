@@ -39,6 +39,9 @@ const ERRORS = {
   "stop-turn-changed": ["Another turn or conversation is running now. Check it before stopping.", true],
   "stop-already-requested": ["Stop was already pressed for this turn. Check the terminal.", false],
   "stop-unconfirmed": ["The agent did not say it stopped. Check the terminal: it may still be running.", false],
+  "queue-full": ["MI already holds 20 messages for this conversation. Wait for one to be sent, or take one back.", true],
+  "queue-stopped": ["A message before this one could not be sent, so this one was not typed.", true],
+  "turn-stopped": ["The turn was stopped before this message was typed.", true],
 } as const satisfies Record<string, readonly [string, boolean]>;
 
 export type SendError = keyof typeof ERRORS;
@@ -84,7 +87,8 @@ export function createReceiptStore(now: () => number = Date.now) {
 
   function settle(entry: Entry, next: SendReceipt): void {
     entry.receipt = next;
-    entry.endedAt = next.state === "dispatched" ? undefined : now();
+    // A held message has not ended, however long it waits.
+    entry.endedAt = next.state === "dispatched" || next.state === "queued" || next.state === "pending" ? undefined : now();
   }
 
   const giveUp = (entry: Entry): void => settle(entry, receipt(entry.receipt.actionId, "uncertain", "unconfirmed"));
@@ -110,8 +114,8 @@ export function createReceiptStore(now: () => number = Date.now) {
       return entry.fingerprint === fingerprintOf(attempt) ? entry.receipt : receipt(attempt.actionId, "failed", "action-conflict");
     },
 
-    // Right before the text is typed. false: full.
-    start(attempt: SendAttempt): boolean {
+    // Right before the text is typed, or when it starts to wait. false: full.
+    start(attempt: SendAttempt, state: "pending" | "queued" = "pending"): boolean {
       if (current().size >= MAX_RECEIPTS) return false;
       entries.set(attempt.actionId, {
         instanceId: attempt.instanceId,
@@ -120,8 +124,18 @@ export function createReceiptStore(now: () => number = Date.now) {
         textHash: hash(attempt.text.trim()),
         images: attempt.images?.length ?? 0,
         startedAt: now(),
-        receipt: receipt(attempt.actionId, "pending"),
+        receipt: receipt(attempt.actionId, state),
       });
+      return true;
+    },
+
+    // A held message changes only while it is held: false once it was typed or taken back.
+    advance(actionId: string, next: SendReceipt): boolean {
+      const entry: Entry | undefined = entries.get(actionId);
+      if (entry?.receipt.state !== "queued") return false;
+      // The window and the transcript match count from the typing, not from the wait.
+      if (next.state === "pending") entry.startedAt = now();
+      settle(entry, next);
       return true;
     },
 

@@ -292,8 +292,9 @@ export type ConversationError = Infer<typeof conversationError>;
 const receipt = {
   actionId: id(),
   // `dispatched` is only a transport effect. `confirmed` means the text is in the conversation; for a
-  // stop, that the agent's screen says the turn was interrupted.
-  state: oneOf(["pending", "dispatched", "confirmed", "failed", "uncertain"], "uncertain"),
+  // stop, that the agent's screen says the turn was interrupted. `queued` is held by MI, nothing typed,
+  // and its `error` says what it waits for. `withdrawn` was taken back and never typed.
+  state: oneOf(["queued", "withdrawn", "pending", "dispatched", "confirmed", "failed", "uncertain"], "uncertain"),
   error: optional(conversationError),
   eventId: optional(id()),
   // With `terminal-draft`: which draft is in the terminal input, never its text.

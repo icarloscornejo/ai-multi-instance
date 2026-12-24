@@ -47,7 +47,8 @@ C stays a possible future execution mode, as a new kind of instance rather than 
 
 ## Sending (Claude only)
 
-All of these, or no send:
+All of these, or no send (a send with `queue` waits in MI until they hold, see
+[the queue](../adr/MI-115-conversation-queue.md)):
 
 - The `sessionId` is known and it, with the pane and process generation, is the one the person was
   looking at.
@@ -92,6 +93,8 @@ during startup, before the first turn or right after a slash command.
 
 ## Receipts
 
+- `queued`: held by MI, nothing typed; `withdrawn`: taken back, never typed
+  ([the queue](../adr/MI-115-conversation-queue.md)). The window below counts from the typing.
 - `pending`: accepted, nothing typed yet. `dispatched`: typed; a transport effect and no more.
 - `confirmed`: a transcript record of that conversation, stamped at or after the start of the
   attempt, holds exactly the sent text (Claude: the `user` record with `<pasted_content>` unwrapped,
@@ -115,7 +118,8 @@ As built (MI-90, `server/src/conversationReceipts.ts` and `conversationSend.ts`)
 
 - Every send carries an action id. The same id with the same instance, conversation and text types
   once and answers with that attempt's current receipt; with anything else it is refused. A send that
-  was refused before typing leaves its id free. Receipts live in memory, hold hashes and no text, and
+  was refused before typing leaves its id free (a held message that ends `failed` keeps it until its
+  receipt expires). Receipts live in memory, hold hashes and no text, and
   are kept for 10 minutes after they end. 1000 at most: a full store refuses new sends rather than
   forget an id inside its window.
 - **Exactly-once does not survive a restart of MI.** The server forgets every id and receipt: an old
@@ -128,7 +132,9 @@ As built (MI-90, `server/src/conversationReceipts.ts` and `conversationSend.ts`)
   in memory, so a restart of MI loses it.
 - A send is refused while a terminal client typed in the last 2 s, and no Enter is pressed if one
   types after the paste. A request waiting, copy mode, synchronized panes and another conversation
-  refuse it the same way.
+  refuse it the same way. A send with `queue` waits its turn instead of answering `busy` or, for a
+  request or copy mode, `needs-terminal`; one without it never passes a held one
+  ([the queue](../adr/MI-115-conversation-queue.md)).
 
 **External tmux clients cannot be excluded.** MI's locks stop only MI. Anyone attached with tmux can
 type between the last check and the keystroke, and a local menu or dialog that reports no `waiting`

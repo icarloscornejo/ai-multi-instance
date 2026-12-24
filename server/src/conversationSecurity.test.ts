@@ -190,6 +190,21 @@ describe("who may send", () => {
     world.auth = false;
     expect(await (await stop({ "content-type": "text/plain" })).json()).toMatchObject({ error: { code: "invalid-payload" } });
   });
+
+  it("guards withdraw the same way", async () => {
+    const withdraw = (headers: Record<string, string>) =>
+      call("/instances/inst/conversation/withdraw", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ actionId: "action-000003", conversationKey: "c".repeat(32) }),
+      });
+    expect(await (await withdraw(json)).json()).toMatchObject({ type: "receipt", state: "uncertain" });
+    expect((await withdraw({ ...json, authorization: "Bearer anything" })).status).toBe(403);
+    world.auth = true;
+    expect((await withdraw(json)).status).toBe(401);
+    world.auth = false;
+    expect(await (await withdraw({ "content-type": "text/plain" })).json()).toMatchObject({ error: { code: "invalid-payload" } });
+  });
 });
 
 describe("who may answer a request", () => {

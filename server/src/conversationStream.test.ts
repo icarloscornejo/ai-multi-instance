@@ -12,7 +12,7 @@ import { createConversationCounters } from "./conversationCounters";
 import { conversationFlags } from "./conversationFlags";
 import { createConversationHistory, defaultHistoryDeps, historyError } from "./conversationHistory";
 import type { IdentityResolution } from "./conversationIdentity";
-import { createReceiptStore, type ReceiptStore } from "./conversationReceipts";
+import { createReceiptStore, receipt, type ReceiptStore } from "./conversationReceipts";
 import {
   createConversationHub,
   createConversationUpgrade,
@@ -183,6 +183,25 @@ describe("receipts on the live stream", () => {
     await hub.tick();
     expect(receiptsOf(socket)).toEqual(["action-1:dispatched", "action-1:confirmed"]);
     expect(receiptsOf(await join(hub))).toEqual(["action-1:confirmed"]);
+  });
+
+  it("carries queued, its reason once and withdrawn to two views, one of them late", async () => {
+    const hub: ConversationHub = makeHub();
+    const early: FakeSocket = await join(hub);
+    const attempt = (actionId: string) => ({ actionId, instanceId: "inst", conversationKey: "k1", text: actionId });
+    receipts.start(attempt("action-1"), "queued");
+    receipts.start(attempt("action-2"), "queued");
+    await hub.tick();
+    receipts.advance("action-1", receipt("action-1", "queued", "needs-terminal"));
+    await hub.tick();
+    await hub.tick();
+    const late: FakeSocket = await join(hub);
+    expect(receiptsOf(late)).toEqual(["action-1:queued", "action-2:queued"]);
+    receipts.advance("action-2", receipt("action-2", "withdrawn"));
+    await hub.tick();
+
+    expect(receiptsOf(early)).toEqual(["action-1:queued", "action-2:queued", "action-1:queued", "action-2:withdrawn"]);
+    expect(receiptsOf(late).at(-1)).toBe("action-2:withdrawn");
   });
 
   it("confirms from the snapshot what was recorded while nobody watched", async () => {

@@ -138,9 +138,11 @@ describe("parseConversationMessage", () => {
   });
 
   it("reads every receipt state back as it was sent", () => {
-    for (const state of ["pending", "dispatched", "confirmed", "failed", "uncertain"]) {
+    for (const state of ["queued", "withdrawn", "pending", "dispatched", "confirmed", "failed", "uncertain"]) {
       expect(parse({ schemaVersion: version, type: "receipt", actionId: "a", state })).toMatchObject({ message: { state } });
     }
+    const waiting = { state: "queued", error: { code: "terminal-draft", message: "m", retryable: true }, draft: { revision: "r1" } };
+    expect(parse({ schemaVersion: version, type: "receipt", actionId: "a", ...waiting })).toMatchObject({ message: waiting });
   });
 
   it("rejects unknown identity, source, role and phase", () => {

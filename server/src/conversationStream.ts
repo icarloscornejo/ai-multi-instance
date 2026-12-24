@@ -143,7 +143,7 @@ interface Watcher {
   dirty: boolean;
   emptySince: number;
   // The state of each receipt the clients last heard.
-  reported: Map<string, SendReceipt["state"]>;
+  reported: Map<string, SendReceipt>;
   closed: boolean;
   queue: Promise<void>;
   running: number;
@@ -212,11 +212,12 @@ export function createConversationHub(deps: HubDeps = defaultHubDeps()) {
   function report(watcher: Watcher): void {
     const receipts: SendReceipt[] = deps.receipts.list(watcher.instanceId);
     for (const each of receipts) {
-      if (watcher.reported.get(each.actionId) === each.state) continue;
+      // The store replaces the receipt on every change, so this also catches a new reason.
+      if (watcher.reported.get(each.actionId) === each) continue;
       const data: string = JSON.stringify(each);
       for (const socket of watcher.clients) send(watcher, socket, data);
     }
-    watcher.reported = new Map(receipts.map((each) => [each.actionId, each.state]));
+    watcher.reported = new Map(receipts.map((each) => [each.actionId, each]));
   }
 
   function publish(watcher: Watcher, event: ConversationEvent): void {
