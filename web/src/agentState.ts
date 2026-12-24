@@ -1,5 +1,10 @@
 import { createContext } from "react";
-import type { AgentStatesResponse, ChildState } from "./types";
+import type { AgentStatesResponse, ChildState, ReportedConductor } from "./types";
+
+// The agent-states answer carries the reported conductors under one key that is not a session.
+export function conductorsOf(entries: AgentStatesResponse): ReportedConductor[] {
+  return (entries as { conductors?: ReportedConductor[] }).conductors ?? [];
+}
 
 // The polled entries, for the chips deep in the tree.
 export const AgentEntriesContext = createContext<AgentStatesResponse>({});

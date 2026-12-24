@@ -1,18 +1,27 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgentEntriesContext } from "../agentState";
 import { beginAnswer, markTyped, questionKey } from "../externalData";
 import type { AgentState, AgentStatesResponse, Instance, SessionData, SessionSnapshot } from "../types";
-import { ExternalData, SessionContext } from "./ExternalData";
+import { SessionContext } from "./ExternalData";
 import { Markdown } from "./Markdown";
 import { SessionPanel } from "./SessionPanel";
+
+const session = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock("../hooks/useSessionData", () => ({ useSessionData: () => ({ data: session.data, unreachable: false }) }));
 
 const markdown = (source: string): string => renderToStaticMarkup(<Markdown source={source} />);
 const QUESTION = { text: "Keep it?", options: [{ label: "Yes", text: "yes" }] };
 
 function render(snapshot: SessionSnapshot | null, extra: Partial<SessionData> = {}, state: AgentState = "waiting", id = "i-1"): string {
   return renderToStaticMarkup(
-    <ExternalData instanceId={id} data={{ snapshot, stale: false, updatedAt: null, ...extra }} unreachable={false} state={state} live={undefined} />,
+    <SessionContext
+      instanceId={id}
+      data={{ snapshot, stale: false, updatedAt: null, ...extra }}
+      unreachable={false}
+      state={state}
+      need={{ status: "waiting", minutes: null }}
+    />,
   );
 }
 
@@ -60,12 +69,39 @@ describe("SessionPanel with a reported state", () => {
         <SessionPanel
           child={child} entry={entry} restartPending={false} isMobile={false} conversation={false} initialView="terminal"
           onConversationDisabled={none} onStep={none} onClose={none} onChooseView={none} onTerminalShown={none} onFocusTerminal={none}
-          onOpenFull={none} onSendKey={none} onRestart={none} onCancelSession={none} onDetach={async () => undefined}
+          onOpenFull={none} onSendKey={none} onRestart={none} onCancelSession={none} onDetach={async () => undefined} onUpdate={none}
         />
       </AgentEntriesContext.Provider>,
     );
     expect(html).toContain("Your turn");
     expect(html).toContain("Terminal awaiting input. Read the latest output below.");
+  });
+
+  it("has no tab and shows no value of the external data", () => {
+    session.data = {
+      snapshot: {
+        cost: 9.99,
+        budget: 77,
+        stages: { names: ["Inspect"], current: 0 },
+        events: [{ time: 1, text: "gate passed" }],
+        tabs: [{ name: "Producer tab", type: "markdown", content: "body" }],
+      },
+      stale: true,
+      updatedAt: "2026-12-24T09:30:00Z",
+    };
+    const child = { id: "c-2", label: "kid", locationPath: "/work/repo", provider: "claude", model: null, createdAt: "2026-12-24T09:00:00Z" } as Instance;
+    const none = (): void => undefined;
+    const html: string = renderToStaticMarkup(
+      <SessionPanel
+        child={child} entry={undefined} restartPending={false} isMobile={false} conversation={false} initialView="terminal"
+        onConversationDisabled={none} onStep={none} onClose={none} onChooseView={none} onTerminalShown={none} onFocusTerminal={none}
+        onOpenFull={none} onSendKey={none} onRestart={none} onCancelSession={none} onDetach={async () => undefined}
+        onUpdate={none}
+      />,
+    );
+    session.data = undefined;
+    expect([...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Terminal", "Details"]);
+    for (const gone of ["Producer tab", "9.99", "77", "gate passed", "External", "Inspect"]) expect(html).not.toContain(gone);
   });
 });
 
@@ -75,11 +111,10 @@ describe("SessionContext", () => {
       <SessionContext instanceId="c-1" data={{ snapshot, stale: false, updatedAt: null }} unreachable={false} state="waiting" need={need && { status: need, minutes: 18 }} />,
     );
 
-  it("asks with a primary first option and no types lines", () => {
+  it("asks with a primary first option", () => {
     const html: string = bands({ question: QUESTION }, "waiting");
     expect(html).toContain("18m waiting");
     expect(html).toMatch(/<button[^>]*bg-accent[^>]*>Yes<\/button>/);
-    expect(html).not.toContain("types:");
   });
 
   it("explains a session that waits or stalled without an external question", () => {
@@ -89,14 +124,20 @@ describe("SessionContext", () => {
   });
 });
 
-describe("ExternalData", () => {
+describe("the answer rules of a question", () => {
   const optionDisabled = (html: string): boolean => /<button[^>]*disabled=""[^>]*>Yes<\/button>/.test(html);
 
   it("enables the options only while waiting with fresh data", () => {
     expect(optionDisabled(render({ question: QUESTION }))).toBe(false);
     expect(optionDisabled(render({ question: QUESTION }, {}, "working"))).toBe(true);
     expect(optionDisabled(render({ question: QUESTION }, { stale: true, updatedAt: new Date().toISOString() }))).toBe(true);
-    expect(render({ question: QUESTION }, { stale: true, updatedAt: new Date().toISOString() })).toContain("Updated 0 min ago");
+    const stale: string = render({ question: QUESTION }, { stale: true, updatedAt: new Date().toISOString() });
+    expect(stale).toContain("Updated 0 min ago");
+    expect(stale).toContain('title="The question is stale"');
+  });
+
+  it("draws no button for a question without options", () => {
+    expect(render({ question: { text: "Only text" } })).not.toContain("<button");
   });
 
   it("shows what an option types when it differs from its label", () => {
@@ -109,28 +150,5 @@ describe("ExternalData", () => {
     const html: string = render({ question: QUESTION }, {}, "waiting", "typed-1");
     expect(optionDisabled(html)).toBe(true);
     expect(html).toContain("Press Enter");
-  });
-
-  it("renders only what was supplied", () => {
-    expect(render(null)).toBe("");
-    expect(render({})).toBe("");
-    expect(render({ question: { text: "Only text" } })).not.toContain("<button");
-    expect(render({ stages: { names: ["Inspect", "Verify"], current: 1 } })).toContain('aria-current="step"');
-    expect(render({ budget: 0 })).toContain("$0.00");
-  });
-
-  it("renders table and key-value cells of any primitive, wrapping long text", () => {
-    expect(render({ stages: { names: ["Inspect"], current: 0 } })).not.toContain('role="tablist"');
-    const table: string = render({ tabs: [{ name: "T", type: "table", columns: ["a", "b", "c"], rows: [[null, false, 7]] }] });
-    for (const cell of ["false", "7", "overflow-x-auto"]) expect(table).toContain(cell);
-    const values: string = render({ tabs: [{ name: "K", type: "key-value", values: { long: "x".repeat(300), ready: true } }] });
-    expect(values).toContain("true");
-    expect(values).toContain("[overflow-wrap:anywhere]");
-  });
-
-  it("wraps long text and links only http event links", () => {
-    const html: string = render({ events: [{ time: 1, text: "x".repeat(300), link: "javascript:alert(1)" }] });
-    expect(html).toContain("[overflow-wrap:anywhere]");
-    expect(html).not.toContain("<a ");
   });
 });

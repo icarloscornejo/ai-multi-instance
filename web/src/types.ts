@@ -217,7 +217,7 @@ export type ChildState =
 export type WaitEvidence = "pending" | "possible";
 
 // needSince: waiting since, or when a stalled child crossed its parent's threshold.
-// The answer also has a `conductors` list under that key once a conductor reported; nothing here reads it yet.
+// The answer also has a `conductors` list under that key once a conductor reported (conductorsOf).
 export type AgentStatesResponse = Record<
   string,
   {
@@ -233,6 +233,13 @@ export type AgentStatesResponse = Record<
     reported?: ReportedChild;
   }
 >;
+
+// The fields of a reported conductor that Details reads.
+export interface ReportedConductor {
+  name: string;
+  orchestrator: { name: string; sameComputer: boolean };
+  children: string[];
+}
 
 // The fields of server/src/history.ts's HistoryRecord that the history view reads.
 export interface HistoryRecord {
@@ -260,28 +267,10 @@ export interface SessionQuestion {
   options?: { label: string; text: string }[];
 }
 
-export interface SessionEvent {
-  time: number;
-  text: string;
-  severity?: "neutral" | "success" | "warning" | "error";
-  link?: string;
-}
-
-type SessionValue = string | number | boolean | null;
-
-export type SessionTab = { name: string } & (
-  | { type: "markdown"; content: string }
-  | { type: "table"; columns: string[]; rows: SessionValue[][] }
-  | { type: "key-value"; values: Record<string, SessionValue> }
-);
-
+// The server also sends cost, budget, events and tabs; no screen reads them.
 export interface SessionSnapshot {
   stages?: { names: string[]; current: number };
   question?: SessionQuestion;
-  cost?: number;
-  budget?: number;
-  events?: SessionEvent[];
-  tabs?: SessionTab[];
 }
 
 export interface SessionData {
@@ -329,9 +318,6 @@ export interface LiveStatus {
   fiveHourResetsAt?: number | null;
   sevenDayPct?: number | null;
   sevenDayResetsAt?: number | null;
-  extraUsd?: number | null;
-  extraLimitUsd?: number | null;
   dayTotalUsd?: number | null;
-  burnPerHour?: number | null;
   updatedAt?: string;
 }

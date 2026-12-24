@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- MI-139: Details is shorter: model and effort in one line, an orchestrator's drivers with their children, a child's ticket stage, limits, cost, folder and branch, and Advanced (provider, command, GitHub updates) closed. External data is no longer drawn; the pending question of a session without a parent keeps its buttons above the sections. The side panel of a child shows the same Details.
 - MI-136: on desktop one 48 px bar holds Terminal and Conversation, the session name with its state and the Details button; Details is only the right panel, and a shell or custom session shows only Terminal. Board is gone on desktop and phones. A stopped orchestrator is restarted from Details, which also has its History, the issue link and Detach for a child.
 - MI-128: the nightly dream reads transcripts line by line, so one over 512 MB no longer ends the night. Unreadable ones are skipped and counted in the log, and an unexpected failure says its name and message, redacted. Codex state and usage read their rollout the same way.
 - MI-127: Gemini (the `agy` CLI) is an agent like the others: New instance, Settings and `mi child create --provider gemini`, with messages, states, usage and resume. It is turned on once in an existing install and shows as not available when `agy` is missing. Close Gemini instances before going back to an older MI.

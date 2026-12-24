@@ -19,5 +19,6 @@ All enrichment fields are optional; `{}` is valid. Use a complete snapshot rathe
 - `GET /api/instances/:id/session-data` (same auth as the rest of the API) answers `{ "snapshot": object | null, "stale": boolean, "updatedAt": string | null }`.
 - The file is read on request. "Last valid" means the last valid one a request saw; it survives a server restart and is removed when the session is closed.
 - `updatedAt` is the data file's modification time at that last valid read. `stale` means the file is now missing or rejected. There is no age based expiry. With no valid snapshot ever, the answer is `null`, `false`, `null`.
+- The screen reads `stages` and `question`. `cost`, `budget`, `events` and `tabs` are still accepted, validated and served, and drawn nowhere.
 
 Examples: `example-minimal.json` (no enrichment), `example-enriched.json` (arbitrary workflow). Both validated against proposed schema. Semantic checks above are additional requirements beyond JSON Schema.

@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { shownState, sortByWaiting, STATES, type StatusKind } from "./agentState";
+import { conductorsOf, shownState, sortByWaiting, STATES, type StatusKind } from "./agentState";
 import { hookWords } from "./hooks/useAgentStates";
 import { eachRow } from "../../test-support/eachRow";
+
+describe("conductorsOf", () => {
+  it("reads the reported conductors, and none where MI reports no list", () => {
+    const north = { name: "north", orchestrator: { name: "atlas", sameComputer: true }, children: [] };
+    expect(conductorsOf({ conductors: [north] } as never)).toEqual([north]);
+    expect(conductorsOf({})).toEqual([]);
+  });
+});
 
 type Item = { id: string };
 const items: Item[] = ["a", "b", "c", "d", "e"].map((id) => ({ id }));

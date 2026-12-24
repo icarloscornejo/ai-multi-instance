@@ -12,7 +12,7 @@ MI-136 quitó el tablero (Board). Los mockups, exports y auditorías de este paq
 - El estado de espera para Codex y Cursor es un ticket aparte, después de MI 2.0.
 - Notificaciones: solo del navegador (con una pestaña de MI abierta), sin web push. Puede salir en cada dispositivo abierto; aceptado.
 - Los botones de respuesta rápida se deshabilitan cuando la sesión ya no espera o el snapshot está viejo; la pregunta sigue visible en gris.
-- El markdown de las pestañas externas lo renderiza un renderer propio de subconjunto, sin dependencia nueva.
+- Las pestañas externas ya no se dibujan (MI-139); el renderer propio de markdown de subconjunto sigue en uso en Conversation.
 - "Hoy" y la retención usan la hora local de la Mac que corre el servidor MI, igual para todos los dispositivos.
 - Playwright entra solo como dev dependency, temprano, para que cada ticket visual lleve sus pruebas de pantalla.
 - Cualquier agente puede orquestar sin DOER ni KESTRA: la API de hijos acepta un mensaje inicial y MI entrega un comando `mi` y una guía corta en el entorno del orquestador.

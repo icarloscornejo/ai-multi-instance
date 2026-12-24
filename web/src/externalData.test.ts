@@ -2,18 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   beginAnswer,
   canAnswer,
-  externalCost,
   literalText,
   lockEntry,
   markTyped,
-  newestEvents,
   questionKey,
   releaseAnswer,
   safeLink,
   typedStillValid,
   updatedAgo,
 } from "./externalData";
-import type { LiveStatus, SessionData, SessionQuestion } from "./types";
+import type { SessionData, SessionQuestion } from "./types";
 
 const QUESTION: SessionQuestion = { text: "Keep it?", options: [{ label: "Yes", text: "yes" }] };
 const data = (extra: Partial<SessionData> = {}): SessionData => ({
@@ -22,7 +20,6 @@ const data = (extra: Partial<SessionData> = {}): SessionData => ({
   updatedAt: null,
   ...extra,
 });
-const live = (sessionCostUsd: number): LiveStatus => ({ available: true, sessionCostUsd });
 
 describe("literalText", () => {
   it("turns every control character, DEL and C1 included, into a space and adds no Enter", () => {
@@ -73,17 +70,7 @@ describe("answer lock", () => {
   });
 });
 
-describe("external cost", () => {
-  it("shows it apart only when it differs from the native cost, never a sum", () => {
-    expect(externalCost(live(1.234), { cost: 1.231 })).toBeNull();
-    expect(externalCost(live(1.23), { cost: 1.24 })).toBe("$1.24");
-    expect(externalCost(live(0), { cost: 3 })).toBe("$3.00");
-    expect(externalCost(undefined, { cost: 0 })).toBe("$0.00");
-    expect(externalCost(live(1), {})).toBeNull();
-  });
-});
-
-describe("links, events and age", () => {
+describe("links and age", () => {
   it("allows only http and https links", () => {
     expect(safeLink("https://example.com/a")).toBe("https://example.com/a");
     for (const url of ["javascript:alert(1)", "data:text/html,x", "file:///etc", "/relative", "http://", undefined]) {
@@ -91,9 +78,7 @@ describe("links, events and age", () => {
     }
   });
 
-  it("keeps the eight newest events and words the age in minutes", () => {
-    const events = Array.from({ length: 10 }, (_, time) => ({ time, text: String(time) }));
-    expect(newestEvents(events).map((event) => event.time)).toEqual([9, 8, 7, 6, 5, 4, 3, 2]);
+  it("words the age in minutes", () => {
     const now: number = Date.parse("2026-03-02T12:00:00Z");
     expect(updatedAgo("2026-03-02T11:55:00Z", now)).toBe("Updated 5 min ago");
     expect(updatedAgo("2026-03-02T11:59:40Z", now)).toBe("Updated 0 min ago");

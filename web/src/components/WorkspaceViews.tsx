@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { useActivity } from "../hooks/useActivity";
 import { onTabListKeyDown } from "./ExternalData";
 import { LineIcon } from "./InstanceCard";
 import { MetricRow, SectionHeader } from "./primitives";
@@ -71,8 +70,8 @@ export function SessionTabs({ value, onChange, onKeyboardFocus, conversation, in
   );
 }
 
-// The Details tab's body: the inspector the caller passes in, then this session's activity.
-export function DetailsTab({ instanceId, children }: { instanceId: string; children: ReactNode }) {
+// The Details tab's body: the inspector the caller passes in.
+export function DetailsTab({ children }: { children: ReactNode }) {
   return (
     <div
       role="tabpanel"
@@ -81,24 +80,7 @@ export function DetailsTab({ instanceId, children }: { instanceId: string; child
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-[16px] overflow-auto bg-terminal p-[22px] *:shrink-0"
     >
       {children}
-      <SessionActivity instanceId={instanceId} />
     </div>
-  );
-}
-
-// One session's last events, in the phone's Details tab and the desktop panel.
-export function SessionActivity({ instanceId }: { instanceId: string }) {
-  const events = useActivity().filter((entry) => entry.sessionId === instanceId).slice(0, 10);
-  if (events.length === 0) return null;
-  return (
-    <section className="flex shrink-0 flex-col gap-[9px] border-t border-border py-[15px] text-[13px] text-txt-primary">
-      <SectionHeader>Activity</SectionHeader>
-      {events.map((entry) => (
-        <p key={`${entry.at}-${entry.type}`}>
-          {new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })} · {entry.type}
-        </p>
-      ))}
-    </section>
   );
 }
 

@@ -1,8 +1,18 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentEntriesContext } from "../agentState";
 import { sessionStatus } from "../liveStatusFormatting";
-import type { AgentProvider, AgentState, Instance, LiveStatus } from "../types";
+import type { AgentProvider, AgentState, Instance, LiveStatus, SessionData } from "../types";
 import { Sidebar } from "./Sidebar";
+
+const session = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock("../hooks/useSessionData", () => ({ useSessionData: () => ({ data: session.data, unreachable: false }) }));
+const setData = (data: SessionData): void => {
+  session.data = data;
+};
+afterEach(() => {
+  session.data = undefined;
+});
 
 const NOW = new Date("2026-03-02T12:00:00.000Z");
 const NOW_ISO: string = NOW.toISOString();
@@ -123,18 +133,7 @@ describe("Details has what only Board offered", () => {
   });
 });
 
-describe("Sidebar usage of Gemini", () => {
-  it("says unknown without a quota, never 0, and shows the limits it has", () => {
-    const status: LiveStatus = { available: true, provider: "gemini", model: "Gemini A", contextPct: 3, updatedAt: NOW_ISO };
-    const unknown = render("gemini", status);
-    expect(unknown).toContain("Usage");
-    expect(unknown).toContain("Unknown");
-    expect(unknown).not.toContain("5-hour limit");
-    const known = render("gemini", { ...status, sevenDayPct: 40, sevenDayResetsAt: NOW_SECONDS + 3600 });
-    expect(known).not.toContain("Unknown");
-    expect(known).toContain("7-day limit");
-  });
-});
+const titles = (markup: string): string[] => [...markup.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map((match) => match[1]);
 
 const codexStatus: LiveStatus = {
   available: true,
@@ -153,55 +152,157 @@ const codexStatus: LiveStatus = {
   updatedAt: NOW_ISO,
 };
 
-describe("inspector sections", () => {
-  it("shows the four V4 sections in order", () => {
-    const markup: string = render("claude", claudeStatus, "idle");
-    const positions: number[] = ["Session", "Location", "Provider status", "Actions"].map((title) =>
-      markup.indexOf(`<h3 class="text-[10px] font-bold uppercase leading-[12px] tracking-[.09em] text-txt-secondary">${title}</h3>`),
+const conductor = (name: string, children: string[], orchestrator = "api-gateway", sameComputer = true) => ({
+  name,
+  orchestrator: { name: orchestrator, computer: "here", sameComputer },
+  children,
+  reportAgeMs: 0,
+});
+const withConductors = (conductors: unknown[], extra: Partial<Instance>, activeChildren = 0): string =>
+  renderToStaticMarkup(
+    <AgentEntriesContext.Provider value={{ conductors } as never}>
+      <Sidebar
+        instance={{ ...instance("claude"), ...extra }}
+        liveStatus={claudeStatus}
+        gitBranch="main"
+        onUpdate={() => undefined}
+        onDeleteRequest={() => undefined}
+        agentState="idle"
+        restartPending={false}
+        onRestartRequest={() => undefined}
+        activeChildren={activeChildren}
+      />
+    </AgentEntriesContext.Provider>,
+  );
+const row = (label: string, value: string): RegExp => new RegExp(`>${label}</span><span[^>]*>${value}<`);
+const stages = (updatedAt: string | null, stale = false): SessionData => ({
+  snapshot: { stages: { names: ["plan", "build", "ship"], current: 1 } },
+  stale,
+  updatedAt,
+});
+const CHILD: Partial<Instance> = { parentId: "conductor:north" };
+const FULL = ["Session", "Limits", "Cost", "Location", "Advanced"];
+
+describe("which sections each kind of session shows", () => {
+  it("lists each conductor of an orchestrator with its children or Free, and no other", () => {
+    const markup: string = withConductors(
+      [conductor("north", ["a", "b"]), conductor("south", []), conductor("east", ["c"], "someone-else"), conductor("west", ["d"], "api-gateway", false)],
+      ORCHESTRATOR,
+      5,
     );
-    expect(positions.every((position) => position >= 0)).toBe(true);
-    expect([...positions].sort((first, second) => first - second)).toEqual(positions);
+    expect(titles(markup)).toEqual(["Session", "Drivers", "Limits", "Cost", "Location", "Advanced"]);
+    expect(markup).toMatch(row("north", "2 children"));
+    expect(markup).toMatch(row("south", "Free"));
+    expect(markup).not.toContain("east");
+    expect(markup).not.toContain("west");
+    expect(markup).not.toContain("Active children");
   });
 
-  it("lists model and effort in Session only when reported", () => {
-    expect(render("claude", claudeStatus)).toContain("claude-opus-4-5");
-    expect(render("codex", codexStatus)).not.toContain("Effort");
+  it("shows own children without conductors, and nothing without either", () => {
+    const own: string = withConductors([], ORCHESTRATOR, 2);
+    expect(titles(own)).toEqual(["Session", "Children", "Limits", "Cost", "Location", "Advanced"]);
+    expect(own).toMatch(row("Active children", "2"));
+    expect(titles(withConductors([], ORCHESTRATOR))).toEqual(FULL);
+  });
+
+  it("shows the ticket stage and driver of a child", () => {
+    setData(stages(NOW_ISO));
+    const markup: string = withConductors([], CHILD);
+    expect(titles(markup)).toEqual(["Session", "Ticket", "Limits", "Cost", "Location", "Advanced"]);
+    expect(markup).toMatch(row("Stage", "build, 2 of 3"));
+    expect(markup).toMatch(row("Driver", "north"));
+    const acting: string = withConductors([conductor("south", ["i-1"])], { parentId: "boss" });
+    expect(acting).toMatch(row("Driver", "south"));
+    expect(withConductors([], { parentId: "boss" })).not.toContain(">Driver<");
+  });
+
+  it("shows no stage older than the session and dates a stale one", () => {
+    for (const data of [stages(new Date(NOW.getTime() - 60_000).toISOString()), stages(null)]) {
+      setData(data);
+      expect(titles(withConductors([], CHILD))).toEqual(FULL);
+    }
+    setData(stages(NOW_ISO, true));
+    expect(withConductors([], CHILD)).toContain("Updated 0 min ago");
+  });
+
+  it("shows no Ticket for a session without a parent", () => {
+    setData(stages(NOW_ISO));
+    expect(titles(render("claude", claudeStatus, "idle"))).toEqual(FULL);
+  });
+
+  it("leaves Limits and Cost out of a shell", () => {
+    expect(titles(render("custom", noAgent, undefined, { shellOnly: true }))).toEqual(["Session", "Location", "Advanced"]);
+  });
+
+  it("leaves out what it does not know, with no zero or dash", () => {
+    const markup: string = render("claude", { available: true, provider: "claude", sessionCostUsd: 0, dayTotalUsd: 0, contextPct: Number.NaN });
+    expect(titles(markup)).toEqual(["Session", "Location", "Advanced"]);
+    expect(markup).not.toContain("$0");
+    expect(markup).not.toContain("N/A");
+  });
+
+  it("draws nothing of the external data but the pending question of a session without a parent", () => {
+    setData({
+      snapshot: { question: { text: "Keep it?", options: [{ label: "Yes", text: "yes" }] }, cost: 9.99, budget: 77, events: [{ time: 1, text: "gate passed" }] } as never,
+      stale: false,
+      updatedAt: NOW_ISO,
+    });
+    const asking: string = render("claude", claudeStatus, "waiting");
+    expect(asking.indexOf("Keep it?")).toBeGreaterThan(-1);
+    expect(asking.indexOf("Keep it?")).toBeLessThan(asking.indexOf(">Session</h3>"));
+    for (const gone of ["External", "9.99", "77", "gate passed"]) expect(asking).not.toContain(gone);
+    expect(render("claude", claudeStatus, "working")).not.toContain("Keep it?");
+    expect(render("claude", claudeStatus, "waiting", { parentId: "boss" })).not.toContain("Keep it?");
+  });
+
+  it("draws no question band while waiting without a pending question", () => {
+    setData({ snapshot: {}, stale: false, updatedAt: NOW_ISO });
+    const markup: string = render("claude", claudeStatus, "waiting");
+    expect(markup).not.toContain("Terminal awaiting input");
+  });
+
+  it("writes the model alone without an effort, and no limit a Gemini quota does not give", () => {
+    expect(render("codex", codexStatus)).toMatch(row("Model", "gpt-5-codex"));
+    const gemini: string = render("gemini", { available: true, provider: "gemini", model: "Gemini A", contextPct: 3, updatedAt: NOW_ISO });
+    expect(gemini).not.toContain("5-hour limit");
+    expect(gemini).not.toContain("Unknown");
+  });
+
+  it("offers the GitHub updates choice inside Advanced", () => {
+    const markup: string = render("claude", claudeStatus, "idle");
+    expect(markup.indexOf("GitHub updates")).toBeGreaterThan(markup.indexOf("<details"));
   });
 });
 
-describe("provider status rows", () => {
-  it("treats a native cost of 0 as no cost", () => {
-    const markup: string = render("claude", { available: true, provider: "claude", sessionCostUsd: 0, updatedAt: NOW_ISO });
-    expect(markup).not.toContain("Session cost");
-    expect(markup).not.toContain("Provider status");
+describe("rows", () => {
+  it("joins model and effort, and keeps the command in a closed Advanced", () => {
+    const markup: string = render("claude", claudeStatus, "idle");
+    expect(markup).toMatch(row("Model", "claude-opus-4-5, high"));
+    expect(markup).not.toContain(">Effort<");
+    const advanced: number = markup.indexOf("<details");
+    expect(markup).not.toMatch(/<details[^>]*\sopen/);
+    expect(markup.indexOf('aria-label="Command"')).toBeGreaterThan(advanced);
+    expect(markup.indexOf(">Provider<")).toBeGreaterThan(advanced);
   });
 
-  it("shows session cost for a Claude status and no tokens row", () => {
-    const markup: string = render("claude", claudeStatus);
-    expect(markup).toContain("Session cost");
-    expect(markup).toContain("$1.32");
-    expect(markup).not.toContain(">Tokens<");
-    expect(markup).not.toContain("7-day limit");
+  it("shows this session and today only above zero", () => {
+    const markup: string = render("claude", { ...claudeStatus, dayTotalUsd: 41.2 });
+    expect(markup).toMatch(row("This session", "\\$1\\.32"));
+    expect(markup).toMatch(row("Today", "\\$41\\.20"));
   });
 
-  it("shows tokens and both limits with their reset marker for a Codex status and no cost row", () => {
+  it("shows both limits with their reset marker and no cost section for a Codex status", () => {
     const markup: string = render("codex", codexStatus);
-    expect(markup).toContain(">Tokens<");
+    expect(titles(markup)).not.toContain("Cost");
+    expect(markup).not.toContain(">Tokens<");
     expect(markup).toContain("5-hour limit");
     expect(markup).toContain("7-day limit");
     expect(markup.match(/→/g)?.length).toBe(2);
-    expect(markup).not.toContain("Session cost");
   });
 
   it("drops a limit whose reset time has passed", () => {
     const markup: string = render("codex", { ...codexStatus, sevenDayResetsAt: NOW_SECONDS - 60 });
     expect(markup).not.toContain("7-day limit");
-  });
-
-  it("renders no Provider status section and no placeholder when nothing is reported", () => {
-    const markup: string = render("claude", { available: true, provider: "claude", branch: "main", updatedAt: NOW_ISO });
-    expect(markup).not.toContain("Provider status");
-    expect(markup).not.toContain("N/A");
   });
 
   it("shows used and size without a percent or a bar when the percent is missing", () => {
@@ -214,7 +315,7 @@ describe("provider status rows", () => {
   it("still warns about a stale reading when no metric is reported", () => {
     const staleIso: string = new Date(NOW.getTime() - 3 * 3600 * 1000).toISOString();
     const markup: string = render("claude", { available: true, provider: "claude", model: "claude-opus-4-5", updatedAt: staleIso });
-    expect(markup).not.toContain("Provider status");
+    expect(titles(markup)).not.toContain("Limits");
     expect(markup).toContain("Updated 3h ago");
   });
 
@@ -232,12 +333,6 @@ describe("provider status rows", () => {
   it("shows only the token count when the window size is unknown", () => {
     const markup: string = render("claude", { available: true, provider: "claude", contextUsed: 5000 });
     expect(markup).toContain("5k tokens");
-    expect(markup).not.toContain("data-meter");
-  });
-
-  it("draws no bar for an extra usage limit of zero", () => {
-    const markup: string = render("claude", { available: true, provider: "claude", extraUsd: 0, extraLimitUsd: 0 });
-    expect(markup).toContain("Extra usage");
     expect(markup).not.toContain("data-meter");
   });
 });
@@ -280,12 +375,6 @@ describe("V4 inspector", () => {
     expect(markup).toMatch(/>Uptime<\/span><span[^>]*>11m</);
   });
 
-  it("gives an orchestrator its own Capacity section", () => {
-    const markup: string = render("claude", claudeStatus, "idle", orchestrator);
-    expect(markup).toContain(">Capacity</h3>");
-    expect(markup).toMatch(/>Active children<\/span><span[^>]*>0 \/ 13</);
-  });
-
   it("writes the location in one line", () => {
     expect(render("claude", claudeStatus)).toContain(">projects / shop<");
     const worktree: Partial<Instance> = {
@@ -294,15 +383,16 @@ describe("V4 inspector", () => {
     expect(render("claude", claudeStatus, "idle", worktree)).toContain(">workspace / web / worktree<");
   });
 
-  it("shows the push state, pull request and no push state for another branch", () => {
+  it("writes the branch and its remote state in one line, with the pull request", () => {
     const status: LiveStatus = {
       ...claudeStatus,
       upstream: { branch: "feature/checkout", state: "tracking", ahead: 0, behind: 0, remoteName: "origin", pushRef: "x" },
       review: { state: "found", number: 45, kind: "github", url: "https://example.invalid/45", checkedAt: NOW_ISO, stale: false },
     };
     const markup: string = render("claude", status);
-    expect(markup).toMatch(/>Remote<\/span><span[^>]*><span[^>]*>Pushed</);
+    expect(markup).toContain("feature/checkout, pushed");
+    expect(markup).not.toContain(">Remote<");
     expect(markup).toContain(">#45</a>");
-    expect(render("claude", { ...status, branch: "other" })).not.toContain(">Remote<");
+    expect(render("claude", { ...status, branch: "other" })).not.toContain(", pushed");
   });
 });

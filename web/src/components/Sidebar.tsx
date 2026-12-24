@@ -1,5 +1,7 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { AgentEntriesContext, shownState } from "../agentState";
+import { AgentEntriesContext, conductorsOf, shownState } from "../agentState";
+import { conductorName } from "../railGroups";
+import { LineIcon } from "./InstanceCard";
 import {
   PROVIDER_DEFAULT_COMMANDS,
   PROVIDER_LABELS,
@@ -16,16 +18,15 @@ import {
 } from "../liveStatusFormatting";
 import type { AgentState, Instance, LiveStatus, PrEventsResponse, UpdateInstancePayload } from "../types";
 import type { StatusKind } from "../agentState";
-import { ExternalData } from "./ExternalData";
+import { SessionContext } from "./ExternalData";
 import { useSessionData } from "../hooks/useSessionData";
 import { prEventsHeading } from "../prEvents";
 import { restartBlockReason } from "../restartAction";
 import { PrEventsControl } from "./PrEventsControl";
 import { Button, MetricRow, SectionHeader, StatusLabel } from "./primitives";
-import { safeLink } from "../externalData";
+import { dollars, safeLink, updatedAgo } from "../externalData";
 import { DetachDialog } from "./DetachDialog";
 import { linkClassName } from "./Markdown";
-import { SessionActivity } from "./WorkspaceViews";
 
 interface SidebarProps {
   instance: Instance;
@@ -45,7 +46,7 @@ interface SidebarProps {
   activeChildren?: number;
   // Opens the History of this orchestrator alone.
   onOpenHistory?: () => void;
-  // Phones detach from Session actions instead.
+  // Absent where Session actions offers it instead.
   onDetach?: (instanceId: string) => Promise<void>;
 }
 
@@ -151,8 +152,7 @@ function GitRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-// The inspector's sections, shared by the desktop sidebar and the phone settings sheet so both
-// follow the same rules.
+// The Details sections, shared by every place that shows Details so all follow the same rules.
 export function InspectorContent({
   instance,
   liveStatus,
@@ -171,7 +171,6 @@ export function InspectorContent({
   const [detachOpen, setDetachOpen] = useState<boolean>(false);
   const issueHref: string | null = safeLink(instance.tag?.link);
   const sessionData = useSessionData(instance.id);
-  const maxChildren: number | undefined = instance.orchestrator?.config.maxChildren;
   // The pane's agent when known: it can differ from the one the instance was created with.
   // A stopped orchestrator has no state to be idle in, and the server relaunches it.
   const relaunches: boolean =
@@ -199,22 +198,24 @@ export function InspectorContent({
   const live: LiveStatus | null = liveStatus !== null && liveStatus.available && view.kind === "data" ? liveStatus : null;
   const hasContext: boolean =
     live !== null && (live.contextUsed !== undefined || (live.contextPct !== undefined && Number.isFinite(live.contextPct)));
-  const hasTokens: boolean = live !== null && (live.inputTokens !== undefined || live.outputTokens !== undefined);
-  const hasExtra: boolean = live !== null && live.extraUsd != null && live.extraLimitUsd != null;
-  // "Updated" does not count: it is a footnote of the metrics, not a metric.
-  // Never a 0: agy does not always report its quota.
-  const usageUnknown: boolean = instance.provider === "gemini" && fiveHour === null && sevenDay === null;
-  const hasProviderRows: boolean =
-    live !== null &&
-    (usageUnknown ||
-      hasContext ||
-      hasTokens ||
-      (live.sessionCostUsd ?? 0) > 0 ||
-      fiveHour !== null ||
-      sevenDay !== null ||
-      hasExtra ||
-      live.burnPerHour != null ||
-      live.dayTotalUsd != null);
+  // The statusline writes 0 when it knows no cost, so 0 means unknown.
+  const sessionCost: number = live?.sessionCostUsd ?? 0;
+  const todayCost: number = live?.dayTotalUsd ?? 0;
+
+  const entries = useContext(AgentEntriesContext);
+  // The report has no instance id: no exact match means no guess.
+  const conductors = conductorsOf(entries).filter(
+    ({ orchestrator }) => orchestrator.sameComputer && orchestrator.name === instance.label,
+  );
+  // Only stages written since this session began: the file of an earlier ticket stays on disk.
+  const updatedAt: string | null | undefined = sessionData.data?.updatedAt;
+  const stages =
+    instance.parentId !== undefined && updatedAt && Date.parse(updatedAt) >= Date.parse(instance.createdAt)
+      ? sessionData.data?.snapshot?.stages
+      : undefined;
+  const stageName: string | undefined = stages?.names[stages.current];
+  const driver: string | undefined =
+    conductorName(instance.parentId) ?? conductorsOf(entries).find(({ children }) => children.includes(instance.id))?.name;
 
   let contextValue = "";
   if (live !== null && hasContext) {
@@ -230,26 +231,39 @@ export function InspectorContent({
     }
   }
 
-  const shown: StatusKind | undefined = shownState(useContext(AgentEntriesContext)[instance.id]) ?? agentState;
+  const shown: StatusKind | undefined = shownState(entries[instance.id]) ?? agentState;
   const statusKind: StatusKind | null = sessionStatus(instance, liveStatus, shown);
   const upstream = displayedBranch === null ? null : upstreamFor(liveStatus, displayedBranch);
   let remote: { text: string; colorClass: string } | null = null;
   if (upstream !== null) {
-    // The V4's two words for the common cases; ahead, behind and gone keep their detail.
+    // One word for the common cases; ahead, behind and gone keep their detail.
     const formatted = formatUpstream(upstream);
     const text: string =
-      upstream.state === "unpublished" ? "Local" : formatted.text === "up to date" ? "Pushed" : formatted.text;
+      upstream.state === "unpublished" ? "local" : formatted.text === "up to date" ? "pushed" : formatted.text;
     remote = { text, colorClass: formatted.colorClass === "text-txt-secondary" ? "" : formatted.colorClass };
   }
   const review = upstream === null || liveStatus?.review === undefined ? null : formatReview(liveStatus.review);
 
   return (
     // Its own column so the caller's gap does not open space between the bordered sections.
-    <div className="flex shrink-0 flex-col text-[13px] leading-[normal] text-txt-primary">
+    <div data-details="" className="flex shrink-0 flex-col text-[13px] leading-[normal] text-txt-primary">
       {showHeading && (
         <h2 className="mb-[18px] text-[14px] font-[650] tracking-[-.28px] text-txt-bright">
           {instance.orchestrator !== undefined ? "Orchestrator details" : "Instance details"}
         </h2>
+      )}
+
+      {/* The side panel answers for a child; no other screen has these buttons. Mounted with no need
+          too: it releases the lock of a typed answer when the session moves on. */}
+      {instance.parentId === undefined && (
+        <SessionContext
+          key={instance.id}
+          instanceId={instance.id}
+          data={sessionData.data}
+          unreachable={sessionData.unreachable}
+          state={agentState}
+          need={agentState === "waiting" && sessionData.data?.snapshot?.question ? { status: "waiting", minutes: null } : null}
+        />
       )}
 
       <Section title="Session">
@@ -258,31 +272,24 @@ export function InspectorContent({
             <StatusLabel kind={statusKind} instanceId={instance.id} />
           </div>
         )}
-        <MetricRow label="Provider" value={PROVIDER_LABELS[instance.provider]} />
-        {view.kind === "data" && view.runningProvider !== null && (
-          <div className="text-[11px] text-status-warn">Running: {PROVIDER_LABELS[view.runningProvider]}</div>
-        )}
-        {live !== null && (live.model !== undefined || live.effort !== undefined) && (
-          <div className={`flex flex-col gap-[9px]${dimmed}`}>
-            {live.model !== undefined && <MetricRow label="Model" value={live.model} />}
-            {live.effort !== undefined && <MetricRow label="Effort" value={live.effort} />}
+        {live?.model !== undefined && (
+          <div className={dimmed.trim()}>
+            <MetricRow label="Model" value={live.effort === undefined ? live.model : `${live.model}, ${live.effort}`} />
           </div>
         )}
         <MetricRow label="Uptime" value={formatAge(instance.createdAt).replace(" ago", "")} />
-        <input
-          aria-label="Command"
-          className="note-field font-mono text-[12px] text-txt-body"
-          value={commandDraft}
-          placeholder={PROVIDER_DEFAULT_COMMANDS[instance.provider]}
-          onChange={(event) => setCommandDraft(event.target.value)}
-          onBlur={() =>
-            onUpdate(instance.id, {
-              command: commandDraft.trim() === "" ? PROVIDER_DEFAULT_COMMANDS[instance.provider] : commandDraft.trim(),
-            })
-          }
-        />
-        {/* With no metrics there is no Provider status section to carry the age, but a stale reading must stay visible. */}
-        {view.kind === "data" && !hasProviderRows && view.stale && view.updatedAgo !== null && (
+        {instance.tag !== undefined && (
+          <GitRow label="Issue">
+            {issueHref !== null ? (
+              <a href={issueHref} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+                {instance.tag.label}
+              </a>
+            ) : (
+              instance.tag.label
+            )}
+          </GitRow>
+        )}
+        {view.kind === "data" && view.stale && view.updatedAgo !== null && (
           <div className="text-[11px] text-status-warn">Updated {view.updatedAgo}</div>
         )}
         {view.kind === "loading" && <div className="text-[11px] text-txt-secondary">Loading...</div>}
@@ -297,90 +304,44 @@ export function InspectorContent({
         )}
       </Section>
 
-      {instance.orchestrator !== undefined && (
-        <Section title="Capacity">
-          <MetricRow
-            label="Active children"
-            value={maxChildren === undefined ? `${activeChildren}` : `${activeChildren} / ${maxChildren}`}
-            meterFraction={maxChildren === undefined ? undefined : activeChildren / maxChildren}
-          />
-          {onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>}
-        </Section>
-      )}
+      {instance.orchestrator !== undefined &&
+        (conductors.length > 0 ? (
+          <Section title="Drivers">
+            {conductors.map(({ name, children }) => (
+              <MetricRow
+                key={name}
+                label={name}
+                value={children.length === 0 ? "Free" : `${children.length} ${children.length === 1 ? "child" : "children"}`}
+              />
+            ))}
+          </Section>
+        ) : (
+          activeChildren > 0 && (
+            <Section title="Children">
+              <MetricRow label="Active children" value={`${activeChildren}`} />
+            </Section>
+          )
+        ))}
 
-      {instance.tag !== undefined && (
-        <Section title="Issue">
-          <span className="font-mono">{instance.tag.label}</span>
-          {issueHref !== null && (
-            <a href={issueHref} target="_blank" rel="noopener noreferrer" className={linkClassName}>
-              View issue link
-            </a>
+      {stageName !== undefined && stages !== undefined && (
+        <Section title="Ticket">
+          <MetricRow label="Stage" value={`${stageName}, ${stages.current + 1} of ${stages.names.length}`} />
+          <div aria-hidden="true" className="flex gap-[3px]">
+            {stages.names.map((name, index) => (
+              <i key={name} className={`h-[4px] flex-1 rounded-[2px] ${index <= stages.current ? "bg-status-info" : "bg-panel3"}`} />
+            ))}
+          </div>
+          {driver !== undefined && <MetricRow label="Driver" value={driver} />}
+          {sessionData.data?.stale === true && (
+            <div className="text-[11px] text-status-warn">{updatedAgo(updatedAt as string, Date.now())}</div>
           )}
         </Section>
       )}
 
-      <Section title="Location">
-        <div className="flex items-start gap-[8px]">
-          <div title={instance.locationPath} className="min-w-0 flex-1 font-mono text-[13px] text-txt-primary">
-            {shortLocation(instance)}
-          </div>
-          <CopyButton value={instance.locationPath} title="Copy location path" />
-        </div>
-        {displayedBranch !== null && (
-          <GitRow label="Branch">
-            {displayedBranch}
-            {(liveStatus?.gitAdded ?? 0) + (liveStatus?.gitRemoved ?? 0) > 0 &&
-              ` (+${liveStatus?.gitAdded ?? 0} -${liveStatus?.gitRemoved ?? 0})`}
-            <CopyButton value={displayedBranch} title="Copy branch name" />
-          </GitRow>
-        )}
-        {remote !== null && (
-          <GitRow label="Remote">
-            <span className={remote.colorClass}>{remote.text}</span>
-          </GitRow>
-        )}
-        {review !== null && (
-          <GitRow label="Pull request">
-            {review.href !== null ? (
-              <a
-                href={review.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={review.title}
-                className={`text-accent hover:underline${review.dimmed ? " opacity-60" : ""}`}
-              >
-                {review.text}
-              </a>
-            ) : (
-              <span title={review.title} className={review.dimmed ? "opacity-60" : undefined}>
-                {review.text}
-              </span>
-            )}
-          </GitRow>
-        )}
-        <div>
-          <div className="mb-[6px] text-[12px] text-txt-secondary">{prEventsHeading(prEventsInfo?.provider)}</div>
-          <PrEventsControl instance={instance} info={prEventsInfo} onUpdate={onUpdate} sizeClass="text-[11px]" />
-        </div>
-      </Section>
-
-      {live !== null && hasProviderRows && (
-        <Section title="Provider status">
+      {live !== null && (hasContext || fiveHour !== null || sevenDay !== null) && (
+        <Section title="Limits">
           <div className={`flex flex-col gap-[10px]${dimmed}`}>
             {hasContext && <MetricRow label="Context" value={contextValue} meterFraction={pctFraction(live.contextPct)} />}
-            {hasTokens && (
-              <MetricRow
-                label="Tokens"
-                value={[
-                  live.inputTokens !== undefined ? `↓${formatCompactNumber(live.inputTokens)}` : null,
-                  live.outputTokens !== undefined ? `↑${formatCompactNumber(live.outputTokens)}` : null,
-                ]
-                  .filter((part): part is string => part !== null)
-                  .join(" ")}
-              />
-            )}
-            {(live.sessionCostUsd ?? 0) > 0 && <MetricRow label="Session cost" value={`$${(live.sessionCostUsd ?? 0).toFixed(2)}`} />}
-            {usageUnknown && <MetricRow label="Usage" value="Unknown" />}
             {(fiveHour !== null || sevenDay !== null) && (
               <div className={`flex flex-col gap-[10px]${limitsDimmed}`}>
                 {fiveHour !== null && (
@@ -403,33 +364,79 @@ export function InspectorContent({
                 )}
               </div>
             )}
-            {hasExtra && (
-              <MetricRow
-                label="Extra usage"
-                value={`$${(live.extraUsd ?? 0).toFixed(2)}/$${(live.extraLimitUsd ?? 0).toFixed(2)}`}
-                meterFraction={(live.extraLimitUsd ?? 0) > 0 ? pctFraction(((live.extraUsd ?? 0) / (live.extraLimitUsd ?? 1)) * 100) : undefined}
-              />
-            )}
-            {live.burnPerHour != null && <MetricRow label="Burn" value={`$${live.burnPerHour.toFixed(2)}/h`} />}
-            {live.dayTotalUsd != null && <MetricRow label="Today" value={`$${live.dayTotalUsd.toFixed(2)}`} />}
           </div>
-          {view.kind === "data" && view.updatedAgo !== null && (
-            <div className={`text-[11px] ${view.stale ? "text-status-warn" : "text-txt-secondary"}`}>Updated {view.updatedAgo}</div>
-          )}
         </Section>
       )}
 
-      <ExternalData
-        key={instance.id}
-        instanceId={instance.id}
-        data={sessionData.data}
-        unreachable={sessionData.unreachable}
-        state={agentState}
-        live={live ?? undefined}
-        className="border-t border-border py-[15px]"
-      />
+      {(sessionCost > 0 || todayCost > 0) && (
+        <Section title="Cost">
+          <div className={`flex flex-col gap-[10px]${dimmed}`}>
+            {sessionCost > 0 && <MetricRow label="This session" value={dollars(sessionCost)} />}
+            {todayCost > 0 && <MetricRow label="Today" value={dollars(todayCost)} />}
+          </div>
+        </Section>
+      )}
 
-      <Section title="Actions">
+      <Section title="Location">
+        <div className="flex items-start gap-[8px]">
+          <div title={instance.locationPath} className="min-w-0 flex-1 font-mono text-[13px] text-txt-primary">
+            {shortLocation(instance)}
+          </div>
+          <CopyButton value={instance.locationPath} title="Copy location path" />
+        </div>
+        {displayedBranch !== null && (
+          <GitRow label="Branch">
+            <span className={remote?.colorClass}>{remote === null ? displayedBranch : `${displayedBranch}, ${remote.text}`}</span>
+            {review !== null &&
+              (review.href !== null ? (
+                <a
+                  href={review.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={review.title}
+                  className={`text-accent hover:underline${review.dimmed ? " opacity-60" : ""}`}
+                >
+                  {review.text}
+                </a>
+              ) : null)}
+          </GitRow>
+        )}
+      </Section>
+
+      <details className="group border-t border-border py-[15px]">
+        <summary className="flex cursor-pointer list-none items-center justify-between max-[767px]:min-h-[44px] [&::-webkit-details-marker]:hidden">
+          <SectionHeader>Advanced</SectionHeader>
+          <span className="text-txt-secondary group-open:rotate-90">
+            <LineIcon>
+              <path d="m9 6 6 6-6 6" />
+            </LineIcon>
+          </span>
+        </summary>
+        <div className="flex flex-col gap-[9px] break-words pt-[9px]">
+          <MetricRow label="Provider" value={PROVIDER_LABELS[instance.provider]} />
+          {view.kind === "data" && view.runningProvider !== null && (
+            <div className="text-[11px] text-status-warn">Running: {PROVIDER_LABELS[view.runningProvider]}</div>
+          )}
+          <input
+            aria-label="Command"
+            className="note-field font-mono text-[12px] text-txt-body"
+            value={commandDraft}
+            placeholder={PROVIDER_DEFAULT_COMMANDS[instance.provider]}
+            onChange={(event) => setCommandDraft(event.target.value)}
+            onBlur={() =>
+              onUpdate(instance.id, {
+                command: commandDraft.trim() === "" ? PROVIDER_DEFAULT_COMMANDS[instance.provider] : commandDraft.trim(),
+              })
+            }
+          />
+          <div>
+            <div className="mb-[6px] text-[12px] text-txt-secondary">{prEventsHeading(prEventsInfo?.provider)}</div>
+            <PrEventsControl instance={instance} info={prEventsInfo} onUpdate={onUpdate} sizeClass="text-[11px]" />
+          </div>
+        </div>
+      </details>
+
+      <div className="flex flex-col gap-[9px] border-t border-border py-[15px]">
         <Button
           onClick={() => onRestartRequest(instance)}
           disabled={restartBlocked !== null}
@@ -438,6 +445,7 @@ export function InspectorContent({
           Restart
         </Button>
         {restartBlocked !== null && <div className="text-[11px] text-txt-secondary">{restartBlocked}</div>}
+        {instance.orchestrator !== undefined && onOpenHistory !== undefined && <Button onClick={onOpenHistory}>History</Button>}
         {instance.parentId !== undefined && onDetach !== undefined && (
           <Button onClick={() => setDetachOpen(true)}>Detach from orchestrator</Button>
         )}
@@ -447,7 +455,7 @@ export function InspectorContent({
         <Button variant="danger" onClick={() => onDeleteRequest(instance)}>
           {instance.parentId !== undefined ? "Cancel session" : "Close instance"}
         </Button>
-      </Section>
+      </div>
     </div>
   );
 }
@@ -457,7 +465,6 @@ export function Sidebar(props: SidebarProps) {
     <aside aria-label="Details" className="flex w-[286px] flex-none flex-col overflow-y-auto border-l border-border bg-panel2 p-[22px_18px]">
       {/* Keyed so a dialog left open never carries over to another session. */}
       <InspectorContent key={props.instance.id} {...props} />
-      <SessionActivity instanceId={props.instance.id} />
     </aside>
   );
 }

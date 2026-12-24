@@ -70,7 +70,8 @@ function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) =>
   const { instance, parent, parentName, kind, since } = need;
   const { data, lines } = useRowData(instance.id, kind);
   const reason: string = needReason(kind, data, lines);
-  const staleSince: string | null | undefined = data?.snapshot && data.stale ? data.updatedAt : undefined;
+  // It dates the question, so only with one on screen.
+  const staleSince: string | null | undefined = data?.snapshot?.question && data.stale ? data.updatedAt : undefined;
 
   return (
     <li className="grid grid-cols-[4px_minmax(0,1fr)_auto] items-center gap-[12px] border-line p-[12px_13px_12px_0] max-md:grid-cols-[3px_minmax(0,1fr)] max-md:gap-[9px] max-md:p-[11px_11px_11px_0] [&+li]:border-t">
@@ -87,7 +88,8 @@ function NeedRow({ need, onOpen }: { need: Need; onOpen: (instanceId: string) =>
         {reason !== "" && <p className="mt-[5px] leading-[1.45] text-txt-primary [overflow-wrap:anywhere]">{reason}</p>}
         {staleSince && (
           <small className="text-[12px] text-txt-secondary">
-            External data updated {Math.max(0, Math.floor((Date.now() - Date.parse(staleSince)) / 60_000))}m ago
+            Question updated{" "}
+            {Math.max(0, Math.floor((Date.now() - Date.parse(staleSince)) / 60_000))}m ago
           </small>
         )}
       </div>

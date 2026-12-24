@@ -778,10 +778,10 @@ export function App() {
     [openSession]
   );
 
-  // The session panel's "Open full": the same tab, full size. An external tab has no full view.
-  const openFull = (instanceId: string, key: SessionTabKey | null): void => {
+  // The session panel's "Open full": the same tab, full size.
+  const openFull = (instanceId: string, key: SessionTabKey): void => {
     openSession(instanceId);
-    if (key !== null) setSessionTab({ instanceId, key });
+    setSessionTab({ instanceId, key });
   };
 
   // A child opens over the current screen; any other session opens as before.
@@ -1312,7 +1312,9 @@ export function App() {
                     setDeleteFromPanel(true);
                     setDeleteRequest(panelChild);
                   }}
-                  onDetach={() => detachChild(panelChild.id)}
+                  onDetach={detachChild}
+                  onUpdate={updateInstance}
+                  prEventsInfo={prEvents[panelChild.id]}
                 />
               )}
               {instances.length === 0 && !isMobile ? (
@@ -1354,7 +1356,7 @@ export function App() {
                 </ConversationBoundary>
               )}
               {detailsShown && panelChild === undefined && activeInstance !== undefined && (
-                <DetailsTab key={activeInstance.id} instanceId={activeInstance.id}>
+                <DetailsTab key={activeInstance.id}>
                   <InspectorContent
                     instance={activeInstance}
                     liveStatus={activeLiveStatus}

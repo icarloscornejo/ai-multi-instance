@@ -30,11 +30,10 @@ describe("childStatus", () => {
 });
 
 describe("costText", () => {
-  it("prefers native cost, then external cost, then tokens, and never sums", () => {
-    expect(costText(live({ sessionCostUsd: 1.5, inputTokens: 10 }), { snapshot: { cost: 9 } } as never)).toBe("$1.50");
-    expect(costText(live({ sessionCostUsd: 0, inputTokens: 10 }), { snapshot: { cost: 3 } } as never)).toBe("$3.00");
-    expect(costText(live({ inputTokens: 1000, outputTokens: 500 }), undefined)).toBe("1.5k tokens");
-    expect(costText(undefined, undefined)).toBeNull();
+  it("prefers the native cost, then tokens, and never reads an external cost", () => {
+    expect(costText(live({ sessionCostUsd: 1.5, inputTokens: 10 }))).toBe("$1.50");
+    expect(costText(live({ sessionCostUsd: 0, inputTokens: 1000, outputTokens: 500 }))).toBe("1.5k tokens");
+    expect(costText(undefined)).toBeNull();
   });
 });
 
