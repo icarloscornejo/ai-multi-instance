@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { CONVERSATION_DISABLED } from "../../../server/src/conversationFlags";
 import { conversationOutbox, useOutbox, type Outgoing } from "../conversationOutbox";
 import { conversationStore, sensitiveActionsAllowed, useConversation, type ConversationState } from "../conversationStore";
@@ -7,7 +7,7 @@ import { ConversationComposer, SendRefusal, type Refusal } from "./ConversationC
 import { CLOSED_TITLE, ClosedRequest, ConversationRequest, usePendingRequest } from "./ConversationRequest";
 import { useThreadScroll } from "../hooks/useThreadScroll";
 import type { ConversationIdentity, WaitEvidence } from "../types";
-import { Thread } from "./ConversationThread";
+import { ArrivalContext, Thread } from "./ConversationThread";
 import { Button } from "./primitives";
 
 const AGENTS: Record<ConversationIdentity["provider"], string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", custom: "Agent" };
@@ -110,7 +110,7 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
     >
       <div className={`min-w-0 break-words text-[13px] text-txt-secondary ${docked ? "flex-[1_1_180px]" : ""}`}>
         <strong className={`block text-[15px] ${notice.warn ? "text-status-warn" : "text-txt-primary"}`}>
-          {notice.busy && <span aria-hidden="true" className="spinner mr-[8px] inline-block align-[-2px]" />}
+          {notice.busy && <span aria-hidden="true" className="spinner mr-[8px] inline-block align-[-2px] motion-reduce:!animate-none" />}
           {notice.title}
         </strong>
         {notice.detail}
@@ -187,9 +187,10 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
   // One way to Terminal on screen: the notice's, else the refused answer's, else the card's.
   const noticeTerminal: boolean = notice?.terminal === true;
   const cardTerminal: boolean = !noticeTerminal && refusal === undefined;
-  const { scroller, content, atEnd, onScroll, toEnd, follow } = useThreadScroll(instanceId, state.generation, () => {
+  const { scroller, content, atEnd, onScroll, toEnd, follow, enter } = useThreadScroll(instanceId, state.generation, () => {
     if (!state.pageFailed) void store.loadOlder();
   });
+  const arrival = useMemo(() => ({ fresh: state.fresh, enter }), [state.fresh, enter]);
   return (
     <div id={id} role="tabpanel" aria-label="Conversation" tabIndex={-1} className={`${panelClassName} flex-col`}>
       {/* Kept while empty, so the scroll is wired from the start. */}
@@ -206,7 +207,9 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
             {/* Headings inside a message are h3: this keeps the page's outline in order. */}
             <h2 className="sr-only">Messages</h2>
             <History state={state} instanceId={instanceId} />
-            <Thread events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} status={state.status} />
+            <ArrivalContext.Provider value={arrival}>
+              <Thread events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} status={state.status} />
+            </ArrivalContext.Provider>
             {sent.map((message) => (
               <article
                 key={message.actionId}

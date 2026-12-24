@@ -1,5 +1,5 @@
 // The real panel on the small DOM of test-support, a fake socket and a fake clock.
-import { elements, fakeDocument, type FakeElement } from "../../../test-support/fakeDom";
+import { animations, elements, fakeDocument, type FakeElement } from "../../../test-support/fakeDom";
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,6 +67,8 @@ beforeEach(() => {
   roots = [];
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("fetch", fakeFetch);
+  animations.length = 0;
+  fakeDocument.visibilityState = "visible";
 });
 
 afterEach(async () => {
@@ -572,5 +574,251 @@ describe("Open Terminal, once at most", () => {
     await flush(10_000);
     expect(panel.text()).toContain("No longer open");
     expect(count(panel)).toBe(1);
+  });
+});
+
+type Panel = Awaited<ReturnType<typeof mount>>;
+
+const said2 = (id: string, seq: number, text: string, extra: object = {}): object => ({
+  ...envelope(id, `a${seq}`, seq),
+  kind: "message",
+  role: "assistant",
+  text,
+  phase: "final",
+  ...extra,
+});
+const called = (id: string, seq: number, callId: string, name = "read"): object => ({
+  ...envelope(id, `c${seq}`, seq),
+  kind: "tool_call",
+  callId,
+  name,
+  tool: "read",
+});
+const returned = (id: string, seq: number, callId: string, extra: object = {}): object => ({
+  ...envelope(id, `r${seq}`, seq),
+  kind: "tool_result",
+  callId,
+  status: "success",
+  ...extra,
+});
+
+const reactHandlers = (node: FakeElement): Record<string, () => void> => {
+  const key: string = Object.keys(node).find((each) => each.startsWith("__reactProps$"))!;
+  return (node as unknown as Record<string, Record<string, () => void>>)[key];
+};
+const logOf = (panel: Panel): FakeElement => panel.all().find((each) => each.getAttribute("role") === "log")!;
+// A thread 1000 px tall in a box of 400: the end is a scrollTop of 600.
+const sized = (panel: Panel, height = 1000): FakeElement => {
+  const box: FakeElement = logOf(panel);
+  box.clientHeight = 400;
+  box.scrollHeight = height;
+  return box;
+};
+const scroll = (box: FakeElement, top: number): Promise<void> =>
+  act(async () => {
+    box.scrollTop = top;
+    reactHandlers(box).onScroll();
+  });
+const fire = (type: string, target: unknown, extra: object = {}): Promise<void> =>
+  act(async () => fakeDocument.fire(type, { target, buttons: 0, ...extra }));
+const rowsOf = (panel: Panel): FakeElement[] => panel.all().filter((each) => each.getAttribute("data-item") !== null);
+const playing = (): number => animations.filter((each) => each.playState !== "finished").length;
+const latest = (panel: Panel): number => panel.named("Latest").length;
+const words = (size: number): string => Array(size).fill("word").join(" ");
+
+describe("motion of what arrives", () => {
+  it("fades a live answer in by word, all in under a second, with no setting needed", async () => {
+    const panel = await running("m-words", {}, { capabilities: capabilities({ send: { support: "unavailable", reason: "why" } }) });
+    expect(animations).toHaveLength(0);
+    await change("m-words", 2, said2("m-words", 2, words(50)));
+    const [growth, ...fades] = animations;
+    expect(growth.options.duration).toBe(180);
+    expect(Object.keys(growth.keyframes[0])).toEqual(["height"]);
+    expect(fades).toHaveLength(50);
+    const end: number = Math.max(...fades.map((fade) => (fade.options.delay ?? 0) + fade.options.duration));
+    expect(end).toBeLessThan(1000);
+  });
+
+  it("slides a live action in for 180 ms", async () => {
+    await running("m-action");
+    await change("m-action", 2, called("m-action", 2, "one"));
+    expect(animations.map((each) => each.options.duration)).toEqual([180, 180]);
+    expect(animations[1].keyframes[0]).toMatchObject({ opacity: 0, transform: "translateY(4px)" });
+  });
+
+  it("animates no history, older page, return, own message, hidden page or reduced motion", async () => {
+    const first = await running("m-still", {}, { before: "h1", events: [said("m-still", "u1", -90, "Old words")] });
+    page = { schemaVersion: 1, type: "page", conversationKey: "key-m-still", epoch: "e", events: [said2("m-still", -200, "Older words")], before: null };
+    await first.press("Load earlier messages");
+    await change("m-still", 2, said("m-still", "u2", 2, "My own message"));
+    await first.unmount();
+    const panel = await mount("m-still");
+    await snapshot("m-still", { events: [said2("m-still", 3, "Back again")], after: { conversationKey: "key-m-still", epoch: "e", seq: 3 } });
+    await act(async () => socketOf("m-still").onclose!({ code: 1006 }));
+    await flush(1000);
+    await snapshot("m-still", { events: [said2("m-still", 3, "Back again"), said2("m-still", 4, "Missed")], after: { conversationKey: "key-m-still", epoch: "e", seq: 4 } });
+    fakeDocument.visibilityState = "hidden";
+    await change("m-still", 5, said2("m-still", 5, "While hidden"));
+    fakeDocument.visibilityState = "visible";
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+    await change("m-still", 6, said2("m-still", 6, "Without motion"));
+    vi.mocked(window.matchMedia).mockRestore();
+    expect(animations).toHaveLength(0);
+    for (const text of ["Back", "Missed", "While", "Without"]) expect(panel.text()).toContain(text);
+  });
+
+  it("does not animate again a row that is rebuilt", async () => {
+    await running("m-split");
+    await change("m-split", 2, called("m-split", 2, "A"));
+    await change("m-split", 3, called("m-split", 3, "B"));
+    const before: number = animations.length;
+    await change("m-split", 4, { ...envelope("m-split", "ok", 4), kind: "approval", requestId: "B", summary: "Allowed" });
+    await change("m-split", 5, returned("m-split", 5, "B"));
+    expect(animations).toHaveLength(before);
+
+    await running("m-asked");
+    await change("m-asked", 2, called("m-asked", 2, "Q", "AskUserQuestion"));
+    const asked: number = animations.length;
+    await change("m-asked", 3, returned("m-asked", 3, "Q", { answers: [{ question: "Which?", answer: "This" }] }));
+    expect(animations).toHaveLength(asked);
+  });
+
+  it("does not animate again a plan an older page moves, or a message whose id a later turn repeats", async () => {
+    const panel = await running("m-moved", {}, { events: [], before: "h1" });
+    await change("m-moved", 2, planned("m-moved"));
+    const planOnce: number = animations.length;
+    expect(planOnce).toBeGreaterThan(0);
+    page = {
+      schemaVersion: 1,
+      type: "page",
+      conversationKey: "key-m-moved",
+      epoch: "e",
+      events: [{ ...planned("m-moved"), eventId: "plan-old" }, said("m-moved", "u0", -100, "Earlier")],
+      before: null,
+    };
+    await panel.press("Load earlier messages");
+    expect(animations).toHaveLength(planOnce);
+
+    await running("m-again", {}, { events: [] });
+    await change("m-again", 2, said2("m-again", 2, "One", { itemId: "m", turnId: "t1" }));
+    await change("m-again", 3, said("m-again", "u3", 3, "Go on"));
+    const before: number = animations.length;
+    await change("m-again", 4, said2("m-again", 4, "Two", { itemId: "m", turnId: "t2" }));
+    // The growth and the one word of the new message.
+    expect(animations).toHaveLength(before + 2);
+  });
+
+  it.each(["keydown", "pointerdown"])("completes what is pending on %s, without taking the event", async (type) => {
+    const id = `m-${type}`;
+    const panel = await running(id);
+    await change(id, 2, said2(id, 2, words(10)));
+    await change(id, 3, called(id, 3, "one"));
+    expect(playing()).toBeGreaterThan(0);
+    const preventDefault = vi.fn();
+    const stopPropagation = vi.fn();
+    await fire(type, logOf(panel), { preventDefault, stopPropagation });
+    expect(playing()).toBe(0);
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(stopPropagation).not.toHaveBeenCalled();
+  });
+});
+
+describe("the reading position", () => {
+  it("follows 34 px from the end and not 35", async () => {
+    const panel = await running("p-near");
+    const box = sized(panel);
+    await scroll(box, 565);
+    expect(latest(panel)).toBe(1);
+    await scroll(box, 400);
+    await scroll(box, 566);
+    expect(latest(panel)).toBe(0);
+  });
+
+  it("stops following on a scroll up while something grows, until a scroll down", async () => {
+    const panel = await running("p-grow");
+    const box = sized(panel);
+    await change("p-grow", 2, said2("p-grow", 2, "Growing"));
+    await scroll(box, 600);
+    // Our own event, read against a height that has grown since.
+    box.scrollHeight = 2000;
+    await scroll(box, 600);
+    expect(latest(panel)).toBe(0);
+    box.scrollHeight = 1000;
+    await scroll(box, 595);
+    expect(latest(panel)).toBe(1);
+    for (const each of animations) each.finish();
+    await scroll(box, 592);
+    expect(latest(panel)).toBe(1);
+    await scroll(box, 600);
+    expect(latest(panel)).toBe(0);
+  });
+
+  // A scroll key moves from where the thread is when it is pressed, not from a half-grown one.
+  it("is at the new end before a key acts on it", async () => {
+    const panel = await running("p-key");
+    const box = sized(panel);
+    await change("p-key", 2, said2("p-key", 2, "Growing"));
+    box.scrollHeight = 2000;
+    await fire("keydown", box);
+    expect(box.scrollTop).toBe(2000);
+  });
+
+  it.each(["growing", "still"])("never pulls back a drag, with the thread %s", async (state) => {
+    const id = `p-drag-${state}`;
+    const panel = await running(id);
+    const box = sized(panel);
+    if (state === "growing") await change(id, 2, said2(id, 2, "Growing"));
+    await scroll(box, 600);
+    await fire("pointerdown", rowsOf(panel)[0]);
+    await scroll(box, 595);
+    await fire("pointercancel", rowsOf(panel)[0]);
+    await flush(300);
+    expect(box.scrollTop).toBe(595);
+    expect(latest(panel)).toBe(state === "growing" ? 1 : 0);
+  });
+
+  it.each(["a late click", "no click"])("holds the pressed row until %s", async (release) => {
+    const id = `p-hold-${release.replaceAll(" ", "-")}`;
+    const panel = await running(id);
+    const box = sized(panel);
+    await scroll(box, 600);
+    const row: FakeElement = rowsOf(panel)[0];
+    row.offsetTop = 700;
+    await fire("pointerdown", row);
+    // Something above grows.
+    row.offsetTop = 780;
+    await change(id, 2, said2(id, 2, "More"));
+    expect(box.scrollTop).toBe(680);
+    await fire("pointerup", row);
+    await flush(50);
+    expect(box.scrollTop).toBe(680);
+    if (release === "no click") await flush(250);
+    else {
+      await fire("click", row);
+      await flush();
+    }
+    expect(box.scrollTop).toBe(1000);
+  });
+
+  it("keeps what is read in place when a press was on a gap", async () => {
+    const panel = await running("p-gap");
+    const box = sized(panel);
+    const row: FakeElement = rowsOf(panel)[0];
+    row.offsetTop = 100;
+    row.offsetHeight = 50;
+    await scroll(box, 80);
+    await fire("pointerdown", box.childNodes[0]);
+    row.offsetTop = 300;
+    await change("p-gap", 2, said2("p-gap", 2, "More"));
+    expect(box.scrollTop).toBe(280);
+  });
+
+  it("animates nothing for 200 events while reading above", async () => {
+    const panel = await running("p-batch");
+    await scroll(sized(panel), 80);
+    for (let seq = 2; seq <= 201; seq += 1)
+      await change("p-batch", seq, seq % 2 ? said2("p-batch", seq, "Line") : called("p-batch", seq, `n${seq}`));
+    expect(animations).toHaveLength(0);
+    expect(latest(panel)).toBe(1);
   });
 });

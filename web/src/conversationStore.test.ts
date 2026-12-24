@@ -192,6 +192,32 @@ describe("snapshot and deltas", () => {
   });
 });
 
+describe("what came as a live change", () => {
+  const fresh = (store: ConversationStore): string[] => [...store.getState().fresh];
+
+  it("marks live changes only, not a snapshot or a page", async () => {
+    const { store, socket, requests } = opened({ before: "h1" });
+    expect(fresh(store)).toEqual([]);
+    socket().send(delta(2, message("e2", "two")));
+    expect(fresh(store)).toEqual(["e2"]);
+    void store.loadOlder();
+    requests[0].resolve(page([message("e0", "zero")]));
+    await settle();
+    expect(texts(store)).toEqual(["zero", "one", "two"]);
+    expect(fresh(store)).toEqual(["e2"]);
+    // Also the one that keeps what was loaded.
+    socket().send(snapshot({ events: [message("e1", "one"), message("e2", "two")], seq: 2 }));
+    expect(fresh(store)).toEqual([]);
+  });
+
+  it("forgets them when the view is left", () => {
+    const { store, socket, unsubscribe } = opened();
+    socket().send(delta(2, message("e2", "two")));
+    unsubscribe();
+    expect(fresh(store)).toEqual([]);
+  });
+});
+
 describe("connection", () => {
   it("drops the content and stays closed when the view is turned off", async () => {
     const { store, sockets, socket } = opened({ before: "h1" });

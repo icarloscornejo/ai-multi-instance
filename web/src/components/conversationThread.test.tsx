@@ -528,6 +528,11 @@ describe("subagents", () => {
     expect(count(html, '<article aria-label="You"')).toBe(1);
   });
 
+  // A row in a closed block still reports a height, so it would be taken for the first one on screen.
+  it("gives the scroll no anchor inside a closed block", () => {
+    for (const block of blocks(render(TWO_AGENTS))) expect(block).not.toContain("data-item");
+  });
+
   it("shows a declared agent with no activity as such", () => {
     expect(blocks(render([agent("a1", "Routes", "unknown")]))[0]).toContain("No activity recorded");
   });

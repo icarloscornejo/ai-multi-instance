@@ -60,7 +60,7 @@ function Working({ turn }: { turn?: string }): ReactNode {
     turn === undefined ? undefined : Math.max(0, Math.floor((Date.now() - Date.parse(turn)) / 1000));
   return (
     <span className="flex items-center gap-[8px] text-txt-primary">
-      <span aria-hidden="true" className="spinner" />
+      <span aria-hidden="true" className="spinner motion-reduce:!animate-none" />
       <span role="status">Working</span>
       {seconds !== undefined && (
         <span aria-hidden="true" className="tabular-nums text-txt-secondary">{`${Math.floor(seconds / 60)}m ${seconds % 60}s`}</span>

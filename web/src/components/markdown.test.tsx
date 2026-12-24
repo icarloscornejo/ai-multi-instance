@@ -124,6 +124,31 @@ describe("tables", () => {
   });
 });
 
+describe("words that fade in one by one", () => {
+  const faded = (source: string): string => renderToStaticMarkup(<Markdown source={source} words />);
+  const spans = (html: string): number => html.split("data-word").length - 1;
+  const text = (html: string): string => html.replace(/<[^>]*>/g, "");
+
+  it("wraps paragraphs, headings, bold, code and links, and nothing else", () => {
+    const source = "# Two words\n\nSay **very bold** `a b` [the link](https://x.test/y)\n\n- one item\n\n| h |\n|---|\n| c d |\n\n```\nx y\n```";
+    const html = faded(source);
+    expect(text(html)).toBe(text(markdown(source)));
+    // Two, words, Say, very, bold, the code, the link and the three spaces between those pieces.
+    expect(html).toContain('<span data-word="">Two </span><span data-word="">words</span>');
+    expect(html).toContain('<strong><span data-word="">very </span>');
+    expect(html).toMatch(/<code data-word=""[^>]*>a b<\/code>/);
+    expect(html).toMatch(/<a data-word=""[^>]*>the link<\/a>/);
+    for (const whole of ["one item", "c d", "x y"]) expect(html).toContain(whole);
+    expect(markdown(source)).not.toContain("data-word");
+  });
+
+  it("keeps the number of spans bounded, counting only what fades", () => {
+    expect(spans(faded("word ".repeat(10_000)))).toBeLessThanOrEqual(60);
+    expect(spans(faded(Array(500).fill("word ".repeat(20).trim()).join("\n\n")))).toBe(500);
+    expect(spans(faded(`${"word ".repeat(30).trim()}\n\n\`\`\`\n${"code ".repeat(1500)}\n\`\`\``))).toBe(30);
+  });
+});
+
 describe("hostile input", () => {
   it("never builds elements, images or unsafe links out of it, in text or tables", () => {
     const attack: string = '<script>alert(1)</script> <svg onload=alert(1)> <img src=https://evil.test/x.png> ![i](https://evil.test/y.png) [j](javascript:alert(1)) [d](data:text/html,x)';

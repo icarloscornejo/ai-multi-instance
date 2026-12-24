@@ -40,6 +40,8 @@ export interface ConversationState {
   pageFailed: boolean;
   // Counts the times the content was replaced: a page asked before that no longer fits it.
   generation: number;
+  // The events that came as live changes: only what they draw may be animated.
+  fresh: ReadonlySet<string>;
 }
 
 export interface ConversationSocket {
@@ -110,6 +112,7 @@ const EMPTY: ConversationState = {
   loadingOlder: false,
   pageFailed: false,
   generation: 0,
+  fresh: new Set(),
 };
 
 type Message<T extends ConversationMessage["type"]> = Extract<ConversationMessage, { type: T }>;
@@ -128,6 +131,7 @@ function applySnapshot(state: ConversationState, snapshot: Message<"snapshot">, 
     capabilities: snapshot.capabilities,
     status: snapshot.status,
     events: overlap < 0 ? events : [...state.events.slice(0, overlap), ...events],
+    fresh: EMPTY.fresh,
     before: overlap < 0 ? snapshot.before : state.before,
     seq: snapshot.after.seq,
     connection: "live",
@@ -156,6 +160,7 @@ function applyDelta(state: ConversationState, delta: Message<"event">): Conversa
         ? delta.event.value
         : state.status,
     events: addEvent(state.events, delta.event),
+    fresh: new Set(state.fresh).add(delta.event.eventId),
   };
 }
 
@@ -272,7 +277,7 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
     clearTimeout(retryId);
     detach();
     cancelPage();
-    set({ ...state, ...outdated(state), connection: "connecting" });
+    set({ ...state, ...outdated(state), connection: "connecting", fresh: EMPTY.fresh });
   };
 
   const store: ConversationStore = {

@@ -1,6 +1,6 @@
 // The thread of one conversation as a timeline: grouped actions, the plan and each subagent. It knows
 // only the contract's event kinds, never a provider's.
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { toItems } from "../../../server/src/conversationReducer";
 import { currentKeys, groupActions, groupTitle, outcomeOf, turnState, type Action, type ActionGroup, type TurnState } from "../conversationGroups";
 import type { ConversationEvent, ConversationStatus } from "../types";
@@ -29,6 +29,8 @@ interface AgentRow {
   agentId: string;
   label?: string;
   status: Of<"subagent">["status"];
+  // The event that opened the block.
+  eventId: string;
   rows: Row[];
 }
 type Row = ActionGroup | EventRow | AnsweredRow | PlanRow | AgentRow;
@@ -140,16 +142,17 @@ export function toTurns(events: ConversationEvent[]): Turn[] {
     agentTurn.interrupted = false;
     return agentTurn.rows;
   };
-  const agentRow = (agentId: string): AgentRow => {
+  const agentRow = (agentId: string, eventId: string): AgentRow => {
     let row: AgentRow | undefined = agents.get(agentId);
     if (row === undefined) {
-      row = { key: `agent:${agentId}`, agentId, status: "unknown", rows: [] };
+      row = { key: `agent:${agentId}`, agentId, status: "unknown", eventId, rows: [] };
       agents.set(agentId, row);
       mainRows().push(row);
     }
     return row;
   };
-  const rowsOf = (agentId: string | undefined): Row[] => (agentId === undefined ? mainRows() : agentRow(agentId).rows);
+  const rowsOf = ({ agentId, eventId }: { agentId?: string; eventId: string }): Row[] =>
+    agentId === undefined ? mainRows() : agentRow(agentId, eventId).rows;
   const calls = new Set<string>(
     events.flatMap((event) => (event.kind === "tool_call" || event.kind === "tool_result" ? [event.callId] : [])),
   );
@@ -162,8 +165,8 @@ export function toTurns(events: ConversationEvent[]): Turn[] {
     if (!("event" in item)) {
       const first: Of<"tool_call"> | Of<"tool_result"> = item.call ?? item.result;
       const key: string = rowKey(first, shared);
-      if (item.result?.answers) rowsOf(first.agentId).push({ key, answered: item.result });
-      else rowsOf(first.agentId).push({ key, actions: [{ key, ...item, decision: decisions.get(first.callId) }] });
+      if (item.result?.answers) rowsOf(first).push({ key, answered: item.result });
+      else rowsOf(first).push({ key, actions: [{ key, ...item, decision: decisions.get(first.callId) }] });
       continue;
     }
     const { event } = item;
@@ -180,7 +183,7 @@ export function toTurns(events: ConversationEvent[]): Turn[] {
       continue;
     }
     if (event.kind === "subagent") {
-      const row: AgentRow = agentRow(event.agentId);
+      const row: AgentRow = agentRow(event.agentId, event.eventId);
       row.status = event.status;
       row.label = event.label ?? row.label;
       continue;
@@ -192,13 +195,13 @@ export function toTurns(events: ConversationEvent[]): Turn[] {
       if (row === undefined) {
         row = { key, plan: event, active: false };
         plans.set(key, row);
-        rowsOf(event.agentId).push(row);
+        rowsOf(event).push(row);
       }
       row.plan = event;
       latest.set(scope, row);
       continue;
     }
-    rowsOf(event.agentId).push({ key: rowKey(event, shared), event });
+    rowsOf(event).push({ key: rowKey(event, shared), event });
   }
   for (const row of latest.values()) row.active = true;
   for (const row of agents.values()) row.rows = arranged(row.rows);
@@ -212,6 +215,22 @@ interface Folds {
   onFold: (key: string, open: boolean, pin?: string) => void;
 }
 const FoldContext = createContext<Folds>({ choices: new Map(), onFold: () => {} });
+
+// Which events are live, and who hears of each row as it is first drawn.
+export const ArrivalContext = createContext<{ fresh: ReadonlySet<string>; enter: (id: string, node: HTMLElement, fresh: boolean) => void }>({
+  fresh: new Set(),
+  enter: () => {},
+});
+
+// A row's own element. It tells once, at mount, that it is there.
+function Arrival({ id, eventIds, ...div }: { id: string; eventIds: (string | undefined)[] } & HTMLAttributes<HTMLDivElement>): ReactElement {
+  const { fresh, enter } = useContext(ArrivalContext);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (ref.current !== null) enter(id, ref.current, eventIds.some((eventId) => eventId !== undefined && fresh.has(eventId)));
+  }, []);
+  return <div ref={ref} {...div} />;
+}
 
 // The end of a turn starts afresh: what was chosen while it ran no longer applies.
 const foldKey = (state: TurnState, key: string): string => `${state === "ended" ? "after" : "during"}:${key}`;
@@ -227,9 +246,12 @@ const muted = (text: string): ReactNode => <p className="break-words text-[13px]
 const caption = (text: string): ReactNode => <p className="text-[13px] font-[650] text-txt-secondary">{text}</p>;
 
 function Content({ event }: { event: ConversationEvent }): ReactNode {
+  const { fresh } = useContext(ArrivalContext);
+  // Kept as it was drawn: taking the spans out would drop a selection and read the text again.
+  const [words] = useState(() => fresh.has(event.eventId) && event.kind === "message" && event.role !== "user");
   switch (event.kind) {
     case "message":
-      return <Markdown source={event.text} scrollCode />;
+      return <Markdown source={event.text} scrollCode words={words} />;
     case "error":
       return (
         <div className="rounded-md border border-diff-removed-border bg-diff-removed-dim px-[12px] py-[8px]">
@@ -280,7 +302,10 @@ function Plan({ row, state }: { row: PlanRow; state: TurnState }): ReactElement 
               {working ? <Running /> : <Icon name={item.state === "completed" ? "check" : "circle"} />}
               <span className="min-w-0 [overflow-wrap:anywhere]">{item.text}</span>
               {/* Unknown would look like pending without its word. */}
-              <span className={item.state === "unknown" ? "flex-none" : "sr-only"}>{STEP_WORD[item.state]}</span>
+              {/* With nothing turning, the word says which step is at work. */}
+              <span className={item.state === "unknown" ? "flex-none" : working ? "sr-only motion-reduce:not-sr-only" : "sr-only"}>
+                {STEP_WORD[item.state]}
+              </span>
             </li>
           );
         })}
@@ -319,7 +344,8 @@ function Subagent({ row, state }: { row: AgentRow; state: TurnState }): ReactEle
         {row.rows.length === 0 ? (
           muted("No activity recorded")
         ) : (
-          <Rows rows={row.rows} state={row.status === "unknown" ? state : turnState(row.status)} />
+          // Anchors only while open: a row in a closed block still reports a height.
+          <Rows rows={row.rows} state={row.status === "unknown" ? state : turnState(row.status)} top={open} />
         )}
       </div>
     </details>
@@ -376,8 +402,10 @@ function Group({ group, state, current, top }: { group: ActionGroup; state: Turn
         const working: boolean = current.has(action.key);
         const key: string = foldKey(state, action.key);
         return (
-          <div
+          <Arrival
             key={action.key}
+            id={action.key}
+            eventIds={[action.call?.eventId, action.result?.eventId]}
             data-item={anchor(!grouped || open || working)}
             hidden={grouped && !open && !working}
             className={grouped && !working ? "pl-[12px]" : undefined}
@@ -394,7 +422,7 @@ function Group({ group, state, current, top }: { group: ActionGroup; state: Turn
             />
             {/* A question's hook record says "Allowed", which is not what was answered. */}
             {action.decision !== undefined && action.call?.name !== "AskUserQuestion" && answer(action.decision)}
-          </div>
+          </Arrival>
         );
       })}
     </div>
@@ -406,13 +434,34 @@ function Rows({ rows, state, top = false }: { rows: Row[]; state: TurnState; top
   const current: Set<string> = currentKeys(rows, state);
   return (
     <>
-      {rows.map((row) => (
-        // data-item is what the scroll holds its place by. Not plans nor subagent blocks: an older
-        // page can move them up. A group places its own.
-        <div key={row.key} data-item={top && ("event" in row || "answered" in row) ? "" : undefined} className="min-w-0">
-          <RowView row={row} state={state} current={current} top={top} />
-        </div>
-      ))}
+      {rows.map((row) => {
+        const view: ReactNode = <RowView row={row} state={state} current={current} top={top} />;
+        // A group's own rows come in one by one.
+        if ("actions" in row)
+          return (
+            <div key={row.key} className="min-w-0">
+              {view}
+            </div>
+          );
+        // A message goes by its event: its row key changes when a later turn repeats its item.
+        const event: ConversationEvent | undefined = "event" in row ? row.event : "answered" in row ? row.answered : undefined;
+        const message = event?.kind === "message" ? event : undefined;
+        const eventId: string | undefined = "plan" in row ? row.plan.eventId : "rows" in row ? row.eventId : event?.eventId;
+        return (
+          // data-item is what the scroll holds its place by. Not plans nor subagent blocks: an older
+          // page can move them up. A group places its own.
+          <Arrival
+            key={row.key}
+            id={message?.eventId ?? row.key}
+            // The person already saw their own message as the sent row.
+            eventIds={message?.role === "user" ? [] : [eventId]}
+            data-item={top && event !== undefined ? "" : undefined}
+            className="min-w-0"
+          >
+            {view}
+          </Arrival>
+        );
+      })}
     </>
   );
 }

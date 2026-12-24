@@ -2,6 +2,29 @@
 // which looks for a window when it loads.
 type Listener = (event: unknown) => void;
 
+// What `element.animate` hands back: it records what was asked and never advances on its own.
+export class FakeAnimation {
+  playState: "running" | "paused" | "finished" = "running";
+  onfinish: (() => void) | null = null;
+  constructor(
+    readonly target: FakeElement,
+    readonly keyframes: Record<string, unknown>[],
+    readonly options: { duration: number; delay?: number },
+  ) {}
+  play(): void {
+    this.playState = "running";
+  }
+  pause(): void {
+    this.playState = "paused";
+  }
+  finish(): void {
+    this.playState = "finished";
+    this.onfinish?.();
+  }
+}
+
+export const animations: FakeAnimation[] = [];
+
 export class FakeNode {
   childNodes: FakeNode[] = [];
   parentNode: FakeNode | null = null;
@@ -74,9 +97,29 @@ export class FakeElement extends FakeNode {
     this.ownerDocument.activeElement = this;
   }
   scrollIntoView(): void {}
-  // Only the `[name="value"]` and `[name]` selectors the views use.
+  animate(keyframes: Record<string, unknown>[], options: { duration: number; delay?: number }): FakeAnimation {
+    const animation = new FakeAnimation(this, keyframes, options);
+    animations.push(animation);
+    return animation;
+  }
+  get hidden(): boolean {
+    return this.attributes.has("hidden");
+  }
+  contains(node: FakeNode | null): boolean {
+    return node !== null && (node === this || this.contains(node.parentNode));
+  }
+  // Where the element is on screen: its place in the content minus what its scrollers have moved.
+  getBoundingClientRect(): { top: number; height: number; bottom: number } {
+    let top: number = this.offsetTop;
+    for (let node = this.parentNode; node instanceof FakeElement; node = node.parentNode) top -= node.scrollTop;
+    return { top, height: this.offsetHeight, bottom: top + this.offsetHeight };
+  }
+  // Only the `tag`, `[name="value"]`, `[name]` and `:not([name])` selectors the views use.
   private matches(selector: string): boolean {
-    const [, name, value] = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector) ?? [];
+    const [, tag, name, value, not] = /^([a-z]*)(?:\[([\w-]+)(?:="([^"]*)")?\])?(?::not\(\[([\w-]+)\]\))?$/.exec(selector) ?? [];
+    if (tag === undefined || (tag !== "" && this.tagName !== tag.toUpperCase())) return false;
+    if (not !== undefined && this.attributes.has(not)) return false;
+    if (name === undefined) return tag !== "";
     const held: string | null = this.getAttribute(name);
     return held !== null && (value === undefined || held === value);
   }
@@ -94,6 +137,18 @@ export class FakeDocument extends FakeNode {
   defaultView: unknown;
   documentElement: FakeElement;
   body: FakeElement;
+  visibilityState: "visible" | "hidden" = "visible";
+  // Only the document keeps its listeners, so a test can fire a press or a key.
+  private listeners = new Map<string, Set<Listener>>();
+  override addEventListener(type: string, listener: Listener): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? new Set()).add(listener));
+  }
+  override removeEventListener(type: string, listener: Listener): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+  fire(type: string, event: object): void {
+    for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event);
+  }
   constructor() {
     super(9, "#document");
     this.ownerDocument = this;

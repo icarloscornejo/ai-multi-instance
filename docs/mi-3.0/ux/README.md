@@ -59,6 +59,12 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (Light and Dark on
 
 Open Terminal only switches the view; it does not answer the request.
 
+## Motion and reading
+
+- A live answer fades in word by word, in under a second; lists, tables and code come in whole. A live action slides in over 180 ms. More than five rows waiting, or one waiting 500 ms, shows them all at once.
+- History, older pages, a return to the tab and a reconnect never animate. A click or a key completes what is pending. With reduced motion nothing moves.
+- Less than 35 px from the end the thread follows. From there on what is on screen keeps its place and Latest shows. Scrolling up while a row grows stops the following.
+
 ## Drawn only
 
 Shown so the navigation reads as today's, but inert in the prototype: Needs you, Workspace, the orchestrator row, New instance, Appearance, History, Settings, the phone's Back, Needs you, Settings and Session actions buttons, and the phone key bar. The switcher's "+ New instance" row and the orchestrator's row are left out. The product keeps all of them as they are.

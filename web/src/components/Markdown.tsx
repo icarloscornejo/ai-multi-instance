@@ -11,29 +11,51 @@ const INLINE =
 
 export const linkClassName = "text-txt-bright underline";
 
-function inline(text: string): ReactNode[] {
+// A word keeps the space after it, so a span wraps and copies like the plain text.
+const toWords = (text: string): string[] => text.split(/(?<=\s)(?=\S)/);
+// Words that would start in the same frame share a span: 850 ms hold about 53 frames.
+const FRAMES = 53;
+
+// With a `size`, the text comes in spans of that many words, each marked to fade in. A code or a
+// link is one of them.
+function inline(text: string, size: number = 0): ReactNode[] {
   const parts: ReactNode[] = [];
   let end = 0;
+  const mark: "" | undefined = size > 0 ? "" : undefined;
+  const plain = (from: number, value: string): void => {
+    if (size === 0 || value === "") {
+      parts.push(value);
+      return;
+    }
+    const words: string[] = toWords(value);
+    for (let start = 0; start < words.length; start += size)
+      parts.push(
+        <span key={`${from}-${start}`} data-word="">
+          {words.slice(start, start + size).join("")}
+        </span>,
+      );
+  };
   for (const match of text.matchAll(INLINE)) {
     const [whole, image, code, label, url, bold, star, underscore] = match;
-    parts.push(text.slice(end, match.index));
+    plain(end, text.slice(end, match.index));
     end = match.index + whole.length;
     const key: number = match.index;
     const href: string | null = safeLink(url);
-    if (image !== undefined) parts.push(whole);
-    else if (code !== undefined) parts.push(<code key={key} className="rounded-sm bg-soft px-[3px] font-mono">{code}</code>);
+    if (image !== undefined) plain(key, whole);
+    else if (code !== undefined)
+      parts.push(<code key={key} data-word={mark} className="rounded-sm bg-soft px-[3px] font-mono">{code}</code>);
     else if (label !== undefined)
       parts.push(
         href === null ? whole : (
-          <a key={key} href={href} target="_blank" rel="noopener noreferrer" className={linkClassName}>
+          <a key={key} data-word={mark} href={href} target="_blank" rel="noopener noreferrer" className={linkClassName}>
             {label}
           </a>
         ),
       );
-    else if (bold !== undefined) parts.push(<strong key={key}>{inline(bold)}</strong>);
-    else parts.push(<em key={key}>{inline(star ?? underscore)}</em>);
+    else if (bold !== undefined) parts.push(<strong key={key}>{inline(bold, size)}</strong>);
+    else parts.push(<em key={key}>{inline(star ?? underscore, size)}</em>);
   }
-  parts.push(text.slice(end));
+  plain(end, text.slice(end));
   return parts;
 }
 
@@ -117,10 +139,22 @@ function CodeBlock({ info, code, scroll }: { info: string; code: string; scroll:
   );
 }
 
+interface MarkdownProps {
+  source: string;
+  scrollCode?: boolean;
+  // Paragraphs and headings come in spans to fade in one by one; the rest comes in whole.
+  words?: boolean;
+}
+
 // Memoized: the views re-render on every poll with the same source.
-export const Markdown = memo(function Markdown({ source, scrollCode = false }: { source: string; scrollCode?: boolean }): ReactElement {
+export const Markdown = memo(function Markdown({ source, scrollCode = false, words = false }: MarkdownProps): ReactElement {
   const lines: string[] = source.split(/\r?\n/);
-  const blocks: ReactNode[] = [];
+  // A paragraph or a heading is drawn last, once the words of all of them are counted.
+  const blocks: (ReactElement | ((size: number) => ReactElement))[] = [];
+  let wordCount = 0;
+  const count = (text: string): void => {
+    if (words) wordCount += toWords(text).length;
+  };
   let index = 0;
   let cellsLeft: number = MAX_CELLS;
   while (index < lines.length) {
@@ -177,11 +211,12 @@ export const Markdown = memo(function Markdown({ source, scrollCode = false }: {
     } else if (heading !== null) {
       index++;
       const size: string = heading[1].length < 3 ? "text-[16px] font-[650] tracking-[-.02em]" : "text-[13px] font-[650]";
-      blocks.push(
+      count(heading[2]);
+      blocks.push((span) => (
         <h3 key={key} className={`text-txt-bright ${size}`}>
-          {inline(heading[2])}
-        </h3>,
-      );
+          {inline(heading[2], span)}
+        </h3>
+      ));
     } else if (item !== null) {
       const ordered: boolean = /\d/.test(item[1]);
       const items: ReactNode[] = [];
@@ -199,8 +234,16 @@ export const Markdown = memo(function Markdown({ source, scrollCode = false }: {
       );
     } else {
       index++;
-      if (line.trim() !== "") blocks.push(<p key={key}>{inline(line)}</p>);
+      if (line.trim() !== "") {
+        count(line);
+        blocks.push((span) => <p key={key}>{inline(line, span)}</p>);
+      }
     }
   }
-  return <div className="flex flex-col gap-[6px] [overflow-wrap:anywhere]">{blocks}</div>;
+  const size: number = Math.ceil(wordCount / FRAMES);
+  return (
+    <div className="flex flex-col gap-[6px] [overflow-wrap:anywhere]">
+      {blocks.map((block) => (typeof block === "function" ? block(size) : block))}
+    </div>
+  );
 });

@@ -28,6 +28,7 @@ const loaded: ConversationState = {
   before: null,
   incomplete: false,
   pageFailed: false,
+  fresh: new Set(),
   seq: 1,
   connection: "live",
   stale: false,
