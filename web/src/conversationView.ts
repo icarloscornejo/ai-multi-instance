@@ -1,5 +1,6 @@
 // What the Conversation view says about the state of its store, and which buttons go with it.
 import { parseConversationReceipt } from "../../server/src/conversationContract";
+import type { Outgoing } from "./conversationOutbox";
 import { sensitiveActionsAllowed, type ConversationState } from "./conversationStore";
 import type { ConversationEvent, WaitEvidence } from "./types";
 
@@ -9,13 +10,26 @@ export function canCompose({ identity, capabilities }: ConversationState): boole
   return identity !== undefined && send?.support === "supported" && send.delivery === "guarded-terminal";
 }
 
-// Why nothing can be sent right now. The server checks again: this only spares a refused try.
+// Why nothing can be written right now. Without a connection the message waits here, and while the
+// agent works MI holds it. The server checks again: this only spares a refused try.
 export function sendBlocked(state: ConversationState, wait: WaitEvidence | undefined): string | undefined {
-  if (!sensitiveActionsAllowed(state)) return "Sending is off until the conversation reconnects.";
   if (wait !== undefined) return "Sending is off while the agent may be waiting for you.";
-  if (state.status === "running") return "Sending is off while the agent is working.";
-  if (state.status !== "idle") return "Sending is off until MI can tell the agent is idle.";
-  return undefined;
+  if (!sensitiveActionsAllowed(state) || state.status === "running" || state.status === "idle") return undefined;
+  return "Sending is off until MI can tell the agent is idle.";
+}
+
+// The messages still to be typed, listed above the box while they have something to wait for. With
+// an idle agent one just sent stays in the thread, so it does not jump.
+export function heldRows(sent: readonly Outgoing[], state: ConversationState): Outgoing[] {
+  const held: Outgoing[] = sent.filter(
+    ({ phase, eventId }) => phase === "waiting" || ((phase === "sending" || phase === "queued") && eventId === undefined),
+  );
+  const waits: boolean =
+    !sensitiveActionsAllowed(state) ||
+    state.status === "running" ||
+    sent.some((each) => each.phase === "queued" || each.doubt === "ask") ||
+    held.some((each) => each.detail !== undefined);
+  return waits ? held : [];
 }
 
 // After an answered approval the hook still says waiting while the tool runs: the turn says it then.
@@ -56,30 +70,20 @@ export function sendsOnEnter(press: KeyPress, touch: boolean): boolean {
 }
 
 // `refused`: the server said nothing was done.
-// `draft`: the revision of the Terminal draft that stopped it.
-export type SendResult = { sent: true } | { sent: false; refused: boolean; title: string; detail: string; draft?: string };
-
-// `answer` is the body of the reply, undefined when none came.
-export function sendResult(answer: unknown): SendResult {
-  const parsed = parseConversationReceipt(answer);
-  const state: string | undefined = parsed.ok ? parsed.value.state : undefined;
-  if (state === "dispatched" || state === "confirmed") return { sent: true };
-  const detail: string = (parsed.ok && parsed.value.error?.message) || "Check the terminal before sending it again.";
-  // Only the server can say nothing was typed.
-  const refused: boolean = state === "failed";
-  const draft: string | undefined =
-    refused && parsed.ok && parsed.value.error?.code === "terminal-draft" ? parsed.value.draft?.revision : undefined;
-  return { sent: false, refused, title: refused ? "Not sent" : "It may have been sent", detail, ...(draft !== undefined && { draft }) };
+export interface Refusal {
+  refused: boolean;
+  title: string;
+  detail: string;
 }
 
 // Undefined once the agent said it stopped; anything less is shown, with the way to the terminal.
-export function stopResult(answer: unknown): Extract<SendResult, { sent: false }> | undefined {
+export function stopResult(answer: unknown): Refusal | undefined {
   const parsed = parseConversationReceipt(answer);
   const state: string | undefined = parsed.ok ? parsed.value.state : undefined;
   if (state === "confirmed") return undefined;
   const detail: string = (parsed.ok && parsed.value.error?.message) || "Check the terminal.";
   const refused: boolean = state === "failed";
-  return { sent: false, refused, title: refused ? "Not stopped" : "MI could not confirm the stop", detail };
+  return { refused, title: refused ? "Not stopped" : "MI could not confirm the stop", detail };
 }
 
 export interface ConversationNotice {

@@ -158,16 +158,20 @@ Off by default. Turn it on with the same command and
 `{"providers":{"claude":{"write":true}}}`. It works for Claude Code 2.1.346 or
 later; Codex stays read only.
 
-MI types the message into the agent's own pane, only while the agent is idle,
-and you confirm each send. If the terminal input holds a draft, nothing is typed
-and MI says so; the grey suggestion Claude draws is not a draft. An open menu
+MI types the message into the agent's own pane, only once the agent is idle.
+You can write while it works or while the connection is down: the message waits
+(Queued, or Waiting for connection) and Recover or Esc takes the last one back.
+One that failed offers Retry, Edit and Delete. Messages that have not been typed
+are kept only until the page is reloaded. If the terminal input holds a draft,
+nothing is typed and MI asks before replacing it; the grey suggestion Claude
+draws is not a draft. An open menu
 that leaves the input box on screen is not seen. It refuses messages that
 start with `!`, are just `exit` or `quit`, end in `;` or `\`, hold control
 characters or exceed 4000 bytes. Typing `/` lists the session's commands:
 those that open no dialog (`/clear`, `/compact`, `/context` and the session's
 skills and commands) run from the tab, the rest say to use the Terminal
 ([which and why](docs/adr/MI-123-conversation-commands.md)).
-It never retries. A session that has not had a first prompt yet has no
+It never types the same message twice on its own. A session that has not had a first prompt yet has no
 transcript, so type that one in the Terminal. A `/clear` or a kill in the split
 second before Enter cannot be caught.
 

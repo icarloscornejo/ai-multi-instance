@@ -77,9 +77,12 @@ export function watchWake(
   };
   page.addEventListener("visibilitychange", visibility);
   network.addEventListener("online", listener);
+  // A socket can stay silent after the network is gone: dropping it says so at once.
+  network.addEventListener("offline", listener);
   return () => {
     page.removeEventListener("visibilitychange", visibility);
     network.removeEventListener("online", listener);
+    network.removeEventListener("offline", listener);
   };
 }
 
@@ -188,6 +191,13 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
   const set = (next: ConversationState): void => {
     if (next === state) return;
     state = next;
+    // The outbox sends only into a live conversation, with or without a view.
+    conversationOutbox.connection(
+      instanceId,
+      sensitiveActionsAllowed(state) && state.identity !== undefined
+        ? { conversationKey: state.identity.conversationKey, events: state.events }
+        : undefined,
+    );
     for (const listener of listeners) listener();
   };
 
@@ -302,6 +312,8 @@ export function createConversationStore(instanceId: string, io: ConversationIo):
         connect();
         unwake = io.onWake?.(() => store.retry());
       }
+      // A kept subscription means a view may not be the first: opening it still reconnects.
+      else if (state.connection === "closed") store.retry();
       return () => {
         if (listeners.delete(listener) && listeners.size === 0) stop();
       };
@@ -360,8 +372,30 @@ export function conversationStore(instanceId: string): ConversationStore {
 
 // Content that cannot be drawn is dropped, so the next look starts from the server.
 export function forgetConversation(instanceId: string): void {
+  // Released first, or the old store would stay open beside the new one.
+  release(instanceId);
   stores.delete(instanceId);
 }
+
+// The instances subscribed only so their waiting messages can go, with no view open.
+const kept = new Map<string, () => void>();
+
+function release(instanceId: string): void {
+  const unsubscribe: (() => void) | undefined = kept.get(instanceId);
+  kept.delete(instanceId);
+  unsubscribe?.();
+}
+
+conversationOutbox.subscribe(() => {
+  const pending = new Set<string>(conversationOutbox.pendingInstances());
+  for (const instanceId of pending) {
+    if (kept.has(instanceId)) continue;
+    // In the map before subscribing, which notifies at once.
+    kept.set(instanceId, () => {});
+    kept.set(instanceId, conversationStore(instanceId).subscribe(() => {}));
+  }
+  for (const instanceId of kept.keys()) if (!pending.has(instanceId)) release(instanceId);
+});
 
 export function useConversation(instanceId: string): ConversationState {
   const store: ConversationStore = conversationStore(instanceId);

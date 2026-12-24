@@ -1,6 +1,6 @@
-// The send box of the Conversation view. Enter or the button sends at once: the server reads the
-// terminal input first, and a draft found there is asked about. A sent message shows in the thread
-// at once, marked until the transcript has it. Stop is one press: Interrupted only once the agent
+// The send box of the Conversation view. Enter or the button hands the message to the outbox, also
+// while the agent works or the connection is down; what has not been typed yet is listed above the
+// box, and Recover or Esc takes the last one back. Stop is one press: Interrupted only once the agent
 // says so, and then Continue sends a new turn with its own press. Images are picked, pasted or
 // dropped and stay here until the send; "/" lists the commands, and picking one only completes it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -15,9 +15,9 @@ import {
 import { api } from "../api";
 import { imageProblem, MAX_IMAGES, PASTABLE_IMAGE_ACCEPT, pastedFiles } from "../pastedImage";
 import { completeCommand, normalizeCommand, slashMatches } from "../slashMenu";
-import { conversationOutbox, useOutbox } from "../conversationOutbox";
+import { conversationOutbox, newActionId, newestAt, useOutbox, type Outcome, type Outgoing } from "../conversationOutbox";
 import { conversationStore, sensitiveActionsAllowed, type ConversationState } from "../conversationStore";
-import { planCount, sendBlocked, sendResult, sendsOnEnter, stopResult, turnRunning, type SendResult } from "../conversationView";
+import { heldRows, planCount, sendBlocked, sendsOnEnter, stopResult, turnRunning, type Refusal } from "../conversationView";
 import { useMediaQuery } from "../hooks/useIsMobile";
 import type { ConversationEvent, WaitEvidence } from "../types";
 import { Button, IconButton } from "./primitives";
@@ -47,12 +47,6 @@ const subscribeHeld = (listener: () => void): (() => void) => {
 };
 const readHeld = (): Stop | undefined => held;
 
-const newestAt = (events: readonly ConversationEvent[]): string | undefined =>
-  events.reduce<string | undefined>(
-    (newest, { timestamp }) => (newest === undefined || Date.parse(timestamp) > Date.parse(newest) ? timestamp : newest),
-    undefined,
-  );
-
 // The pressed button goes away: the focus stays on the panel.
 const keepFocus = (button: HTMLElement): void => button.closest<HTMLElement>('[role="tabpanel"]')?.focus();
 
@@ -76,9 +70,10 @@ function Working({ turn }: { turn?: string }): ReactNode {
   );
 }
 
-// Not crypto.randomUUID: it is missing on the plain http of the local network.
-const newActionId = (): string =>
-  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const heldLabel = ({ phase }: Outgoing, live: boolean): string =>
+  phase === "queued" ? "Queued" : live ? "Sending…" : "Waiting for connection";
+
+const imageCount = ({ length }: File[]): string => `${length} image${length === 1 ? "" : "s"}`;
 
 interface ComposerProps {
   instanceId: string;
@@ -95,7 +90,7 @@ interface ComposerProps {
   onSent: () => void;
 }
 
-export type Refusal = Extract<SendResult, { sent: false }>;
+export type { Refusal };
 
 const note: string = "flex flex-wrap items-center gap-[8px] text-[13px] text-txt-secondary";
 const column: string = "mx-auto w-full max-w-[860px] flex-none px-[20px] max-md:px-[14px]";
@@ -213,7 +208,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     },
     wait,
   );
-  const waitingTurn: boolean = phase === "resumed" && blocked !== undefined && live && wait === undefined;
+  const waitingTurn: boolean = phase === "resumed" && state.status !== "idle" && live && wait === undefined;
   const count = phase === "confirmed" ? planCount(state.events) : undefined;
 
   // The stop of another conversation is dropped, with any answer still on its way.
@@ -236,9 +231,12 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     if (warning !== undefined) onResult(warning);
   }, [warning]);
 
-  // The request can outlive its message: the transcript may have it before the answer arrives.
-  const [posting, setPosting] = useState(false);
-  const inFlight: boolean = posting || sent.some((each) => each.phase === "sending");
+  const waitingRows: Outgoing[] = heldRows(sent, state);
+  // Continue's own text is not the person's to take back.
+  const recoverable: Outgoing | undefined = [...waitingRows].reverse().find((each) => !each.continuing);
+  const stranded = conversationOutbox.stranded(instanceId, conversationKey);
+  // Something of this conversation is still to be typed.
+  const unsent: boolean = sent.some((each) => each.phase === "waiting" || each.phase === "sending" || each.phase === "queued");
   const outgoing: string = normalizeCommand(text);
   const name: string | undefined = parseCommand(outgoing)?.name;
   const commandWithImages: boolean = canCommand && files.length > 0 && name !== undefined;
@@ -249,8 +247,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
   // A refused send gives its images back, on top of any added meanwhile.
   const tooMany: boolean = files.length > MAX_IMAGES;
   const nothing: boolean = text.trim() === "" && files.length === 0;
-  const sendOff: boolean =
-    blocked !== undefined || inFlight || nothing || commandWithImages || tooMany || refusedCommand !== undefined;
+  const sendOff: boolean = blocked !== undefined || nothing || commandWithImages || tooMany || refusedCommand !== undefined;
   const matches: SlashCommand[] =
     dismissed === text ? [] : slashMatches(text, commands, Math.min(caret ?? text.length, text.length));
   const highlighted: number = Math.min(active, matches.length - 1);
@@ -315,14 +312,6 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     attached: File[],
     { continuing = false, replaceDraft }: { continuing?: boolean; replaceDraft?: string } = {},
   ): Promise<void> => {
-    const actionId: string = newActionId();
-    const keepingDraft = (change: () => void): void => {
-      const { draft, files: kept } = conversationOutbox.get(conversationKey);
-      change();
-      if (!continuing) return;
-      conversationOutbox.setDraft(conversationKey, draft);
-      conversationOutbox.setFiles(conversationKey, kept);
-    };
     // Before any await: a second press finds the stop already resumed.
     const stoppedTurn: string | undefined =
       held?.conversationKey === conversationKey && held.phase === "confirmed" ? held.turn : undefined;
@@ -330,67 +319,59 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     const settle = (next: Stop["phase"]): void => {
       if (held?.conversationKey === conversationKey && held.turn === stoppedTurn) hold({ ...held, phase: next });
     };
-    keepingDraft(() =>
-      conversationOutbox.add(conversationKey, { actionId, text: message, since: newestAt(state.events), images: attached.length }),
-    );
     setProblem(undefined);
     onResult(undefined);
-    onSent();
-    if (!continuing) box.current?.focus();
-    setPosting(true);
     const clearing: boolean = parseCommand(message)?.name === "/clear";
     if (clearing) conversationOutbox.clearing(instanceId, conversationKey, generation ?? "");
-    // The server takes back its own names, not paths.
-    const images: string[] | undefined = await Promise.all(
-      attached.map(async (file) => (await api.uploadPastedImage(file)).path.split("/").pop()!),
-    ).catch(() => undefined);
-    if (images === undefined) {
-      setPosting(false);
-      keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, text, attached));
-      settle("confirmed");
-      return onResult({ sent: false, refused: true, title: "Not sent", detail: "An image could not be uploaded." });
-    }
-    const answer: unknown = await api
-      .sendConversationMessage(instanceId, {
-        actionId,
-        conversationKey,
-        text: message,
-        ...(images.length > 0 && { images }),
-        ...(replaceDraft !== undefined && { replaceDraft }),
-      })
-      .catch(() => undefined);
-    setPosting(false);
-    const result: SendResult = sendResult(answer);
-    if (result.sent) return conversationOutbox.answered(conversationKey, actionId, "sent");
+    const answered: Promise<Outcome> = conversationOutbox.send(instanceId, conversationKey, {
+      actionId: newActionId(),
+      text: message,
+      files: attached,
+      ...(continuing && { continuing }),
+      ...(replaceDraft !== undefined && { replaceDraft }),
+    });
+    onSent();
+    if (!continuing) box.current?.focus();
+    const { phase: ended, detail } = await answered;
+    // It was not typed.
+    if (clearing && ended === "failed") conversationOutbox.stayed(instanceId);
     // Nothing typed: the stop offers Continue again. Anything less certain never does.
-    settle(result.refused ? "confirmed" : "over");
-    if (result.refused) {
-      if (clearing) conversationOutbox.stayed(instanceId);
-      // Not for Continue: "Replace and send" would send what the box holds instead.
-      const draft: string | undefined = continuing ? undefined : result.draft;
-      keepingDraft(() => conversationOutbox.refused(conversationKey, actionId, text, attached, draft));
-      // The card says it.
-      if (draft !== undefined) return;
+    if (ended === "failed") {
+      settle("confirmed");
+      // A message says it on its own row; Continue has none.
+      if (continuing) onResult({ refused: true, title: "Not sent", detail: detail ?? "Check the terminal." });
+    } else if (ended === "uncertain") {
+      settle("over");
+      onResult({ refused: false, title: "It may have been sent", detail: detail ?? "Check the terminal before sending it again." });
     }
-    // Already in the transcript: there is nothing left to warn about.
-    else if (!conversationOutbox.get(conversationKey).sent.some((each) => each.actionId === actionId)) return;
-    else conversationOutbox.answered(conversationKey, actionId, "uncertain");
-    onResult(result);
+  };
+
+  // What the box holds at the press: a second one finds it empty.
+  const submit = (replaceDraft?: string): void => {
+    const { draft, files: attached } = conversationOutbox.get(conversationKey);
+    const message: string = normalizeCommand(draft);
+    if (sendOff || (message.trim() === "" && attached.length === 0)) return;
+    void send(message, attached, { replaceDraft });
   };
 
   const stoppable: boolean =
     state.capabilities?.interrupt.support === "supported" && state.status === "running" && !halted;
+  const canStop: boolean =
+    stoppable && live && wait === undefined && turn !== undefined && (phase === undefined || phase === "failed");
 
-  const stop = async (running: string, button: HTMLElement): Promise<void> => {
-    keepFocus(button);
+  const stop = async (running: string, button?: HTMLElement): Promise<void> => {
+    if (button) keepFocus(button);
     onResult(undefined);
     hold({ conversationKey, turn: running, phase: "requested" });
+    // Before the request: what has not left yet must not go after the stop.
+    const stopped = conversationOutbox.stopping(conversationKey);
     const answer: unknown = await api
       .stopConversationTurn(instanceId, { actionId: newActionId(), conversationKey, turnStartedAt: running })
       .catch(() => undefined);
+    const refusal: Refusal | undefined = stopResult(answer);
+    stopped(refusal?.refused === true);
     // The answer of a stop that has been dropped says nothing at all.
     if (held?.conversationKey !== conversationKey || held.turn !== running) return;
-    const refusal: Refusal | undefined = stopResult(answer);
     if (refusal === undefined) {
       hold({ ...held, phase: "confirmed", since: newestAt(conversationStore(instanceId).getState().events) ?? running });
     } else {
@@ -406,11 +387,17 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
     void send(CONTINUE_TEXT, [], { continuing: true });
   };
 
+  const recover = async (): Promise<void> => {
+    onResult(undefined);
+    box.current?.focus();
+    setProblem(await conversationOutbox.recover(conversationKey));
+  };
+
   const openTerminal = <Button onClick={() => onOpenTerminal(true)}>Open Terminal</Button>;
 
   return (
     <div className={`${column} flex flex-col gap-[8px] py-[10px]`}>
-      {(running || blocked !== undefined) && (
+      {(running || blocked !== undefined || waitingTurn) && (
         <div className={note}>
           {running && <Working turn={turn} />}
           <span className="min-w-0 flex-[1_1_180px]">{waitingTurn ? "Waiting for the new turn to start." : blocked}</span>
@@ -425,7 +412,8 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
           <strong className="text-txt-primary">Interrupted</strong>
           {count !== undefined && <span>{`${count.done}/${count.total} steps done`}</span>}
           {/* Off over the conflict card: a send would take the card away unanswered. */}
-          <Button disabled={blocked !== undefined || inFlight || conflict !== undefined} onClick={(event) => resume(event.currentTarget)}>
+          {/* Never held: its text is not the person's to take back. */}
+          <Button disabled={!live || blocked !== undefined || unsent || conflict !== undefined} onClick={(event) => resume(event.currentTarget)}>
             Continue
           </Button>
           <span className="basis-full">Sends a new turn that asks the agent to go on with the same context.</span>
@@ -437,7 +425,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             <strong className="block text-txt-primary">Replace the draft in Terminal?</strong>
             The terminal input holds text that was not sent. Replacing it erases it.
           </span>
-          <Button variant="primary" disabled={sendOff} onClick={() => void send(outgoing, files, { replaceDraft: conflict })}>
+          <Button variant="primary" disabled={sendOff} onClick={() => submit(conflict)}>
             Replace and send
           </Button>
           <Button
@@ -462,6 +450,68 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
               : problem}
         {refusedCommand !== undefined && blocked === undefined && !hideTerminal && openTerminal}
       </div>
+      {stranded.length > 0 && (
+        <ul aria-label="Messages of another conversation" className={`${popup} max-h-[24dvh] overflow-auto p-[5px]`}>
+          {stranded.map(({ conversationKey: from, message }) => {
+            const untyped: boolean = message.phase === "waiting" || message.phase === "failed";
+            return (
+              <li key={message.actionId} className={`${note} px-[10px] py-[4px]`}>
+                <span className="min-w-0 flex-[1_1_180px]">
+                  <strong className="block text-status-warn">
+                    {untyped ? "Not sent" : "Not confirmed"}: written for another conversation
+                  </strong>
+                  <span className="whitespace-pre-wrap text-txt-primary [overflow-wrap:anywhere]">
+                    {message.text || imageCount(message.files)}
+                  </span>
+                </span>
+                {untyped ? (
+                  <Button
+                    onClick={() => {
+                      setProblem(conversationOutbox.takeBack(from, message.actionId, conversationKey));
+                      box.current?.focus();
+                    }}
+                  >
+                    Recover
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={(event) => {
+                      keepFocus(event.currentTarget);
+                      conversationOutbox.remove(from, message.actionId);
+                    }}
+                  >
+                    Delete
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {waitingRows.length > 0 && (
+        <ul aria-label="Held messages" className={`${popup} max-h-[16dvh] overflow-auto p-[5px]`}>
+          {waitingRows.map((message) => (
+            <li key={message.actionId} className="flex items-center gap-[10px] px-[10px] py-[4px] text-[13px]">
+              <span className="flex-none text-status-info">{heldLabel(message, live)}</span>
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 text-txt-primary [overflow-wrap:anywhere]">{message.text || imageCount(message.files)}</span>
+                {message.detail !== undefined && <span className="block text-txt-secondary">{message.detail}</span>}
+              </span>
+              {message.text !== "" && message.files.length > 0 && (
+                <span className="flex-none text-txt-secondary">{imageCount(message.files)}</span>
+              )}
+              {message === recoverable && (
+                <Button
+                  disabled={message.phase === "sending" || message.taking || (message.phase === "queued" && !live)}
+                  onClick={() => void recover()}
+                >
+                  Recover
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {matches.length > 0 && (
         <ul id={listId} role="listbox" aria-label="Commands" className={`${popup} max-h-[220px] overflow-auto p-[5px]`}>
           {matches.map((command, index) => (
@@ -528,6 +578,13 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
           onKeyDown={(event) => {
             const { key, shiftKey, ctrlKey, metaKey, altKey, keyCode } = event;
             const { isComposing } = event.nativeEvent;
+            const escape: boolean = key === "Escape" && !isComposing && keyCode !== 229;
+            // One step per press: a held key does nothing, here or behind.
+            if (escape && event.repeat) {
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
             // While an input method composes, the keys are its own.
             if (matches.length > 0 && !isComposing && keyCode !== 229 && !shiftKey && !ctrlKey && !metaKey && !altKey) {
               const step: number = key === "ArrowDown" ? 1 : key === "ArrowUp" ? -1 : 0;
@@ -541,12 +598,20 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
                 return;
               }
             }
+            // After the command list: the last held message, and with none the turn.
+            if (escape && !shiftKey && !ctrlKey && !metaKey && !altKey && (recoverable !== undefined || canStop)) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (recoverable !== undefined) void recover();
+              else void stop(turn!);
+              return;
+            }
             if (!sendsOnEnter({ key, shiftKey, ctrlKey, metaKey, altKey, keyCode, isComposing }, touch)) return;
             // Never a new line, also while Send is off.
             event.preventDefault();
             // Cancel, so a second Enter never erases the draft in Terminal.
             if (conflict !== undefined) card.current?.querySelector<HTMLButtonElement>("[data-cancel]")?.focus();
-            else if (!sendOff) void send(outgoing, files);
+            else submit();
           }}
           className="max-h-[160px] min-h-[34px] min-w-[180px] flex-1 resize-none bg-transparent px-[4px] py-[7px] text-[13px] text-txt-primary focus-visible:outline-none! [field-sizing:content] placeholder:text-txt-dim max-md:basis-full pointer-coarse:text-[16px]"
         />
@@ -575,7 +640,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             <IconButton
               label="Stop"
               className={round}
-              disabled={!live || wait !== undefined || turn === undefined || (phase !== undefined && phase !== "failed")}
+              disabled={!canStop}
               onClick={(event) => void stop(turn!, event.currentTarget)}
             >
               {icon(SQUARE)}
@@ -587,7 +652,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             title="Send"
             className={`${round} min-w-[34px] px-0!`}
             disabled={sendOff || conflict !== undefined}
-            onClick={() => void send(outgoing, files)}
+            onClick={() => submit()}
           >
             {icon(ARROW_UP)}
           </Button>

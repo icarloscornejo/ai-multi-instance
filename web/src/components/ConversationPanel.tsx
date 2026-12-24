@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { CONVERSATION_DISABLED } from "../../../server/src/conversationFlags";
-import { conversationOutbox, useOutbox, type Outgoing } from "../conversationOutbox";
+import { conversationOutbox, hidden, useOutbox, type Outgoing } from "../conversationOutbox";
 import { conversationStore, sensitiveActionsAllowed, useConversation, type ConversationState } from "../conversationStore";
-import { canCompose, clockTime, conversationView, type ConversationNotice } from "../conversationView";
+import { canCompose, clockTime, conversationView, heldRows, type ConversationNotice } from "../conversationView";
 import { ConversationComposer, SendRefusal, type Refusal } from "./ConversationComposer";
 import { CLOSED_TITLE, ClosedRequest, ConversationRequest, usePendingRequest } from "./ConversationRequest";
 import { useThreadScroll } from "../hooks/useThreadScroll";
@@ -13,10 +13,62 @@ import { Button } from "./primitives";
 const AGENTS: Record<ConversationIdentity["provider"], string> = { claude: "Claude", codex: "Codex", cursor: "Cursor", custom: "Agent" };
 
 const DELIVERY: Record<Outgoing["phase"], string> = {
+  waiting: "Sending…",
   sending: "Sending…",
+  queued: "Queued",
   sent: "Sent, not yet in the transcript",
   uncertain: "Not confirmed. MI will not send it again: check the terminal.",
+  failed: "Failed",
 };
+
+// A message not in the transcript yet, drawn like the person's own so it does not jump when it is.
+function LocalRow({ conversationKey, message }: { conversationKey: string; message: Outgoing }): ReactNode {
+  const { actionId, phase, detail, files } = message;
+  const [problem, setProblem] = useState<string>();
+  const failed: boolean = phase === "failed";
+  return (
+    <article aria-label="You" className="min-w-0 border-l-[3px] border-line2 py-[2px] pl-[16px] pr-[14px] text-[15px] leading-[1.55] text-txt-primary">
+      <p className="text-[13px] font-[650] text-txt-secondary">You</p>
+      {failed && <p className="text-[13px] text-diff-removed">{`Failed: ${detail ?? "it was not typed."}`}</p>}
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {message.text || `${files.length} image${files.length === 1 ? "" : "s"}`}
+      </p>
+      {failed ? (
+        <div className="mt-[6px] flex flex-wrap items-center gap-[8px] text-[13px]">
+          <Button
+            onClick={(event) => {
+              keepFocus(event.currentTarget, "log");
+              conversationOutbox.retry(conversationKey, actionId);
+            }}
+          >
+            Retry
+          </Button>
+          <Button
+            onClick={(event) => {
+              const panel: HTMLElement | null = event.currentTarget.closest<HTMLElement>('[role="tabpanel"]');
+              const why: string | undefined = conversationOutbox.takeBack(conversationKey, actionId, conversationKey);
+              setProblem(why);
+              if (why === undefined) panel?.querySelectorAll<HTMLElement>('[aria-label="Message"]')[0]?.focus();
+            }}
+          >
+            Edit
+          </Button>
+          <Button
+            onClick={(event) => {
+              keepFocus(event.currentTarget, "log");
+              conversationOutbox.remove(conversationKey, actionId);
+            }}
+          >
+            Delete
+          </Button>
+          {problem !== undefined && <span role="status">{problem}</span>}
+        </div>
+      ) : (
+        <p className={`text-[12px] ${phase === "uncertain" ? "text-status-warn" : "text-txt-secondary"}`}>{DELIVERY[phase]}</p>
+      )}
+    </article>
+  );
+}
 
 // The pressed button goes away: the focus stays on what held it.
 const keepFocus = (button: HTMLElement, role: "log" | "tabpanel"): void =>
@@ -171,7 +223,10 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
   // Only an open card stands for the wait: behind a closed one the notice comes back.
   const request = card?.phase === "pending" || card?.phase === "sent" ? card.request : undefined;
   const closed = card?.phase === "resolved" || card?.phase === "expired" ? { request: card.request, phase: card.phase } : undefined;
-  const view = conversationView(state, clockTime, request === undefined ? wait : undefined, sent.length > 0);
+  // What is above the box, or hidden behind an event that may be it, is not drawn in the thread.
+  const held: Outgoing[] = heldRows(sent, state);
+  const rows: Outgoing[] = sent.filter((each) => !held.includes(each) && !hidden(each));
+  const view = conversationView(state, clockTime, request === undefined ? wait : undefined, rows.length > 0);
   const { thread } = view;
   // The card says it better than the wait or read-only notice. One about the connection stays.
   const notice = request === undefined || state.stale || view.notice?.retry ? view.notice : undefined;
@@ -210,19 +265,8 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
             <ArrivalContext.Provider value={arrival}>
               <Thread events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} status={state.status} />
             </ArrivalContext.Provider>
-            {sent.map((message) => (
-              <article
-                key={message.actionId}
-                aria-label="You"
-                className="max-w-[85%] self-end rounded-lg border border-dashed border-line2 bg-panel3 px-[14px] py-[8px] text-[15px] leading-[1.55] text-txt-primary"
-              >
-                <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {message.text || `${message.images} image${message.images === 1 ? "" : "s"}`}
-                </p>
-                <p className={`text-[12px] ${message.phase === "uncertain" ? "text-status-warn" : "text-txt-secondary"}`}>
-                  {DELIVERY[message.phase]}
-                </p>
-              </article>
+            {rows.map((message) => (
+              <LocalRow key={message.actionId} conversationKey={conversationKey} message={message} />
             ))}
           </div>
         </div>

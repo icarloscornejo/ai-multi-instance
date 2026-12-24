@@ -69,12 +69,22 @@ export const api = {
   getConversationPage: (instanceId: string, before: string, signal: AbortSignal): Promise<unknown> =>
     requestJson(`/api/instances/${instanceId}/conversation?before=${encodeURIComponent(before)}`, { signal }),
 
-  // The receipt, unchecked like the page: sendResult reads it.
+  // The receipt, unchecked like the page: the outbox reads it. `queue`: MI may hold it.
   sendConversationMessage: (
     instanceId: string,
-    message: { actionId: string; conversationKey: string; text: string; images?: string[]; replaceDraft?: string },
+    message: { actionId: string; conversationKey: string; text: string; images?: string[]; replaceDraft?: string; queue?: boolean },
+    signal?: AbortSignal,
   ): Promise<unknown> =>
-    requestJson(`/api/instances/${instanceId}/conversation/send`, { method: "POST", body: JSON.stringify(message) }),
+    requestJson(`/api/instances/${instanceId}/conversation/send`, { method: "POST", body: JSON.stringify(message), signal }),
+  withdrawConversationMessage: (
+    instanceId: string,
+    message: { actionId: string; conversationKey: string },
+    signal?: AbortSignal,
+  ): Promise<unknown> =>
+    requestJson(`/api/instances/${instanceId}/conversation/withdraw`, { method: "POST", body: JSON.stringify(message), signal }),
+  // 404 for an id MI does not know.
+  getConversationReceipt: (instanceId: string, actionId: string, signal?: AbortSignal): Promise<unknown> =>
+    requestJson(`/api/instances/${instanceId}/conversation/receipts/${actionId}`, { signal }),
   stopConversationTurn: (instanceId: string, turn: { actionId: string; conversationKey: string; turnStartedAt: string }): Promise<unknown> =>
     requestJson(`/api/instances/${instanceId}/conversation/stop`, { method: "POST", body: JSON.stringify(turn) }),
 
@@ -110,8 +120,8 @@ export const api = {
 
   // Raw bytes with the image's own content type (not JSON): requestJson's default header is
   // replaced because options.headers wins over it
-  uploadPastedImage: (image: Blob): Promise<{ path: string }> =>
-    requestJson("/api/pasted-images", { method: "POST", headers: { "Content-Type": image.type }, body: image }),
+  uploadPastedImage: (image: Blob, signal?: AbortSignal): Promise<{ path: string }> =>
+    requestJson("/api/pasted-images", { method: "POST", headers: { "Content-Type": image.type }, body: image, signal }),
 
   getInstanceGit: (instanceId: string): Promise<{ cwd: string; branch?: string }> =>
     requestJson(`/api/instances/${instanceId}/git`),

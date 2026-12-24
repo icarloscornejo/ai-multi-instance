@@ -164,7 +164,6 @@ export function ConversationRequest(props: RequestProps): ReactNode {
     if (parsed.ok && parsed.value.state === "dispatched") return onResult("dispatched");
     const code: string = (parsed.ok && parsed.value.error?.code) || "";
     onResult(CLOSED_CODES.includes(code) ? "closed" : "failed", {
-      sent: false,
       // Only the server can say nothing was done.
       refused: parsed.ok && parsed.value.state === "failed",
       title: parsed.ok ? "Not answered" : "The answer may not have arrived",

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - MI-123: Conversation commands. "/" lists the commands the session really has (built-ins, profile, project and plugins). Those that open no dialog, /clear, /compact and /context among them, run from the box and show their result in the thread; after /clear the tab follows the new conversation. The rest say to use the Terminal before sending.
+- MI-122: Conversation messages can be written while the agent works or the connection is down. They wait above the box as Queued or Waiting for connection and go in order; Recover or Esc takes the last one back. One that failed says why on itself, with Retry, Edit and Delete. A message with a lost answer is never sent again on its own.
 
 - MI-120: Conversation says what is going on. Working with the time since the turn started, a skeleton only when loading takes longer than 300 ms, a welcome on an empty conversation, Reconnecting with the thread still readable, and Interrupted with Continue once a Stop is confirmed. Open Terminal shows once at most.
 

@@ -5,13 +5,14 @@ import {
   canCompose,
   conversationView,
   planCount,
+  heldRows,
   sendBlocked,
-  sendResult,
   sendsOnEnter,
   stopResult,
   turnRunning,
   type ConversationView,
 } from "./conversationView";
+import type { Outgoing } from "./conversationOutbox";
 import { eachRow } from "../../test-support/eachRow";
 
 const capabilities = (over: Partial<ConversationCapabilities> = {}): ConversationCapabilities => ({
@@ -150,17 +151,38 @@ describe("sending", () => {
   });
 
   it("is off while <row> (every row)", () => eachRow([
-    ["the content is stale", { stale: true }, undefined],
-    ["the socket is down", { connection: "reconnecting" }, undefined],
-    ["a turn is running", { status: "running" }, undefined],
     ["the state is not known", { status: "unknown" }, undefined],
     ["a request may be waiting", {}, "possible"],
   ] as const, (_name, over, wait) => {
     expect(sendBlocked({ ...loaded, ...over }, wait)).toEqual(expect.any(String));
   }));
 
-  it("is on with an idle agent, no wait and live content", () => {
-    expect(sendBlocked(loaded, undefined)).toBeUndefined();
+  it("is on while <row>, the message waits or is queued (every row)", () => eachRow([
+    ["the agent is idle", {}],
+    ["a turn is running", { status: "running" }],
+    ["the content is stale", { stale: true, status: "unknown" }],
+    ["the socket is down", { connection: "reconnecting", status: "unknown" }],
+  ] as const, (_name, over) => {
+    expect(sendBlocked({ ...loaded, ...over }, undefined)).toBeUndefined();
+  }));
+
+  const row = (phase: Outgoing["phase"], extra: Partial<Outgoing> = {}): Outgoing => ({
+    actionId: phase,
+    instanceId: "a",
+    text: phase,
+    files: [],
+    phase,
+    ...extra,
+  });
+
+  it("holds above the box what has not been typed, only when it would wait", () => {
+    const plain: Outgoing[] = [row("sending"), row("sent")];
+    expect(heldRows(plain, loaded)).toEqual([]);
+    expect(heldRows(plain, { ...loaded, status: "running" }).map((each) => each.phase)).toEqual(["sending"]);
+    expect(heldRows(plain, { ...loaded, stale: true }).map((each) => each.phase)).toEqual(["sending"]);
+    const queued: Outgoing[] = [row("queued"), row("queued", { actionId: "hidden", eventId: "e" }), row("waiting"), row("failed")];
+    expect(heldRows(queued, loaded).map((each) => each.actionId)).toEqual(["queued", "waiting"]);
+    expect(heldRows([row("waiting", { detail: "busy" })], loaded)).toHaveLength(1);
   });
 
   const receipt = (state: string, error?: object): object => ({
@@ -171,40 +193,15 @@ describe("sending", () => {
     ...(error && { error }),
   });
 
-  it("says refused only when the server says nothing was typed", () => {
-    expect(sendResult(receipt("dispatched"))).toEqual({ sent: true });
-    expect(sendResult(receipt("failed", { code: "busy", message: "The agent is busy.", retryable: true }))).toEqual({
-      sent: false,
-      refused: true,
-      title: "Not sent",
-      detail: "The agent is busy.",
-    });
-  });
-
-  // Never "not sent" unless the server said so: sending again would type it twice.
-  it("says to check the terminal after <row> (every row)", () => eachRow([
-    ["an uncertain receipt", receipt("uncertain", { code: "paste-failed", message: "Check.", retryable: false })],
-    ["no answer at all", undefined],
-    ["an answer that is not a receipt", { error: "Payload too large" }],
-  ], (_name, answer) => {
-    expect(sendResult(answer)).toMatchObject({ sent: false, title: "It may have been sent" });
-  }));
-
-  it("keeps the revision of a Terminal draft that stopped a send", () => {
-    const error = { code: "terminal-draft", message: "There is a draft.", retryable: true };
-    expect(sendResult({ ...receipt("failed", error), draft: { revision: "r1" } })).toMatchObject({ draft: "r1" });
-  });
-
   it("calls a stop confirmed only when the server says so", () => {
     expect(stopResult(receipt("confirmed"))).toBeUndefined();
     expect(stopResult(receipt("failed", { code: "stop-not-running", message: "Nothing was running.", retryable: true }))).toEqual({
-      sent: false,
       refused: true,
       title: "Not stopped",
       detail: "Nothing was running.",
     });
     for (const answer of [receipt("uncertain"), receipt("dispatched"), undefined]) {
-      expect(stopResult(answer)).toEqual({ sent: false, refused: false, title: "MI could not confirm the stop", detail: "Check the terminal." });
+      expect(stopResult(answer)).toEqual({ refused: false,title: "MI could not confirm the stop", detail: "Check the terminal." });
     }
   });
 });

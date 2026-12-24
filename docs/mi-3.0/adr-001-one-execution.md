@@ -77,6 +77,11 @@ about is now seen. The web sends at once and shows a card only on `terminal-draf
 revision or cancel. Continue, offered after a confirmed Stop, is confirmed by its own press: a draft
 in the box refuses it like any send.
 
+The web sends with `queue`, one message at a time per conversation, also with no view on screen. While
+the connection is down it keeps the messages in the browser (gone on a reload) and sends them in order
+when the same conversation is back, never into another one. A `terminal-active` or `not-ready`
+refusal, which comes before anything is reserved, is tried again with the same id.
+
 A command that opens no dialog runs from the box, with arguments on its own line, after the same checks
 as a message. Which ones, and by which signal: [commands](../adr/MI-123-conversation-commands.md).
 
@@ -128,7 +133,8 @@ As built (MI-90, `server/src/conversationReceipts.ts` and `conversationSend.ts`)
   forget an id inside its window.
 - **Exactly-once does not survive a restart of MI.** The server forgets every id and receipt: an old
   id sent again is a new send, with every check. The web never resends one, and a client that got no
-  answer shows that the message may have been sent.
+  answer asks for its receipt before sending anything else; on a 404 it shows that the message may
+  have been sent.
 - Prompts are never joined by MI itself: every path that pastes a prompt holds the session lock and
   stands back while a restart owns the pane, a web send that follows a paste is refused until the agent reports idle after it (or 30 s), and the two
   unattended paths (child messages, PR events) type nothing while a text MI pasted without Enter is

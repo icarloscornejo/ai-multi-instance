@@ -308,16 +308,16 @@ describe("Stop", () => {
     expect(panel.text()).not.toContain(WARNING);
   });
 
-  it("leaves a send warning raised after it", async () => {
+  it("leaves a message that failed after it", async () => {
     const panel = await running("send-warning");
     await panel.press("Stop");
     await stops[0].answer(receipt("uncertain"));
     await statusEvent("send-warning", 2, "idle");
     await panel.type("hello");
     await panel.press("Send");
-    await sends[0].answer(receipt("failed", "busy"));
+    await sends[0].answer(receipt("failed", "internal"));
     await panel.update({ turn: NEXT_TURN });
-    expect(panel.text()).toContain("Not sent");
+    expect(panel.text()).toContain("Failed: Error internal");
   });
 
   it("stays off after an unconfirmed stop through an approval of the same turn", async () => {
@@ -552,14 +552,13 @@ describe("Open Terminal, once at most", () => {
     expect(count(await running("o-wait", { wait: "pending" }))).toBe(1);
   });
 
-  it("is there once after a refused send, also with a wait", async () => {
+  it("is not added by a failed message, which has its own buttons", async () => {
     const panel = await running("o-send", { turn: undefined }, { status: "idle" });
     await panel.type("hello");
     await panel.press("Send");
-    // Sent at once: nothing to open while it is on its way.
     expect(count(panel)).toBe(0);
-    await sends[0].answer(receipt("failed", "busy"));
-    expect(count(panel)).toBe(1);
+    await sends[0].answer(receipt("failed", "internal"));
+    expect(count(panel)).toBe(0);
     await panel.update({ wait: "pending" });
     expect(count(panel)).toBe(1);
   });
@@ -820,5 +819,95 @@ describe("the reading position", () => {
       await change("p-batch", seq, seq % 2 ? said2("p-batch", seq, "Line") : called("p-batch", seq, `n${seq}`));
     expect(animations).toHaveLength(0);
     expect(latest(panel)).toBe(1);
+  });
+});
+
+const statusOf = (state: string, call: Call, code?: string): object => ({ ...receipt(state, code), actionId: call.body.actionId });
+
+async function write(panel: Awaited<ReturnType<typeof mount>>, text: string): Promise<void> {
+  await panel.type(text);
+  await panel.press("Send");
+}
+
+async function escape(panel: Awaited<ReturnType<typeof mount>>, over: object = {}): Promise<void> {
+  const node: FakeElement = panel.all().find((each) => each.tagName === "TEXTAREA")!;
+  const key: string = Object.keys(node).find((each) => each.startsWith("__reactProps$"))!;
+  const { onKeyDown } = (node as unknown as Record<string, { onKeyDown(event: unknown): void }>)[key];
+  const press = { key: "Escape", keyCode: 27, repeat: false, nativeEvent: {}, preventDefault: () => {}, stopPropagation: () => {} };
+  await act(async () => onKeyDown({ ...press, ...over }));
+  await flush();
+}
+
+describe("held messages", () => {
+  const queued = async (id: string) => {
+    const panel = await running(id);
+    await write(panel, "first one");
+    await sends[0].answer(receipt("queued"));
+    await write(panel, "second one");
+    await sends[1].answer(receipt("queued"));
+    return panel;
+  };
+
+  it("lists several in order as Queued, with Recover on the last only", async () => {
+    const panel = await queued("held");
+    expect(panel.text()).toMatch(/Queued.*first one.*Queued.*second one/);
+    expect(panel.named("Recover")).toHaveLength(1);
+  });
+
+  it("Esc gives back one per press, ignores a held key, then stops the turn", async () => {
+    const panel = await queued("esc");
+    await escape(panel, { repeat: true });
+    expect(sends).toHaveLength(2);
+    await escape(panel);
+    // Its withdraw is on its way: neither another one nor a stop.
+    await escape(panel);
+    expect(sends.slice(2).map((each) => each.body.actionId)).toEqual([sends[1].body.actionId]);
+    await sends[2].answer(receipt("withdrawn"));
+    expect(panel.draft()).toBe("second one");
+    await escape(panel);
+    await sends[3].answer(receipt("withdrawn"));
+    expect(panel.draft()).toBe("first one\nsecond one");
+    expect(stops).toHaveLength(0);
+    await escape(panel);
+    expect(stops).toHaveLength(1);
+  });
+
+  it("Stop works with messages held, and they end up failed on themselves", async () => {
+    const panel = await queued("stopped");
+    await panel.press("Stop");
+    expect(stops).toHaveLength(1);
+    for (const call of sends.slice(0, 2)) await send("stopped", statusOf("failed", call, "turn-stopped"));
+    await stops[0].answer(receipt("confirmed"));
+    expect(panel.named("Retry")).toHaveLength(2);
+    await panel.press("Retry", 2);
+    expect(sends).toHaveLength(3);
+    await panel.press("Edit");
+    expect(panel.draft()).toBe("second one");
+  });
+
+  it("keeps each state over a change of session and back", async () => {
+    const panel = await queued("kept-a");
+    await write(panel, "third one");
+    await sends[2].answer(receipt("uncertain"));
+    await panel.update({ instanceId: "kept-b" });
+    await snapshot("kept-b");
+    expect(panel.text()).not.toContain("first one");
+    await panel.update({ instanceId: "kept-a" });
+    await snapshot("kept-a");
+    expect(panel.text()).toMatch(/Queued.*first one.*Queued.*second one/);
+    expect(panel.text()).toContain("Not confirmed");
+    expect(panel.named("Retry")).toHaveLength(0);
+  });
+
+  it("replaces the row with its event in one paint", async () => {
+    const panel = await queued("paint");
+    await change("paint", 2, said("paint", "u9", 30, "first one"));
+    expect(panel.text().split("first one")).toHaveLength(2);
+  });
+
+  it("has no box and no held list where MI cannot type", async () => {
+    const panel = await running("no-send", {}, { capabilities: capabilities({ send: { support: "unavailable", reason: "why" } }) });
+    expect(panel.named("Send")).toHaveLength(0);
+    expect(panel.named("Recover")).toHaveLength(0);
   });
 });

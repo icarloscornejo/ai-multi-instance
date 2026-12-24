@@ -176,10 +176,23 @@ describe("snapshot and deltas", () => {
   });
 
   it("hands a receipt to the outbox", () => {
+    // Another instance than the store's: nothing is posted, so no request leaves the test.
     const { socket } = opened();
-    conversationOutbox.add("k-a", { actionId: "action-store-1", text: "go" });
+    stubBrowser();
+    void conversationOutbox.send("z", "k-z", { actionId: "action-store-1", text: "go", files: [] });
     socket().send({ schemaVersion: 1, type: "receipt", actionId: "action-store-1", state: "confirmed", eventId: "e9" });
-    expect(conversationOutbox.get("k-a").sent).toEqual([]);
+    expect(conversationOutbox.get("k-z").sent).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("tells the outbox the live conversation, and nothing while it is not live", () => {
+    const connection = vi.spyOn(conversationOutbox, "connection");
+    const { socket, unsubscribe } = opened();
+    expect(connection).toHaveBeenLastCalledWith("a", { conversationKey: "k-a", events: expect.any(Array) });
+    socket().drop();
+    expect(connection).toHaveBeenLastCalledWith("a", undefined);
+    unsubscribe();
+    connection.mockRestore();
   });
 
   it("holds an error message and ignores unreadable frames", () => {
@@ -585,8 +598,45 @@ describe("waking up", () => {
     expect(woke).toHaveBeenCalledTimes(1);
     network.dispatchEvent(new Event("online"));
     expect(woke).toHaveBeenCalledTimes(2);
+    network.dispatchEvent(new Event("offline"));
+    expect(woke).toHaveBeenCalledTimes(3);
     stop();
     network.dispatchEvent(new Event("online"));
-    expect(woke).toHaveBeenCalledTimes(2);
+    expect(woke).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("kept while a message waits", () => {
+  it("opens a socket with no panel, closes it once delivered, and reopens a closed store for a new one", async () => {
+    const sockets: FakeSocket[] = stubBrowser();
+    void conversationOutbox.send("kept", "k-kept", { actionId: "action-kept-1", text: "go", files: [] });
+    expect(sockets.map((socket) => socket.path)).toEqual(["ws://mi.test/ws/conversation/kept"]);
+    sockets[0].drop(4008);
+    const store: ConversationStore = conversationStore("kept");
+    expect(store.getState().connection).toBe("closed");
+    // Opening the view is no longer the first subscriber, and still reconnects.
+    const unsubscribe = store.subscribe(() => {});
+    expect(sockets).toHaveLength(2);
+    sockets[1].send({ schemaVersion: 1, type: "receipt", actionId: "action-kept-1", state: "confirmed", eventId: "e1" });
+    expect(sockets[1].closed).toBe(false);
+    unsubscribe();
+    expect(sockets[1].closed).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});
+
+function stubBrowser(): FakeSocket[] {
+  const sockets: FakeSocket[] = [];
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { location: { protocol: "http:", host: "mi.test" } }));
+  vi.stubGlobal(
+    "WebSocket",
+    class extends FakeSocket {
+      constructor(path: string) {
+        super(path);
+        sockets.push(this);
+      }
+    },
+  );
+  return sockets;
+}
