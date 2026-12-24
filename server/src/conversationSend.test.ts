@@ -67,6 +67,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}) {
     clearInput: async () => true,
     commands: async () => [...(SLASH_COMMANDS.claude ?? []), { name: "/team:ship", description: "", runs: "composer" }],
     commandEnded: async () => false,
+    resumable: async () => true,
+    readScreen: async () => "",
     ...changes,
   };
   return { sender: createConversationSender(deps), paste: (changes.paste as typeof paste | undefined) ?? paste };
@@ -417,7 +419,7 @@ describe("commands", () => {
   }));
 
   it("types nothing and holds nothing for <row> (every row)", async () => await eachRowAsync([
-    ["/config", "terminal-command"],
+    ["/config", "opens-list"],
     ["/cont", "terminal-command"],
     ["!ls", "shell-line"],
     ["/exit", "closes-agent"],
@@ -488,5 +490,111 @@ describe("commands", () => {
     await sender.stop(INSTANCE, { actionId: "stop-000001", conversationKey: "key-1", turnStartedAt: "2026-12-14T09:58:00.000Z" });
     expect(outcome(await sender.send(INSTANCE, request({ text: "/context" })))).toEqual(["failed", "not-ready"]);
     expect(paste).not.toHaveBeenCalled();
+  });
+});
+
+describe("choices of a panel", () => {
+  const TARGET = "22222222-2222-4222-8222-222222222222";
+  const QUESTION = [
+    "▔".repeat(60),
+    "  Resume this conversation?",
+    "  ❯ 1. Resume",
+    "    2. Start a new conversation",
+    "",
+    "  Enter to confirm · Esc to cancel",
+  ].join("\n");
+  const OTHER_MENU = QUESTION.replace("Start a new conversation", "Something else");
+  const line = `/resume ${TARGET}`;
+
+  // What the pane shows after Enter: moved to the chosen session, a menu, or the box again.
+  function world(changes: Partial<ConversationSenderDeps> = {}) {
+    const state = { moved: false, screen: "", keys: [] as string[], typed: null as number | null, pasted: undefined as number | undefined };
+    const receipts = createReceiptStore(() => NOW);
+    const paste = vi.fn<ConversationSenderDeps["paste"]>(async () => {
+      state.pasted = NOW;
+      after.run();
+      return { submitted: true };
+    });
+    const after = { run: () => {} };
+    const context = setup({
+      claudeVersion: async () => "2.1.357",
+      resolve: async () => resolved(state.moved ? { conversationKey: "key-2", sessionId: TARGET } : {}),
+      readStateFile: async () => stateFile(state.moved ? { sessionId: TARGET } : {}),
+      readScreen: async () => state.screen,
+      pressKey: async (_pane, key) => {
+        state.keys.push(key);
+        state.screen = "";
+      },
+      lastClientInput: async () => state.typed,
+      lastPasteAt: () => state.pasted,
+      paste,
+      receipts,
+      ...changes,
+    });
+    return { ...context, state, receipts, after };
+  }
+
+  it("is confirmed only once the pane runs the chosen session, and the opened one takes a message at once", async () => {
+    const context = world();
+    context.after.run = () => void (context.state.moved = true);
+    expect(outcome(await context.sender.send(INSTANCE, request({ text: line })))).toEqual(["confirmed", undefined]);
+    expect(outcome(await context.sender.send(INSTANCE, request()))).toEqual(["failed", "identity-changed"]);
+    context.after.run = () => {};
+    expect((await context.sender.send(INSTANCE, request({ conversationKey: "key-2" }))).state).toBe("dispatched");
+  });
+
+  it("presses one Escape on the recognized question, then the box is free at once", async () => {
+    const context = world();
+    context.after.run = () => void (context.state.screen = QUESTION);
+    expect(outcome(await context.sender.send(INSTANCE, request({ text: line })))).toEqual(["failed", "resume-asked"]);
+    expect(context.state.keys).toEqual(["Escape"]);
+    context.after.run = () => {};
+    expect((await context.sender.send(INSTANCE, request())).state).toBe("dispatched");
+  });
+
+  it.each([
+    ["another menu is there", OTHER_MENU, null],
+    ["a terminal client typed since the paste", QUESTION, NOW / 1000],
+  ])("presses no key when %s, and says it does not know", async (_name, screen, typed) => {
+    const context = world();
+    context.after.run = () => void Object.assign(context.state, { screen, typed });
+    expect(outcome(await context.sender.send(INSTANCE, request({ text: line })))).toEqual(["uncertain", "resume-unconfirmed"]);
+    expect(context.state.keys).toEqual([]);
+  });
+
+  it("says Claude refused when the box is back with an output, even if the transcript shows the line", async () => {
+    let receipts: ReturnType<typeof createReceiptStore>;
+    const context = world({
+      commandEnded: async () => true,
+      sleep: async () =>
+        receipts.observe([
+          { conversationKey: "key-1", eventId: "u1:0", timestamp: new Date(NOW + 1000).toISOString(), source: "transcript", kind: "message", role: "user", phase: "final", text: line } as never,
+        ]),
+    });
+    receipts = context.receipts;
+    expect(outcome(await context.sender.send(INSTANCE, request({ text: line })))).toEqual(["failed", "resume-refused"]);
+    expect(context.state.keys).toEqual([]);
+  });
+
+  it("ends as not confirmed when a look fails, never as a failed paste", async () => {
+    const context = world({ readScreen: async () => Promise.reject(new Error("tmux")) });
+    expect(outcome(await context.sender.send(INSTANCE, request({ text: line })))).toEqual(["uncertain", "resume-unconfirmed"]);
+  });
+
+  it("types nothing for a conversation that cannot be resumed, and never queues a choice", async () => {
+    const refused = world({ resumable: async () => false });
+    expect(outcome(await refused.sender.send(INSTANCE, request({ text: line })))).toEqual(["failed", "resume-unavailable"]);
+    expect(refused.paste).not.toHaveBeenCalled();
+    for (const text of [line, "/config model=opus"]) {
+      const { sender, paste } = world({ agentState: async () => ({ state: "working" }) as AgentStateEntry });
+      expect(outcome(await sender.send(INSTANCE, request({ text, queue: true })))).toEqual(["failed", "busy"]);
+      expect(paste).not.toHaveBeenCalled();
+    }
+  });
+
+  it("types a model choice as it is", async () => {
+    const { sender, paste } = world();
+    expect((await sender.send(INSTANCE, request({ text: "/config model=opus" }))).state).toBe("dispatched");
+    expect(paste.mock.calls[0][1]).toBe("/config model=opus");
   });
 });

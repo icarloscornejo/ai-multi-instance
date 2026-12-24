@@ -3,7 +3,7 @@
 // box, and Recover or Esc takes the last one back. Stop is one press: Interrupted only once the agent
 // says so, and then Continue sends a new turn with its own press. Images are picked, pasted or
 // dropped and stay here until the send; "/" lists the commands, and picking one only completes it.
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   COMMAND_REFUSALS,
   commandRefusal,
@@ -20,6 +20,7 @@ import { conversationStore, sensitiveActionsAllowed, type ConversationState } fr
 import { heldRows, planCount, sendBlocked, sendsOnEnter, stopResult, turnRunning, type Refusal } from "../conversationView";
 import { useMediaQuery } from "../hooks/useIsMobile";
 import type { ConversationEvent, WaitEvidence } from "../types";
+import { ConversationCommand } from "./ConversationCommand";
 import { Button, IconButton } from "./primitives";
 
 const CONTINUE_TEXT = "Continue from where you were interrupted, with the same context.";
@@ -240,14 +241,23 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
   const outgoing: string = normalizeCommand(text);
   const name: string | undefined = parseCommand(outgoing)?.name;
   const commandWithImages: boolean = canCommand && files.length > 0 && name !== undefined;
+  // One of the four alone opens its panel instead of being sent.
+  const opens: string | undefined = canCommand && commands.some((each) => each.name === outgoing && each.runs === "panel") ? outgoing : undefined;
+  const [panelName, setPanelName] = useState<string>();
   // Said before sending. A name this list does not have yet is the server's to refuse.
-  const code: CommandRefusal | undefined = canCommand ? commandRefusal(outgoing, commands) : undefined;
+  const code: CommandRefusal | undefined = canCommand && opens === undefined ? commandRefusal(outgoing, commands) : undefined;
   const refusedCommand: CommandRefusal | undefined =
     code === "terminal-command" && !commands.some((each) => each.name === name) ? undefined : code;
   // A refused send gives its images back, on top of any added meanwhile.
   const tooMany: boolean = files.length > MAX_IMAGES;
   const nothing: boolean = text.trim() === "" && files.length === 0;
-  const sendOff: boolean = blocked !== undefined || nothing || commandWithImages || tooMany || refusedCommand !== undefined;
+  // A panel types nothing, so it opens whatever the agent is doing and leaves the images attached.
+  const sendOff: boolean =
+    opens === undefined && (blocked !== undefined || nothing || commandWithImages || tooMany || refusedCommand !== undefined);
+  const closePanel = useCallback((): void => {
+    setPanelName(undefined);
+    box.current?.focus();
+  }, []);
   const matches: SlashCommand[] =
     dismissed === text ? [] : slashMatches(text, commands, Math.min(caret ?? text.length, text.length));
   const highlighted: number = Math.min(active, matches.length - 1);
@@ -350,6 +360,11 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
   const submit = (replaceDraft?: string): void => {
     const { draft, files: attached } = conversationOutbox.get(conversationKey);
     const message: string = normalizeCommand(draft);
+    if (opens !== undefined) {
+      setPanelName(opens);
+      conversationOutbox.setDraft(conversationKey, "");
+      return onResult(undefined);
+    }
     if (sendOff || (message.trim() === "" && attached.length === 0)) return;
     void send(message, attached, { replaceDraft });
   };
@@ -401,7 +416,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
         <div className={note}>
           {running && <Working turn={turn} />}
           <span className="min-w-0 flex-[1_1_180px]">{waitingTurn ? "Waiting for the new turn to start." : blocked}</span>
-          {!hideTerminal && live && wait === undefined && !running && !waitingTurn && openTerminal}
+          {!hideTerminal && live && wait === undefined && !running && !waitingTurn && panelName === undefined && openTerminal}
         </div>
       )}
       <div role="status" className={`${note} empty:hidden`}>
@@ -441,7 +456,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
         </div>
       )}
       <div role="status" className={`${note} empty:hidden`}>
-        {commandWithImages
+        {commandWithImages && opens === undefined
           ? "A command takes no images. Remove them to send it."
           : tooMany
             ? `A message can have ${MAX_IMAGES} images at most. Remove some to send it.`
@@ -511,6 +526,18 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             </li>
           ))}
         </ul>
+      )}
+      {panelName !== undefined && (
+        <ConversationCommand
+          key={panelName}
+          instanceId={instanceId}
+          conversationKey={conversationKey}
+          name={panelName}
+          off={blocked !== undefined || unsent || !live}
+          onOpenTerminal={!hideTerminal || panelName === "/permissions" || panelName === "/config" ? () => onOpenTerminal(true) : undefined}
+          onResult={onResult}
+          onClose={closePanel}
+        />
       )}
       {matches.length > 0 && (
         <ul id={listId} role="listbox" aria-label="Commands" className={`${popup} max-h-[220px] overflow-auto p-[5px]`}>

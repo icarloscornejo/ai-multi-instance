@@ -41,7 +41,8 @@ describe("ConversationComposer", () => {
   });
 
   it.each([
-    ["/config", "Run it in the Terminal view."],
+    ["/cost", "Run it in the Terminal view."],
+    ["/config", undefined],
     ["!ls", "run in the shell"],
     ["/exit", "closes the agent"],
     ["/compact", undefined],

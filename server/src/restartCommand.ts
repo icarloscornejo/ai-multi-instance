@@ -219,6 +219,30 @@ export function claudeScreen(paneText: string): "dialog" | "input" | "unknown" {
   return window !== null && isInputBox(window) ? "input" : "unknown";
 }
 
+// The option sets Claude asks before resuming a long, old conversation (docs and binary of 2.1.357).
+const RESUME_QUESTIONS: readonly (readonly string[])[] = [
+  ["Resume", "Start a new conversation"],
+  ["Resume from summary (instant, recommended)", "Resume full session as-is", "Don't ask again"],
+];
+
+// Only that question, all in one panel of the visible screen: what is above its ▔ rule is conversation.
+export function isResumeQuestion(visibleScreen: string): boolean {
+  const lines: string[] = stripAnsi(visibleScreen).split("\n");
+  const rule: number = lines.findLastIndex((line) => /^\s*▔+\s*$/.test(line));
+  if (rule < 0) return false;
+  const block: string[] = lines.slice(rule + 1).filter((line) => line.trim() !== "");
+  if (!/esc to cancel/i.test(block.at(-1) ?? "")) return false;
+  const rows = block.flatMap((line) => {
+    const found: RegExpExecArray | null = /^\s*(❯?)\s*(\d+)\.\s+(.*?)\s*$/.exec(line);
+    return found ? [{ marked: found[1] === "❯", number: Number(found[2]), label: found[3] }] : [];
+  });
+  return (
+    rows.filter((row) => row.marked).length === 1 &&
+    rows.every((row, index) => row.number === index + 1) &&
+    RESUME_QUESTIONS.some((known) => known.length === rows.length && known.every((label, index) => rows[index].label === label))
+  );
+}
+
 export function isPromptEmpty(paneText: string): boolean {
   const window = screenWindow(paneText);
   if (!window) return false;

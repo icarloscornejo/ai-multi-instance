@@ -195,3 +195,13 @@ describe("a /clear", () => {
     expect(store.list("inst")[0].state).toBe(state);
   });
 });
+
+describe("a resume", () => {
+  it("is settled by its watch only, never by its own line in the transcript", () => {
+    store.start(request("action-1"));
+    store.watched("action-1");
+    store.observe([said()]);
+    expect(states()).toEqual([["action-1", "pending", undefined]]);
+    expect(store.finish("action-1", "failed", "resume-refused").state).toBe("failed");
+  });
+});

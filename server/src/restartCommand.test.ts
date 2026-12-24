@@ -8,6 +8,7 @@ import {
   inputImageCount,
   isAutoModeOn,
   isPromptEmpty,
+  isResumeQuestion,
   looksBusy,
   parseResumeHint,
   sanitizeError,
@@ -533,5 +534,40 @@ describe("buildRestartCommand without a session id", () => {
     expect(command).toBe(
       `AI_MULTI_INSTANCE_ID='abc123' CLAUDE_CONFIG_DIR='/Users/example/.claude-me' ${["/bin/bash", "/Users/example/bin/claude-me", "-n", "Auto-MI"].map(quoteForShell).join(" ")}`
     );
+  });
+});
+
+// Menus written for this test, laid out as a Claude panel: a ▔ rule, the question, the options, the footer.
+const menu = (options: string[], above: string[] = [], footer: string = "Enter to confirm · Esc to cancel"): string =>
+  [
+    "❯ earlier message",
+    ...above,
+    "▔".repeat(60),
+    "  Resume this conversation?",
+    "",
+    ...options.map((label, index) => `  ${index === 0 ? "❯" : " "} ${index + 1}. ${label}`),
+    "",
+    `  ${footer}`,
+  ].join("\n");
+const SUMMARY = ["Resume from summary (instant, recommended)", "Resume full session as-is", "Don't ask again"];
+
+describe("isResumeQuestion", () => {
+  it("recognizes both known option sets", () => {
+    expect(isResumeQuestion(menu(["Resume", "Start a new conversation"]))).toBe(true);
+    expect(isResumeQuestion(menu(SUMMARY))).toBe(true);
+  });
+
+  it.each([
+    ["a model picker", menu(["Opus", "Sonnet"])],
+    ["a permission prompt", menu(["Yes", "No, and tell Claude what to do differently"])],
+    ["the input box", ["─".repeat(42), "❯ ", "─".repeat(42), "  ? for shortcuts"].join("\n")],
+    ["changed wording", menu(["Continue from summary", "Keep the full session", "Never ask"])],
+    ["a reworded question that keeps one Resume option", menu(["Resume", "Open a fresh one"])],
+    ["an extra option", menu([...SUMMARY, "Something else"])],
+    ["another menu under a Resume line of the conversation", menu(["Keep", "Discard"], ["  1. Resume", "  2. Resume from summary"])],
+    ["no rule above it", menu(SUMMARY).replace("▔".repeat(60), "")],
+    ["no cancel footer", menu(SUMMARY, [], "Enter to confirm")],
+  ])("is false for %s", (_name, screen) => {
+    expect(isResumeQuestion(screen)).toBe(false);
   });
 });

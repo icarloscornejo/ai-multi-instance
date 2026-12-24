@@ -84,6 +84,9 @@ refusal, which comes before anything is reserved, is tried again with the same i
 
 A command that opens no dialog runs from the box, with arguments on its own line, after the same checks
 as a message. Which ones, and by which signal: [commands](../adr/MI-123-conversation-commands.md).
+Of the commands that open a dialog, MI types only `/config model=<alias>` and `/resume <session id>`,
+which open none, and after a `/resume` may press one Escape on the question it recognizes; its two
+`failed` answers then come after typing: [MI-124](../adr/MI-124-dialog-commands.md).
 
 Residual races that no check closes: `/clear` or a kill between the check and the keystroke, and
 anyone typing in Terminal or an outside tmux client at the same time. Server locks do not reach them.

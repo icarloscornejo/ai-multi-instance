@@ -46,6 +46,11 @@ const ERRORS = {
   "shell-line": [COMMAND_REFUSALS["shell-line"], false],
   "closes-agent": [COMMAND_REFUSALS["closes-agent"], false],
   "terminal-command": [COMMAND_REFUSALS["terminal-command"], false],
+  "opens-list": [COMMAND_REFUSALS["opens-list"], false],
+  "resume-unavailable": ["That conversation cannot be resumed from here any more.", false],
+  "resume-asked": ["Claude asks how to resume that conversation. MI cancelled; resume it in the Terminal view.", false],
+  "resume-refused": ["Claude did not resume that conversation. Check the Terminal view.", false],
+  "resume-unconfirmed": ["MI could not confirm the conversation was resumed. Check the Terminal view.", false],
 } as const satisfies Record<string, readonly [string, boolean]>;
 
 export type SendError = keyof typeof ERRORS;
@@ -81,6 +86,8 @@ interface Entry {
   receipt: SendReceipt;
   // Set on a /clear: the process it was typed into.
   clears?: string;
+  // A /resume: only the watch that looks at the pane settles it.
+  watched?: true;
 }
 
 const hash = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -168,6 +175,7 @@ export function createReceiptStore(now: () => number = Date.now) {
         const candidates: Entry[] = all.filter(
           (entry) =>
             entry.conversationKey === event.conversationKey &&
+            !entry.watched &&
             matches(entry) &&
             entry.startedAt <= written &&
             (open(entry) || entry.receipt.state === "uncertain")
@@ -185,6 +193,12 @@ export function createReceiptStore(now: () => number = Date.now) {
     clears(actionId: string, generation: string): void {
       const entry: Entry | undefined = entries.get(actionId);
       if (entry) entry.clears = generation;
+    },
+
+    // Claude writes a refused /resume line as the person's too: the transcript proves nothing here.
+    watched(actionId: string): void {
+      const entry: Entry | undefined = entries.get(actionId);
+      if (entry) entry.watched = true;
     },
 
     // The pane runs another conversation now (null: none): what was not confirmed never will be.

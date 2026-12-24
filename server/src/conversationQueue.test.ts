@@ -97,6 +97,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}, tickMs = 0) {
     },
     commands: async () => SLASH_COMMANDS.claude ?? [],
     commandEnded: async () => world.written,
+    resumable: async () => true,
+    readScreen: async () => "",
     ...changes,
   };
   const sender = createConversationSender(deps, tickMs);
@@ -161,6 +163,14 @@ describe("who can queue", () => {
     expect(outcome(context.receiptOf(first.actionId))).toEqual(["failed", "send-disabled"]);
     expect(outcome(context.receiptOf(second.actionId))).toEqual(["failed", "queue-stopped"]);
     expect(context.paste).not.toHaveBeenCalled();
+  });
+});
+
+describe("a dialog command behind a held message", () => {
+  it("is refused, not held: it could never be typed", async () => {
+    const context = setup({ claudeVersion: async () => "2.1.357" });
+    await three(context);
+    expect(outcome(await context.sender.send(INSTANCE, message("/model")))).toEqual(["failed", "opens-list"]);
   });
 });
 

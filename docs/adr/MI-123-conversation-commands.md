@@ -21,8 +21,9 @@ The CLI completes a pasted prefix into another command on Enter (`/clea` ran `/c
 only an exact name it knows the session has. In this order:
 
 1. `!` lines, `exit`, `quit`, `:q`, `:q!`, `:wq`, `:wq!`, `/exit` and `/quit`: refused.
-2. Built-ins: `/clear`, `/compact` and `/context` run; every other one is Terminal only. `/cost` is
-   one of them: it opens a panel and writes nothing.
+2. Built-ins: `/clear`, `/compact` and `/context` run. `/model`, `/resume`, `/permissions` and
+   `/config` open a panel in the tab ([MI-124](MI-124-dialog-commands.md)). Every other one is
+   Terminal only. `/cost` is one of them: it opens a panel and writes nothing.
 3. `/code-review`, `/security-review`, and a name with a command or skill file, not
    `user-invocable: false`, that the process has: its listing names it, or the file is older than the
    process (only while there is no listing, or for `disable-model-invocation: true`).

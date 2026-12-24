@@ -198,6 +198,13 @@ describe("who may send", () => {
     expect((await list({})).status).toBe(401);
   });
 
+  it("guards a command panel the same way", async () => {
+    const panel = (headers: Record<string, string>) => call("/instances/inst/conversation/commands/permissions", { headers });
+    expect((await panel({ authorization: "Bearer anything" })).status).toBe(403);
+    world.auth = true;
+    expect((await panel({})).status).toBe(401);
+  });
+
   it("guards withdraw the same way", async () => {
     const withdraw = (headers: Record<string, string>) =>
       call("/instances/inst/conversation/withdraw", {

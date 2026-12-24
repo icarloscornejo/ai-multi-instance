@@ -181,14 +181,19 @@ const defaultListDeps: ListDeps = {
   version: (identity) => claudeVersionOf(identity),
 };
 
-// Empty for anyone who cannot send a command: Codex, Cursor, sending off or an old CLI.
-export async function listCommands(instance: InstanceRecord, deps: ListDeps = defaultListDeps): Promise<SlashCommand[]> {
+// Undefined for anyone who cannot send a command: Codex, Cursor, sending off or an old CLI.
+export async function commandIdentity(instance: InstanceRecord, deps: ListDeps = defaultListDeps): Promise<LiveIdentity | undefined> {
   const flags: ConversationFlags = await deps.flags();
   const resolution: IdentityResolution = await deps.resolve(instance);
-  if (resolution.status !== "resolved") return [];
+  if (resolution.status !== "resolved") return undefined;
   const { identity } = resolution;
-  if (identity.provider !== "claude" || !canRead(flags, identity.provider) || !canWrite(flags, identity.provider)) return [];
-  return claudeHasExtras(await deps.version(identity)) ? claudeCommands(identity) : [];
+  if (identity.provider !== "claude" || !canRead(flags, identity.provider) || !canWrite(flags, identity.provider)) return undefined;
+  return claudeHasExtras(await deps.version(identity)) ? identity : undefined;
+}
+
+export async function listCommands(instance: InstanceRecord, deps: ListDeps = defaultListDeps): Promise<SlashCommand[]> {
+  const identity: LiveIdentity | undefined = await commandIdentity(instance, deps);
+  return identity ? claudeCommands(identity) : [];
 }
 
 // Whether a local command wrote its output (an empty one too) or was not known, at or after `since`.

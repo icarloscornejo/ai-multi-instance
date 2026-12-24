@@ -13,7 +13,7 @@ import { conversationFlags } from "./conversationFlags";
 import { createReceiptStore } from "./conversationReceipts";
 import { createConversationSender, type ConversationSenderDeps } from "./conversationSend";
 import { SLASH_COMMANDS } from "./slashCommands";
-import { clearInput, lastPasteAt, pasteToSession, readInput } from "./tmux";
+import { capturePane, clearInput, lastPasteAt, pasteToSession, readInput, sendKeyToPane } from "./tmux";
 import type { InstanceRecord } from "./types";
 
 const execFileAsync = promisify(execFile);
@@ -28,13 +28,27 @@ const dir = process.argv[2];
 const rule = "\\u2500".repeat(60);
 let draft = "";
 let pasting = false;
-const draw = () =>
+// A fake question before resuming: its option labels, or null for the input box.
+let menu = null;
+const QUESTIONS = { "a": ["Resume", "Start a new conversation"], "b": ["Carry on", "Start afresh"] };
+const draw = () => {
+  if (menu) {
+    const options = menu.map((label, index) => "  " + (index === 0 ? "\\u276f" : " ") + " " + (index + 1) + ". " + label);
+    const lines = ["\\u2594".repeat(60), "  Resume this conversation?", ...options, "", "  Enter to confirm \\u00b7 Esc to cancel"];
+    return process.stdout.write("\\x1b[2J\\x1b[H" + lines.join("\\r\\n"));
+  }
   process.stdout.write("\\x1b[2J\\x1b[H" + rule + "\\r\\n\\u276f " + draft + "\\r\\n" + rule);
+};
 const record = (content) =>
   JSON.stringify({ type: "user", uuid: String(Math.random()), timestamp: new Date().toISOString(), message: { content } }) + "\\n";
 process.stdin.setRawMode(true);
 process.stdin.on("data", (data) => {
   for (const key of data.toString().match(/\\x1b\\[20[01]~|[^]/g)) {
+    if (menu) {
+      fs.appendFileSync(path.join(dir, "keys"), JSON.stringify(key) + "\\n");
+      if (key === "\\x1b") menu = null;
+      continue;
+    }
     if (key.length > 1) pasting = key.endsWith("0~");
     else if (key === "\\x15") draft = "";
     else if (key === "\\r" && !pasting) {
@@ -43,6 +57,10 @@ process.stdin.on("data", (data) => {
         fs.writeFileSync(path.join(dir, "s2.jsonl"), record("<local-command-stdout></local-command-stdout>"));
         fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ session: "s2", since: new Date().toISOString() }));
       }
+      const resumed = /^\\/resume (\\S+)$/.exec(draft)?.[1];
+      // Ids that start with a or b ask first, with the known wording or another.
+      if (resumed && QUESTIONS[resumed[0]]) menu = QUESTIONS[resumed[0]];
+      else if (resumed) fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ session: resumed, since: new Date().toISOString() }));
       draft = "";
     } else if (key !== "\\x0b") draft += key;
   }
@@ -90,7 +108,7 @@ describe("commands in a real pane", () => {
   const state = (): { session: string; since: string } => JSON.parse(readFileSync(join(dir, "state.json"), "utf8"));
   const idleAt = new Date(0).toISOString();
 
-  function sender() {
+  function sender(changes: Partial<ConversationSenderDeps> = {}) {
     const deps = {
       flags: async () => conversationFlags({ providers: { claude: { write: true } } }),
       resolve: async () => ({
@@ -125,6 +143,9 @@ describe("commands in a real pane", () => {
       clearInput,
       commands: async () => SLASH_COMMANDS.claude ?? [],
       commandEnded,
+      resumable: async () => true,
+      readScreen: (target: string) => capturePane(target, 0),
+      ...changes,
     } as unknown as ConversationSenderDeps;
     return { sender: createConversationSender(deps), receipts: deps.receipts };
   }
@@ -158,5 +179,31 @@ describe("commands in a real pane", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
     await until(() => sent().length === 4);
     expect(sent()).not.toContain("for the old one");
+  }, 60_000);
+
+  it("resumes by id, presses one Escape on the question it knows and nothing on another wording", async () => {
+    await writeFile(join(dir, "keys"), "");
+    const { sender: mine } = sender({
+      // The paste of the test above has nothing to do with these.
+      lastPasteAt: () => undefined,
+      pressKey: sendKeyToPane,
+      sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, Math.min(ms, 100))),
+    });
+    const resume = async (actionId: string, sessionId: string) => {
+      const session: string = state().session;
+      return mine.send(instance, { actionId, conversationKey: `key-${session}`, text: `/resume ${sessionId}` });
+    };
+    const moved = "11111111-1111-4111-8111-111111111111";
+    expect((await resume("action-move", moved)).state).toBe("confirmed");
+    expect(state().session).toBe(moved);
+    const keys = (): string[] => readFileSync(join(dir, "keys"), "utf8").split("\n").filter(Boolean);
+
+    expect((await resume("action-asked", "aaaaaaaa-1111-4111-8111-111111111111")).error?.code).toBe("resume-asked");
+    expect(keys()).toEqual([JSON.stringify("\x1b")]);
+    await until(async () => (await readInput(pane)) === "");
+
+    expect((await resume("action-reworded", "bbbbbbbb-1111-4111-8111-111111111111")).error?.code).toBe("resume-unconfirmed");
+    expect(keys()).toHaveLength(1);
+    expect(state().session).toBe(moved);
   }, 60_000);
 });

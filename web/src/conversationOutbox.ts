@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import { parseConversationReceipt } from "../../server/src/conversationContract";
 import type { ConversationEvent, ConversationReceipt } from "../../server/src/conversationContract";
 import { sentText } from "../../server/src/sentText";
+import { panelChoice, parseCommand } from "../../server/src/slashCommands";
 import { api } from "./api";
 import { ApiError } from "./apiError";
 import { MAX_IMAGES } from "./pastedImage";
@@ -212,7 +213,8 @@ export function createOutbox(io: OutboxIo) {
       followers.delete(actionId);
       return giveBack(key, follower, { ...message, detail });
     }
-    if (message.phase === "sending" && !message.continuing && code !== undefined && PASSING.has(code)) {
+    // A choice of a panel never waits: it was for what was on screen then.
+    if (message.phase === "sending" && !message.continuing && !panelChoice(message.text) && code !== undefined && PASSING.has(code)) {
       return update(key, actionId, { phase: "waiting", detail, eventId: undefined });
     }
     // MI no longer has the image: a new attempt uploads it again.
@@ -423,7 +425,8 @@ export function createOutbox(io: OutboxIo) {
       const inOrder: Outgoing[] = [...sent].sort((a, b) => Number(a.phase === "uncertain") - Number(b.phase === "uncertain"));
       for (const message of inOrder) {
         const { actionId, text, since, files, phase, eventId, doubt, continuing } = message;
-        if (phase === "waiting" || phase === "failed" || hidden(message)) continue;
+        // Claude writes a refused /resume line too: only its receipt says what it came to.
+        if (phase === "waiting" || phase === "failed" || hidden(message) || parseCommand(text)?.name === "/resume") continue;
         if (eventId !== undefined) {
           if (events.some((event) => event.eventId === eventId)) drop(key, actionId);
           continue;

@@ -5,6 +5,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { readAgentStateFile, parseAgentStateFile, type AgentStateEntry } from "./agentState";
 import { claudeCommands, commandEnded } from "./claudeCommands";
+import { resumable } from "./claudePanels";
 import { canRead, canWrite, type ConversationFlags } from "./conversationFlags";
 import { claudeCanReceive, claudeHasExtras, claudeVersionOf, defaultHistoryDeps } from "./conversationHistory";
 import type { IdentityResolution, LiveIdentity } from "./conversationIdentity";
@@ -17,8 +18,8 @@ import {
   type SendReceipt,
 } from "./conversationReceipts";
 import { PASTED_IMAGE_NAME, resolvePastedImage } from "./pastedImages";
-import { claudeScreen, showsInterrupted, showsInterruptHint } from "./restartCommand";
-import { commandRefusal, parseCommand, type SlashCommand } from "./slashCommands";
+import { claudeScreen, isResumeQuestion, showsInterrupted, showsInterruptHint } from "./restartCommand";
+import { commandRefusal, panelChoice, parseCommand, type SlashCommand } from "./slashCommands";
 import { withSessionLock } from "./sessionLock";
 import { isRestartInProgress } from "./sessionRestart";
 import {
@@ -44,7 +45,7 @@ const MAX_REMEMBERED_STOPS = 1000;
 const MAX_HELD = 20;
 const QUEUE_TICK_MS = 2_000;
 // Why a held message can never be typed. Anything else may clear up, so it keeps waiting.
-const ENDS_QUEUE = new Set<string>(["identity-changed", "send-disabled", "send-unsupported", "image-missing", "terminal-command"]);
+const ENDS_QUEUE = new Set<string>(["identity-changed", "send-disabled", "send-unsupported", "image-missing", "terminal-command", "opens-list"]);
 const MAX_PASTE_BYTES = 4000;
 const ACTION_ID = /^[A-Za-z0-9-]{8,64}$/;
 const MAX_IMAGES = 5;
@@ -52,7 +53,10 @@ const MAX_IMAGES = 5;
 const STOP_LOOKS = 10;
 const STOP_LOOK_MS = 500;
 // These start no turn: after a stop only the screen proves, nothing would report the agent idle again.
-const LOCAL_COMMANDS: readonly string[] = ["/compact", "/context"];
+const LOCAL_COMMANDS: readonly string[] = ["/compact", "/context", "/config", "/resume"];
+// How long a /resume is watched for.
+const RESUME_LOOKS = 20;
+const RESUME_LOOK_MS = 500;
 // Enter after a backslash is a new line, not a send.
 const LINE_CONTINUATION = /\\\s*$/;
 // Everything but tab and newline: a terminal program can act on any of them.
@@ -80,6 +84,9 @@ export interface ConversationSenderDeps {
   clearInput: typeof clearInput;
   commands: (identity: LiveIdentity) => Promise<SlashCommand[]>;
   commandEnded: typeof commandEnded;
+  resumable: (identity: LiveIdentity, sessionId: string) => Promise<boolean>;
+  // The visible screen only, without the history `capture` reads.
+  readScreen: (pane: string) => Promise<string>;
 }
 
 // Wrapped: nothing of tmux or the registry is read just by importing the routes.
@@ -105,6 +112,8 @@ const defaultSenderDeps: ConversationSenderDeps = {
   clearInput: (pane, stillReady) => clearInput(pane, stillReady),
   commands: (identity) => claudeCommands(identity),
   commandEnded: (transcript, since) => commandEnded(transcript, since),
+  resumable: (identity, sessionId) => resumable(identity, sessionId),
+  readScreen: (pane) => capturePane(pane, 0),
 };
 
 // Keyed with a secret made at start: a plain hash of a short draft could be guessed by whoever gets it.
@@ -148,6 +157,8 @@ interface Ran {
   conversationKey: string;
   generation: string;
   at: number;
+  // When a /resume was seen over, in the opened conversation or back in the same one.
+  settledAt?: number;
 }
 
 // Needs a CLI new enough for them (claudeHasExtras).
@@ -176,7 +187,8 @@ function readRequest(body: unknown): SendRequest | SendError {
   } catch {
     return Buffer.byteLength(text, "utf8") > MAX_PASTE_BYTES ? "text-too-long" : "unsafe-text";
   }
-  return { actionId, conversationKey, text, images, replaceDraft, queue };
+  // A choice of a panel is for what is on screen now: it never waits, also when typed by hand.
+  return { actionId, conversationKey, text, images, replaceDraft, queue: panelChoice(text) ? false : queue };
 }
 
 // What Stop and withdraw name: an action of one conversation.
@@ -324,6 +336,8 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     if (command !== undefined) {
       const refused = commandRefusal(text, await deps.commands(identity));
       if (refused !== undefined) return refused;
+      const choice = panelChoice(text);
+      if (choice?.kind === "resume" && !(await deps.resumable(identity, choice.sessionId))) return "resume-unavailable";
     }
     const entry: AgentStateEntry | undefined = await deps.agentState(instance);
     // The hook's own report too: it has to be this session and this process.
@@ -368,10 +382,9 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     { idleSince, transcript, generation }: { idleSince: number; transcript: string | null; generation: string }
   ): Promise<boolean> {
     const last: Ran | undefined = ran.get(tmuxSession);
-    // A new conversation forgets it, unless it is the one the /clear opened.
-    if (last && last.conversationKey !== conversationKey && !(last.name === "/clear" && last.generation === generation)) {
-      ran.delete(tmuxSession);
-    }
+    // A new conversation forgets it, unless it is the one the /clear or the /resume opened.
+    const opened: boolean = last !== undefined && (last.name === "/clear" || last.settledAt !== undefined) && last.generation === generation;
+    if (last && last.conversationKey !== conversationKey && !opened) ran.delete(tmuxSession);
     const command: Ran | undefined = ran.get(tmuxSession);
     const ended = async (since: number): Promise<boolean> => transcript !== null && (await deps.commandEnded(transcript, since));
     if (command?.name === "/compact" && deps.now() - command.at < RECEIPT_WINDOW_MS) {
@@ -381,6 +394,7 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     }
     const pasted: number | undefined = deps.lastPasteAt(tmuxSession);
     if (pasted === undefined || idleSince > pasted || deps.now() - pasted >= SETTLE_FALLBACK_MS) return false;
+    if (command?.settledAt !== undefined && pasted <= command.settledAt) return false;
     return !(command && (await ended(pasted)));
   }
 
@@ -422,6 +436,49 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     }
   }
 
+  // What a submitted /resume came to. Confirmed only by the pane running the chosen session; the one
+  // key it may press is Escape, on the question it knows and with no client typing since.
+  async function watchResume(
+    instance: InstanceRecord,
+    { actionId, conversationKey }: SendRequest,
+    sessionId: string,
+    { pane, typed }: Ready
+  ): Promise<SendReceipt> {
+    const at: number = deps.now();
+    const over = (): void => {
+      const last: Ran | undefined = ran.get(instance.tmuxSession);
+      if (last) last.settledAt = deps.now();
+    };
+    let asked = false;
+    try {
+      for (let look = 0; look < RESUME_LOOKS; look += 1) {
+        await deps.sleep(RESUME_LOOK_MS);
+        const resolution: IdentityResolution = await deps.resolve(instance);
+        if (resolution.status !== "resolved") continue;
+        if (resolution.identity.sessionId === sessionId) {
+          over();
+          return deps.receipts.finish(actionId, "confirmed");
+        }
+        if (resolution.identity.conversationKey !== conversationKey) break;
+        if (!asked && isResumeQuestion(await deps.readScreen(pane))) {
+          if ((await deps.lastClientInput(instance.tmuxSession)) !== typed) break;
+          asked = true;
+          await deps.pressKey(pane, "Escape");
+          continue;
+        }
+        const back: boolean = (await deps.readInput(pane).catch(() => null)) === "";
+        const { transcript } = resolution.identity;
+        if (back && (asked || (transcript !== null && (await deps.commandEnded(transcript, at))))) {
+          over();
+          return deps.receipts.finish(actionId, "failed", asked ? "resume-asked" : "resume-refused");
+        }
+      }
+    } catch (error) {
+      console.error(`[server] send to ${instance.id}: could not watch the resume (${(error as Error).name})`);
+    }
+    return deps.receipts.finish(actionId, "uncertain", "resume-unconfirmed");
+  }
+
   // Types a message whose receipt is already reserved, once.
   async function type(instance: InstanceRecord, request: SendRequest, ready: Ready): Promise<SendReceipt> {
     const { actionId, conversationKey, text } = request;
@@ -445,9 +502,12 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
         ran.set(instance.tmuxSession, { name, conversationKey, generation: ready.generation, at: deps.now() });
       }
       if (name === "/clear") deps.receipts.clears(actionId, ready.generation);
+      const choice = panelChoice(text);
+      if (choice?.kind === "resume") deps.receipts.watched(actionId);
       const { submitted, untouched } = await deps.paste(instance.tmuxSession, text, pane, stillReady, paths);
       // Once the text may be in the pane: Enter in Terminal would still run it.
       if (name === "/clear" && !untouched) close(conversationKey);
+      if (submitted && choice?.kind === "resume") return await watchResume(instance, request, choice.sessionId, ready);
       if (submitted) return deps.receipts.finish(actionId, "dispatched");
       if (untouched) return deps.receipts.finish(actionId, "failed", "needs-terminal");
       console.error(`[server] send to ${instance.id}: pasted but not submitted`);

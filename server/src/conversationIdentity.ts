@@ -167,7 +167,7 @@ async function ownReports(instanceId: string, agent: AgentFound, startMs: number
   return reports.sort((left, right) => right.atMs - left.atMs);
 }
 
-function isProcessAlive(pid: unknown): boolean {
+export function isProcessAlive(pid: unknown): boolean {
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -178,7 +178,7 @@ function isProcessAlive(pid: unknown): boolean {
 }
 
 // An idle sibling stops writing but keeps its conversation, so a live pane job counts at any age.
-async function heldElsewhere(sessionId: string, instanceId: string, deps: IdentityDeps): Promise<boolean> {
+export async function heldElsewhere(sessionId: string, instanceId: string, deps: Pick<IdentityDeps, "readSiblings">): Promise<boolean> {
   const siblings: SiblingSnapshot[] = await deps.readSiblings();
   if (ownedSessionIds(siblings, instanceId, Date.now()).has(sessionId)) return true;
   return siblings.some(

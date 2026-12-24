@@ -56,6 +56,7 @@ import { conversationHistory, historyError,type HistoryReply } from "./conversat
 import { conversationReceipts } from "./conversationReceipts";
 import { conversationSender } from "./conversationSend";
 import { listCommands } from "./claudeCommands";
+import { commandPanel } from "./claudePanels";
 import { conversationAnswers } from "./conversationAnswers";
 import { isWorkInstance, resolveTarget, scriptSender, scriptStates, scriptView, searchInstances } from "./scriptApi";
 import {
@@ -2190,6 +2191,23 @@ apiRouter.get(
       else response.status(404).json({ error: "This session no longer exists." });
     } catch (error) {
       console.error(`[server] conversation commands failed: ${(error as Error).name}`);
+      response.status(500).json({ error: "MI could not check this session." });
+    }
+  })
+);
+
+// What one of the four dialog commands shows inside Conversation.
+apiRouter.get(
+  "/instances/:id/conversation/commands/:name",
+  refuseToken,
+  wrapAsync(async (request, response) => {
+    try {
+      const instance = await readableInstance(request.params.id, response);
+      const panel = instance && (await commandPanel(instance, `/${request.params.name}`));
+      if (panel) response.json(panel);
+      else response.status(404).json({ error: "MI cannot show that for this session." });
+    } catch (error) {
+      console.error(`[server] conversation command panel failed: ${(error as Error).name}`);
       response.status(500).json({ error: "MI could not check this session." });
     }
   })

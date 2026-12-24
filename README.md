@@ -170,7 +170,9 @@ start with `!`, are just `exit` or `quit`, end in `;` or `\`, hold control
 characters or exceed 4000 bytes. Typing `/` lists the session's commands:
 those that open no dialog (`/clear`, `/compact`, `/context` and the session's
 skills and commands) run from the tab, the rest say to use the Terminal
-([which and why](docs/adr/MI-123-conversation-commands.md)).
+([which and why](docs/adr/MI-123-conversation-commands.md)). `/model` and
+`/resume` open a list in the tab, `/permissions` and `/config` show their present
+state there ([how](docs/adr/MI-124-dialog-commands.md)).
 It never types the same message twice on its own. A session that has not had a first prompt yet has no
 transcript, so type that one in the Terminal. A `/clear` or a kill in the split
 second before Enter cannot be caught.

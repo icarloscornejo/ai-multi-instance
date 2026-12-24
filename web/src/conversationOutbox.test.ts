@@ -85,6 +85,34 @@ function setup(live = true) {
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
+describe("after a /resume", () => {
+  it("leaves drafts and images with their conversation: only a /clear carries them", () => {
+    const { outbox } = setup();
+    const file: File = png("a.png");
+    outbox.setDraft("k", "half written");
+    outbox.setFiles("k", [file]);
+    outbox.arrived("i", "k", "g");
+    outbox.arrived("i", "k2", "g");
+    expect(outbox.get("k")).toMatchObject({ draft: "half written", files: [file] });
+    expect(outbox.get("k2")).toMatchObject({ draft: "", files: [] });
+  });
+
+  it("fails a hand-typed choice that could not be typed, instead of posting it again later", async () => {
+    const { outbox, send, sends } = setup();
+    void send("/config model=opus");
+    await sends[0].answer(receipt("failed", "not-ready"));
+    expect(phases(outbox)).toEqual(["failed"]);
+  });
+
+  it("does not take the line in the transcript for the answer: Claude writes a refused one too", () => {
+    const line = "/resume 0198aaaa-bbbb-4ccc-8ddd-eeeeffff0001";
+    const { outbox, send } = setup();
+    void send(line);
+    outbox.reconcile("k", [say("e1", line)]);
+    expect(texts(outbox)).toEqual([line]);
+  });
+});
+
 describe("outbox order", () => {
   it("empties the draft at once and posts one message at a time, in order, to the queue", async () => {
     const { outbox, send, sends } = setup();

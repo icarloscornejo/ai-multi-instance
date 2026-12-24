@@ -19,7 +19,7 @@ import type {
   PendingRequest,
   RequestChoice,
 } from "./types";
-import type { SlashCommand } from "../../server/src/slashCommands";
+import type { CommandPanel, SlashCommand } from "../../server/src/slashCommands";
 import { ApiError } from "./apiError";
 import { dayQuery, type DateFilter } from "./history";
 import { consumeLaunchStream, type LaunchEvent } from "./launchSteps";
@@ -90,6 +90,10 @@ export const api = {
 
   getConversationCommands: (instanceId: string): Promise<SlashCommand[]> =>
     requestJson(`/api/instances/${instanceId}/conversation/commands`),
+
+  // `name` without its slash.
+  getCommandPanel: (instanceId: string, name: string): Promise<CommandPanel> =>
+    requestJson(`/api/instances/${instanceId}/conversation/commands/${name}`),
 
   getConversationRequests: (instanceId: string): Promise<PendingRequest[]> =>
     requestJson(`/api/instances/${instanceId}/conversation/requests`),
