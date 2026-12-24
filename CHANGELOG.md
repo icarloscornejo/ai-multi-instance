@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- MI-127: `mi child create --provider claude|codex`, with the model and effort checked first. Codex children take messages, report the same states as Claude children and resume their own conversation; a child nobody opened in a browser now resumes too. `mi child list` and live-status say the provider, and a conductor token can read live-status of its own children.
+
 - MI-124: /model and /resume are chosen from a list inside Conversation, with the present one marked, and the change is checked before it is claimed. /permissions and /config show their present state; changing them stays in Terminal.
 
 - MI-123: Conversation commands. "/" lists the commands the session really has (built-ins, profile, project and plugins). Those that open no dialog, /clear, /compact and /context among them, run from the box and show their result in the thread; after /clear the tab follows the new conversation. The rest say to use the Terminal before sending.

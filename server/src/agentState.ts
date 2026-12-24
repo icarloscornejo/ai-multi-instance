@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { agentScreen, type AgentScreen } from "./agentScreen";
 import { parseDelivery, type Delivery } from "./childDelivery";
 import { readCodexState, type CodexSnapshot } from "./codexState";
 import { snapshotDirectory } from "./liveStatus";
@@ -7,7 +8,7 @@ import { dialogTitle } from "./dialogScreen";
 import { findPaneAgent, type PaneAgent } from "./paneAgent";
 import { hasBackgroundFooter } from "./paneBackground";
 import { claudeScreen, looksBusy } from "./restartCommand";
-import type { InstanceRecord } from "./types";
+import type { AgentProvider, InstanceRecord } from "./types";
 
 export type AgentState = "waiting" | "working" | "idle";
 
@@ -76,6 +77,9 @@ export interface AgentStateDeps {
   // The visible screen of the agent's pane, asked about a waiting Claude and about children that
   // are not working. Without it the hook's wait stands as it is and no dialog is seen.
   readScreen?: (instance: InstanceRecord) => Promise<string>;
+  // The same with its escapes, asked about Codex children. A dependency of its own, so nobody can
+  // pass the plain capture by mistake.
+  readRawScreen?: (instance: InstanceRecord) => Promise<string>;
 }
 
 const AGENT_STATES: readonly string[] = ["waiting", "working", "idle"];
@@ -166,6 +170,20 @@ async function lookForDialog(instance: InstanceRecord, deps: AgentStateDeps): Pr
   return readScreen === undefined ? null : dialogTitle(await look(instance, () => readScreen(instance), ""));
 }
 
+async function lookAtCodex(instance: InstanceRecord, deps: AgentStateDeps): Promise<AgentScreen> {
+  const read = deps.readRawScreen;
+  return agentScreen(await look(instance, read && (() => read(instance)), ""));
+}
+
+// What the screen says that outranks a finished turn or a missing report: the person is needed, or
+// the limit is reached. null for anything else.
+function screenNeed(screen: AgentScreen, since: string, resetsAt?: number): Partial<AgentStateEntry> | null {
+  if (screen.kind === "limited") return { childState: "limited", needSince: since, ...(resetsAt !== undefined && { resetsAt }) };
+  if (screen.kind === "waiting") return { state: "waiting", childState: "waiting", needSince: since };
+  if (screen.kind === "blocked_by_dialog") return { childState: "blocked_by_dialog", needSince: since, dialog: screen.title };
+  return null;
+}
+
 // Idle stretches the footer regex already decided, so each is logged once.
 const footerDecisions = new Set<string>();
 
@@ -189,10 +207,10 @@ async function isBackground(instance: InstanceRecord, parsed: ParsedAgentStateFi
 async function describe(
   instance: InstanceRecord,
   instances: InstanceRecord[],
-  parsed: ParsedAgentStateFile,
+  parsed: ParsedAgentStateFile & { limitResetsAt?: number },
   deps: AgentStateDeps,
   nowMs: number,
-  isClaude: boolean
+  provider: AgentProvider
 ): Promise<AgentStateEntry> {
   const entry: AgentStateEntry = { state: parsed.state, updatedAt: parsed.updatedAt };
   const since: string = parsed.since ?? parsed.updatedAt;
@@ -209,8 +227,12 @@ async function describe(
     const childState: ChildState = type === "rate_limit" ? "limited" : "error";
     return { ...entry, childState, needSince: since, ...(resetsAt !== undefined && { resetsAt }) };
   }
-  const dialog: string | null = isClaude ? await lookForDialog(instance, deps) : null;
+  const dialog: string | null = provider === "claude" ? await lookForDialog(instance, deps) : null;
   if (dialog !== null) return { ...entry, childState: "blocked_by_dialog", needSince: since, dialog };
+  if (provider === "codex") {
+    const need = screenNeed(await lookAtCodex(instance, deps), since, parsed.limitResetsAt);
+    if (need !== null) return { ...entry, ...need };
+  }
 
   const turnStartMs: number = Date.parse(parsed.turnStartedAt ?? instance.createdAt);
   // In a folder shared with another child, a file says nothing about who wrote it.
@@ -255,13 +277,22 @@ async function describeUnreported(
   raw: string | null,
   agent: PaneAgent,
   deps: AgentStateDeps,
-  nowMs: number
+  nowMs: number,
+  // A Codex snapshot proves the child ran, even with no state file to say it left.
+  ranCodex: boolean
 ): Promise<AgentStateEntry> {
   const entry: AgentStateEntry = { state: "idle", updatedAt: new Date(nowMs).toISOString(), childState: "unknown" };
   if (agent.kind === "unknown") return { ...entry, agent: "unknown" };
   if (agent.kind === "none") {
-    const ended = raw === null ? null : parseEndedStateFile(raw);
+    const ended = (raw === null ? null : parseEndedStateFile(raw)) ?? (ranCodex ? { reason: "other" } : null);
     return { ...entry, agent: "none", ...(ended !== null && { childState: "ended" as const, endReason: ended.reason }) };
+  }
+  if (agent.provider === "codex") {
+    const screen: AgentScreen = await lookAtCodex(instance, deps);
+    const running: AgentStateEntry = { ...entry, agent: "running" };
+    if (screen.kind === "working") return { ...running, state: "working", childState: "working" };
+    if (screen.kind === "input") return { ...running, childState: "idle" };
+    return { ...running, ...screenNeed(screen, instance.createdAt) };
   }
   const dialog: string | null = agent.provider === "claude" ? await lookForDialog(instance, deps) : null;
   if (dialog === null) return { ...entry, agent: "running" };
@@ -290,7 +321,7 @@ export async function resolveAgentStates(
         parsed = await readCodexState(codex, agent.startedAtMs, nowMs);
       }
       if (agent.kind !== "agent" || parsed === null || agent.paneJobPid !== parsed.paneJobPid) {
-        if (isChild) resolved[instance.id] = await describeUnreported(instance, raw, agent, deps, nowMs);
+        if (isChild) resolved[instance.id] = await describeUnreported(instance, raw, agent, deps, nowMs, codex !== null);
         return;
       }
       let wait: WaitEvidence | undefined;
@@ -303,7 +334,7 @@ export async function resolveAgentStates(
         else parsed = { ...parsed, state: judged, since: parsed.updatedAt };
       }
       resolved[instance.id] = {
-        ...(await describe(instance, instances, parsed, deps, nowMs, agent.provider === "claude")),
+        ...(await describe(instance, instances, parsed, deps, nowMs, agent.provider)),
         ...(wait !== undefined && { wait }),
       };
     })

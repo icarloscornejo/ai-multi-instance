@@ -1,4 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAgentReadiness, isAgentReady, markAgentBooting, markAgentReady } from "./agentReadiness";
 import type { InstanceRecord } from "./types";
@@ -358,6 +360,45 @@ describe("ensureSessionReady", () => {
     expect(pendingCommand).not.toContain("--settings");
     expect(pendingCommand).not.toContain("AI_MULTI_INSTANCE_ID=");
     expect(pendingCommand).toContain("source ");
+  });
+
+  // A child nobody opened in a browser has no saved session id: its own snapshot does.
+  async function relaunched(snapshot: Record<string, unknown>, overrides: Partial<InstanceRecord>): Promise<string> {
+    const home = await mkdtemp(path.join(os.tmpdir(), "mi-resume-"));
+    const cache = path.join(home, "Library", "Application Support", "ai-multi-instance");
+    await mkdir(cache, { recursive: true });
+    await writeFile(path.join(cache, "abc123.json"), JSON.stringify(snapshot));
+    const saved = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      vi.mocked(tmux.getSessionPresence).mockResolvedValue("absent");
+      vi.mocked(tmux.setSessionEnvironment).mockClear();
+      await ensureSessionReady(makeInstance({ shellOnly: false, ...overrides }));
+    } finally {
+      process.env.HOME = saved;
+      await rm(home, { recursive: true, force: true });
+    }
+    return String(vi.mocked(tmux.setSessionEnvironment).mock.calls.find(([, name]) => name === "AI_LAUNCH_COMMAND")?.[2]);
+  }
+
+  const claudeSnapshot = { provider: "claude", sessionId: "from-snapshot", paneJobPid: 1, idSource: "env" };
+  const codexSnapshot = { provider: "codex", sessionId: "from-snapshot", paneJobPid: 1 };
+
+  it.each([
+    ["claude", claudeSnapshot],
+    ["codex", { ...codexSnapshot, ownRollout: true }],
+  ] as const)("resumes a %s child from its own snapshot", async (provider, snapshot) => {
+    expect(await relaunched(snapshot, { parentId: "boss", provider, command: provider })).toContain("'from-snapshot'");
+  });
+
+  it.each([
+    ["an instance that is not a child", claudeSnapshot, {}],
+    ["another agent's snapshot", codexSnapshot, { parentId: "boss" }],
+    ["a Codex snapshot matched by folder and time", codexSnapshot, { parentId: "boss", provider: "codex", command: "codex" }],
+  ] as const)("keeps the saved session for %s", async (_name, snapshot, overrides) => {
+    const command = await relaunched(snapshot, { sessionId: "saved", ...overrides });
+    expect(command).toContain("'saved'");
+    expect(command).not.toContain("from-snapshot");
   });
 
   it("skips the provider launch for a shell-only instance but still marks init complete", async () => {

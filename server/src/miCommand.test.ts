@@ -200,6 +200,15 @@ describe("mi child create", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it("sends --provider only when given, and refuses an unknown one", async () => {
+    reply = { status: 201, chunks: [doneLine] };
+    await runMi(["child", "create", "--repo", "/repos/app", "--provider", "codex"]);
+    expect(requests[0].body).toEqual({ locationPath: "/repos/app", provider: "codex" });
+    const refused = await runMi(["child", "create", "--repo", "/repos/app", "--provider", "cursor"]);
+    expect(refused.code).toBe(2);
+    expect(requests).toHaveLength(1);
+  });
+
   it("uses --name as the instance label when there is no branch", async () => {
     reply = { status: 201, chunks: [doneLine] };
     await runMi(["child", "create", "--repo", "/repos/app", "--name", "second"]);
@@ -351,9 +360,9 @@ describe("mi child list", () => {
     const result = await runMi(["child", "list"]);
     expect(requests[0]).toMatchObject({ method: "GET", url: "/api/orchestrator/children", authorization: `Bearer ${TOKEN}` });
     const lines: string[] = result.stdout.trim().split("\n");
-    expect(lines[0].split(/\s+/)).toEqual(["ID", "LABEL", "BRANCH", "STATE", "AGENT", "STALLED", "DELIVERED", "SESSION", "TAG", "DETAIL"]);
-    expect(lines[1].split(/\s+/)).toEqual(["a1", "MI-17", "MI-17-x", "stalled", "-", "yes", "-", "present", "MI-17", "-"]);
-    expect(lines[2].split(/\s+/)).toEqual(["b2", "other", "-", "delivered", "-", "-", "2026-01-01T00:20:00.000Z", "absent", "-", "-"]);
+    expect(lines[0].split(/\s+/)).toEqual(["ID", "LABEL", "BRANCH", "PROVIDER", "STATE", "AGENT", "STALLED", "DELIVERED", "SESSION", "TAG", "DETAIL"]);
+    expect(lines[1].split(/\s+/)).toEqual(["a1", "MI-17", "MI-17-x", "-", "stalled", "-", "yes", "-", "present", "MI-17", "-"]);
+    expect(lines[2].split(/\s+/)).toEqual(["b2", "other", "-", "-", "delivered", "-", "-", "2026-01-01T00:20:00.000Z", "absent", "-", "-"]);
   });
 
   it("prints the raw array with --json", async () => {

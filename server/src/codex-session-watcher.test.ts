@@ -137,6 +137,21 @@ describe("Codex session watcher", () => {
     expect((await t.snapshot("instance-a")).sessionId).toBe(sessionId);
   }, 15_000);
 
+  it("claims for a child only the rollout its pane holds open, and marks the snapshot", async () => {
+    const t = await setup();
+    const held = "99999999-9999-4999-8999-999999999999";
+    const heldFile = await t.writeRollout(held, "/tmp/elsewhere", 3 * 24 * 3600 * 1000);
+    await fs.writeFile(heldFile, `${JSON.stringify({ type: "session_meta", payload: { id: held, source: "cli" } })}\n`);
+    // Same folder and fresher, but not held by this pane.
+    await t.writeRollout("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "/tmp/p");
+    const bin = path.join(t.home, "bin");
+    await fs.mkdir(bin);
+    await fs.writeFile(path.join(bin, "lsof"), `#!/bin/sh\necho "n${heldFile}"\n`, { mode: 0o755 });
+    const env = { ...t.env, PATH: `${bin}:${process.env.PATH}`, AI_MULTI_CODEX_OWN_ROLLOUT: "1" };
+    await runWatcher(t.script, env, "instance-a", "/tmp/p", Date.now() - 100, [String(process.pid)]);
+    expect(await t.snapshot("instance-a")).toMatchObject({ sessionId: held, ownRollout: true });
+  }, 10_000);
+
   it("re-claims its own legacy plain-text claim", async () => {
     const t = await setup();
     const sessionId = "88888888-8888-4888-8888-888888888888";

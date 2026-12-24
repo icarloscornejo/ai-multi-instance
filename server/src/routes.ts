@@ -26,6 +26,7 @@ import { clearAgentReadiness, getReadyChannel } from "./agentReadiness";
 import {
   buildChildCreatePayload,
   messageTextError,
+  takesMessages,
   createOrchestratorToken,
   isChildIdTaken,
   orchestratorBaseUrl,
@@ -42,6 +43,8 @@ import {
   type CloseAnswer,
   type CloseResult,
 } from "./orchestrator";
+import { checkModelAndEffort, findExecutable } from "./agentCli";
+import { readRawScreen } from "./agentScreen";
 import { ChildQueueFullError, enqueueChildMessage, listChildMessages, type ChildMessageView } from "./childMessage";
 import { DEFAULT_RETENTION_DAYS, historyStore, localCutoff, parseLocalDay, RESULT_FILTERS, type HistoryFilter, type HistoryResultFilter, type NewActivity } from "./history";
 import { isAgentProvider, PROVIDERS, sessionKeyFor } from "./providers";
@@ -1432,6 +1435,7 @@ const childLooks = {
   readDelivery: (instance: InstanceRecord, sinceMs: number) => readDeliveryFile(instance.locationPath, sinceMs),
   // The visible screen only: it stays in the server.
   readScreen: async (instance: InstanceRecord) => capturePane(await getOriginalPaneId(instance.tmuxSession), 0),
+  readRawScreen,
 };
 
 // State is written by the hook script straight to disk, so no route accepts it.
@@ -1529,6 +1533,11 @@ apiRouter.get(
 const REMOTE_UNREACHABLE_MESSAGE: string =
   "Could not reach 'origin' to update the base branch. If it is a corporate remote, check the VPN. " +
   "Creating a new branch needs the remote; checking out a branch that already exists locally works offline.";
+
+const INSTALL_HINTS: Record<"claude" | "codex", string> = {
+  claude: "Install it with: `npm install -g @anthropic-ai/claude-code`, then run `claude` once to sign in.",
+  codex: "Install it with: `npm install -g @openai/codex`, then run `codex` once to sign in.",
+};
 
 // What a token create carries from the pre-handler to the shared create handler below.
 interface ChildCreateLocals {
@@ -1638,6 +1647,29 @@ apiRouter.post(
     ) {
       response.status(400).json({ error: "Provide a custom command." });
       return;
+    }
+
+    // Only for a child that names its provider: without --provider everything is as before.
+    let modelWarning: string | undefined;
+    if (child !== undefined && payload.provider !== undefined && (provider === "claude" || provider === "codex")) {
+      const text = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
+      // A custom command runs in place of the default one: neither its presence nor its models are known.
+      if (text(payload.command) !== null) {
+        if (text(payload.model) !== null || text(payload.effort) !== null) {
+          modelWarning = "The model and effort were not checked: the child runs a custom command.";
+        }
+      } else {
+        if ((await findExecutable(providerDefinition.defaultCommand)) === "missing") {
+          response.status(409).json({ error: `${providerDefinition.label} is not installed. ${INSTALL_HINTS[provider]}` });
+          return;
+        }
+        const check = await checkModelAndEffort(provider, text(payload.model), text(payload.effort));
+        if (check.error !== undefined) {
+          response.status(400).json({ error: check.error });
+          return;
+        }
+        modelWarning = check.warning;
+      }
     }
 
     // An orchestrator is only ever marked here, at creation: the store refuses to change it later.
@@ -1971,6 +2003,7 @@ apiRouter.post(
         );
       }
 
+      if (modelWarning !== undefined) progress.stepWarning("launch-agent", modelWarning);
       // Queued before the caller learns the id, so nothing it sends can get ahead of this one.
       if (child?.message !== undefined) {
         try {
@@ -2324,8 +2357,8 @@ apiRouter.get(
 apiRouter.get(
   "/instances/:id/live-status",
   wrapAsync(async (request, response) => {
-    const state: DashboardState = await loadState();
-    const instance = state.instances.find((candidate) => candidate.id === request.params.id);
+    // A conductor token reads its own children only.
+    const instance = await readableInstance(request.params.id, response);
     if (instance === undefined) {
       response.status(404).json({ error: "Instance not found." });
       return;
@@ -2345,7 +2378,7 @@ apiRouter.get(
       siblings,
       fallback: (found) => (found.provider === "codex" ? codexFallback(found, owned) : claudeFallback(found, owned)),
       enrichCodex: enrichCodexStatus,
-    }).catch(() => ({ response: { available: false } as Record<string, unknown>, persist: null }));
+    }).catch(() => ({ response: { available: false, provider: instance.provider } as Record<string, unknown>, persist: null }));
 
     if (persist !== null && (instance.sessionId !== persist.sessionId || persist.pinConfigDir !== undefined)) {
       // Re-find the instance inside the transaction: the reads above are async, so a
@@ -2742,6 +2775,7 @@ apiRouter.get(
         children.map(async (child) => ({
           id: child.id,
           label: child.label,
+          provider: child.provider,
           locationPath: child.locationPath,
           // No git call for a worktree (its branch is on the record); an in-place checkout is asked.
           branch: child.worktree?.branch ?? (await currentBranch(child.locationPath)),
@@ -2771,9 +2805,9 @@ apiRouter.post(
       response.status(404).json({ error: "Child not found." });
       return;
     }
-    // Only Claude publishes the idle state the delivery waits for.
-    if (child.provider !== "claude" || child.shellOnly === true) {
-      response.status(409).json({ error: "Messages need a child with the claude agent." });
+    // Only for the agents whose idle state the delivery can tell.
+    if (!takesMessages(child.provider) || child.shellOnly === true) {
+      response.status(409).json({ error: "Messages need a child with the claude or codex agent." });
       return;
     }
     const text: unknown = bodyObject(request)?.text;

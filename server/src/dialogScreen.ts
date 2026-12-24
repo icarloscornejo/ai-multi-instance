@@ -33,9 +33,37 @@ export function dialogTitle(paneText: string): string | null {
   return title === undefined ? null : title.trim().slice(0, MAX_TITLE);
 }
 
+// The text of these rows as typed, ghost text taken out. A marker stands for something the person
+// pasted, whatever colour it is drawn in.
+function typedRows(rawPaneText: string, from: number, to: number): string {
+  return rawPaneText
+    .replace(GHOST_TEXT, (ghost) => (MARKER.test(ghost) ? ghost : ghost.replace(/[^\n]/g, "")))
+    .replace(ANSI, "")
+    .split("\n")
+    .slice(from, to)
+    .map((row) => row.trimEnd())
+    .join("\n");
+}
+
+// Codex draws its input between the last two rules, with only its footer below.
+const CODEX_RULE = /^─{10,}\s*$/;
+const CODEX_FOOTER_ROWS = 6;
+
+function codexInput(rawPaneText: string): string | null {
+  const rows: string[] = rawPaneText.replace(ANSI, "").split("\n");
+  const rules: number[] = rows.flatMap((row, index) => (CODEX_RULE.test(row) ? [index] : []));
+  const [top, bottom] = rules.slice(-2);
+  if (bottom === undefined || rows.slice(bottom + 1).filter((row) => row.trim() !== "").length > CODEX_FOOTER_ROWS) return null;
+  if (!rows[top + 1]?.startsWith("›")) return null;
+  const typed: string = typedRows(rawPaneText, top + 1, bottom);
+  return /^›\s*$/.test(typed) ? "" : typed;
+}
+
 // What the input box holds: "" when nothing was typed, null when the screen cannot say for certain.
 // Takes a capture with its escape sequences, the only way to tell ghost text from a draft.
-export function inputText(rawPaneText: string): string | null {
+// No provider means Claude.
+export function inputText(rawPaneText: string, provider?: "codex"): string | null {
+  if (provider === "codex") return codexInput(rawPaneText);
   // Structure is read with the grey text still there, since rules are grey too. Both have the same rows.
   const plain: string = rawPaneText.replace(ANSI, "");
   const box = claudeScreen(plain) === "input" ? inputRows(plain) : null;
@@ -44,17 +72,10 @@ export function inputText(rawPaneText: string): string | null {
   // Column 0: a draft can hold a pasted box, whose prompt is indented. And to the end of the screen: a
   // border marked as partial is not seen as a rule, so the box found would be an older one above it.
   if (!/^[❯>]/.test(rows[box.from]) || rows.slice(box.from).some((row) => PARTIAL_BOX.test(row))) return null;
-  const typed: string = rawPaneText
-    // A marker stands for something the person pasted, whatever colour it is drawn in.
-    .replace(GHOST_TEXT, (ghost) => (MARKER.test(ghost) ? ghost : ghost.replace(/[^\n]/g, "")))
-    .replace(ANSI, "")
-    .split("\n")
-    .slice(box.from, box.to)
-    .map((row) => row.trimEnd())
-    .join("\n");
+  const typed: string = typedRows(rawPaneText, box.from, box.to);
   return /^[❯>]\s*$/.test(typed) ? "" : typed;
 }
 
-export function isInputReady(rawPaneText: string): boolean {
-  return inputText(rawPaneText) === "";
+export function isInputReady(rawPaneText: string, provider?: "codex"): boolean {
+  return inputText(rawPaneText, provider) === "";
 }

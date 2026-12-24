@@ -26,7 +26,7 @@ export const PROVIDERS: Record<AgentProvider, AgentProviderDefinition> = {
     id: "codex",
     label: "Codex CLI",
     defaultCommand: "codex",
-    capabilities: { model: true, effort: false, resume: true, liveMetrics: true },
+    capabilities: { model: true, effort: true, resume: true, liveMetrics: true },
   },
   cursor: {
     id: "cursor",
@@ -107,13 +107,19 @@ function buildClaudeCommand(instance: InstanceRecord, sessionId?: string): strin
 // backgrounds the watcher inside a subshell, so its exit produces no "[1] done" job notice in
 // the pane that would expose the command line the loader script exists to hide.
 function buildCodexCommand(instance: InstanceRecord, sessionId?: string): string {
+  // A child's own process must write its rollout (--no-daemon), which is how the watcher proves whose
+  // conversation it is. The update dialog would take a pasted message's Enter as "upgrade".
+  const child: boolean = instance.parentId !== undefined;
   const cliParts: string[] = [
     `AI_MULTI_INSTANCE_ID=${quoteForShell(instance.id)}`,
     `AI_MULTI_REAL_CODEX=${quoteForShell(executable(instance))}`,
+    ...(child ? ["AI_MULTI_CODEX_OWN_ROLLOUT=1"] : []),
     quoteForShell(codexShimPath),
   ];
   if (sessionId) cliParts.push("resume", quoteForShell(sessionId));
+  if (child) cliParts.push("--no-daemon", "-c", "check_for_update_on_startup=false");
   if (instance.model) cliParts.push("--model", quoteForShell(instance.model));
+  if (instance.effort) cliParts.push("-c", quoteForShell(`model_reasoning_effort=${instance.effort}`));
   if (!sessionId) {
     cliParts.push("--cd", quoteForShell(instance.locationPath));
   }

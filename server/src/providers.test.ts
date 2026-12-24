@@ -101,6 +101,13 @@ describe("provider launch commands", () => {
     }
   });
 
+  it("gives a Codex child its own rollout and effort, and leaves a session that is not a child as it was", () => {
+    const child = buildProviderLaunchCommand(instance("codex", { parentId: "boss", effort: "low" }), "codex-session");
+    expect(child).toContain("AI_MULTI_CODEX_OWN_ROLLOUT=1 ");
+    expect(child).toContain("resume 'codex-session' --no-daemon -c check_for_update_on_startup=false --model 'test-model' -c 'model_reasoning_effort=low'");
+    expect(buildProviderLaunchCommand(instance("codex"), "codex-session")).not.toMatch(/no-daemon|check_for_update|OWN_ROLLOUT|reasoning/);
+  });
+
   it("builds a Codex command with no syntax errors", () => {
     expect(() => execSync(`zsh -n -c ${quoteForShell(buildProviderLaunchCommand(instance("codex")))}`)).not.toThrow();
   });

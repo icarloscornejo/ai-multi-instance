@@ -330,12 +330,17 @@ export const lastPasteAt = (sessionName: string): number | undefined => pastedAt
 const unsubmittedSessions = new Set<string>();
 
 // Held until the agent's input reads empty. A screen that cannot be read or told apart keeps it.
-export async function hasUnsubmittedPaste(sessionName: string): Promise<boolean> {
+export async function hasUnsubmittedPaste(sessionName: string, provider?: "codex"): Promise<boolean> {
   if (!unsubmittedSessions.has(sessionName)) return false;
   try {
     // Looked up now: a session made again under the same name has new pane ids.
     const pane: string = await getOriginalPaneId(sessionName);
-    if (!isPromptEmpty(await capturePane(pane, PROMPT_CAPTURE_LINES))) return true;
+    // Codex's placeholder only reads as empty with its escapes, on the visible screen.
+    const empty: boolean =
+      provider === "codex"
+        ? inputText(await capturePane(pane, 0, true), provider) === ""
+        : isPromptEmpty(await capturePane(pane, PROMPT_CAPTURE_LINES));
+    if (!empty) return true;
   } catch {
     return true;
   }
@@ -450,19 +455,30 @@ export async function clearInput(target: string, stillReady: () => Promise<boole
 export async function submitPaste(
   sessionName: string,
   target: string,
-  pasted: { atMs: number; clientInput: number | null }
+  pasted: { atMs: number; clientInput: number | null },
+  provider?: "codex",
+  // An Enter already went in and the input still holds the text.
+  again: boolean = false
 ): Promise<"submitted" | "wait" | "gone"> {
   if (await isPaneInMode(target)) return "wait";
-  const screen: string = await capturePane(target, PROMPT_CAPTURE_LINES);
-  // Only a positive input box: on a dialog, Enter would answer it.
-  // shortcut: an input starting "1." reads as a dialog option and waits until it expires; tell them apart if that shows up.
-  if (claudeScreen(screen) !== "input") return "wait";
-  if (isPromptEmpty(screen)) {
+  let empty: boolean;
+  if (provider === "codex") {
+    const input: string | null = inputText(await capturePane(target, 0, true), provider);
+    if (input === null) return "wait";
+    empty = input === "";
+  } else {
+    const screen: string = await capturePane(target, PROMPT_CAPTURE_LINES);
+    // Only a positive input box: on a dialog, Enter would answer it.
+    // shortcut: an input starting "1." reads as a dialog option and waits until it expires; tell them apart if that shows up.
+    if (claudeScreen(screen) !== "input") return "wait";
+    empty = isPromptEmpty(screen);
+  }
+  if (empty) {
     unsubmittedSessions.delete(sessionName);
     return "gone";
   }
   if ((lastPasteAt(sessionName) ?? 0) > pasted.atMs) return "gone";
-  if (!unsubmittedSessions.has(sessionName)) return "wait";
+  if (!again && !unsubmittedSessions.has(sessionName)) return "wait";
   if ((await lastClientInput(sessionName)) !== pasted.clientInput) return "gone";
   await runTmux(["send-keys", "-t", target, "Enter"]);
   unsubmittedSessions.delete(sessionName);

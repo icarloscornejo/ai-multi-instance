@@ -145,11 +145,14 @@ export interface PersistableSession {
 // a claude instance, would otherwise overwrite the real resume point with an id the next
 // relaunch cannot resume (it fails within seconds and silently starts a fresh session).
 export function persistableSession(
-  instance: Pick<InstanceRecord, "provider" | "configDir">,
+  instance: Pick<InstanceRecord, "provider" | "configDir" | "parentId">,
   snapshot: Snapshot | null,
   agent: PaneAgent
 ): PersistableSession | null {
   if (snapshot === null || snapshot.provider !== instance.provider) return null;
+  // A Codex child trusts only what the strict watcher wrote: any other rollout was matched by
+  // folder and time and may be another session's.
+  if (instance.provider === "codex" && instance.parentId !== undefined && snapshot.ownRollout !== true) return null;
   if (typeof snapshot.paneJobPid !== "number" || typeof snapshot.sessionId !== "string" || snapshot.sessionId === "") {
     return null;
   }
@@ -187,13 +190,15 @@ export async function resolveLiveStatus(inputs: LiveStatusInputs): Promise<LiveS
   const finalize = async (source: Snapshot): Promise<Snapshot> =>
     withAccountRateLimits(source.provider === "codex" ? await inputs.enrichCodex(source) : source, siblings, instance.id);
 
-  if (agent.kind === "none") return { response: { available: false, reason: "no-agent" }, persist };
+  // Every answer says the provider: what the instance is, or the agent found when there is no data.
+  const { provider } = instance;
+  if (agent.kind === "none") return { response: { available: false, reason: "no-agent", provider }, persist };
 
   // Cannot tell what is running (a failed probe) or there is nothing to detect (a custom
   // command): serve whatever the snapshot says, as before, rather than claim anything.
   if (agent.kind === "unknown") {
     return snapshot === null
-      ? { response: { available: false }, persist }
+      ? { response: { available: false, provider }, persist }
       : { response: { available: true, ...(await finalize(snapshot)) }, persist };
   }
 

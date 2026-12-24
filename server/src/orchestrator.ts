@@ -126,7 +126,7 @@ const CONDUCTOR_ROUTES: ReadonlyArray<{ method?: string; path: RegExp }> = [
   { path: /^\/orchestrator\/children(\/.*)?$/ },
   { method: "POST", path: /^\/orchestrator\/locations\/?$/ },
   { method: "GET", path: /^\/instances\/agent-states\/?$/ },
-  { method: "GET", path: /^\/instances\/[^/]+\/(session-data|terminal-tail)\/?$/ },
+  { method: "GET", path: /^\/instances\/[^/]+\/(session-data|terminal-tail|live-status)\/?$/ },
 ];
 
 // Runs before every other route. A request carrying a conductor token is served as its
@@ -216,6 +216,8 @@ export function messageTextError(text: unknown): string | null {
   return text.includes("\0") ? "The message cannot contain a NUL character." : null;
 }
 
+export const takesMessages = (provider: unknown): boolean => provider === "claude" || provider === "codex";
+
 // Only these keys come from the caller. Identity (parentId, tag owner), shellOnly and
 // orchestrator are decided by the server, and a child never resumes an older conversation.
 // command is the executable the agent starts with (the orchestrator token holder already runs
@@ -240,8 +242,8 @@ export function buildChildCreatePayload(body: unknown): ChildCreateRequest | { e
   if (body.message !== undefined) {
     if (typeof body.message !== "string") return { error: "The message must be text." };
     if (body.message.trim() !== "") {
-      // Only Claude publishes the idle state the delivery waits for.
-      if ((body.provider ?? "claude") !== "claude") return { error: "An initial message needs the claude agent." };
+      // The agents whose idle state MI can tell, which the delivery waits for.
+      if (!takesMessages(body.provider ?? "claude")) return { error: "An initial message needs the claude or codex agent." };
       const textError: string | null = messageTextError(body.message);
       if (textError !== null) return { error: textError };
       built.message = body.message;

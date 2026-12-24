@@ -18,7 +18,7 @@ This page is the `mi` reference. How to work as an orchestrator is [the playbook
 ```
 mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>]
                 [--label <text>] [--link <url>] [--message <text>]
-                [--command <executable>] [--model <name>] [--effort <level>] [--json]
+                [--command <executable>] [--provider claude|codex] [--model <name>] [--effort <level>] [--json]
 mi child list [--json]
 mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
 mi child detach <id> [--json]
@@ -33,6 +33,8 @@ The owner's command, not the orchestrator's (it needs `MI_PASSWORD`, see [Conduc
 - `location add` registers an existing folder that has a git repository as a location. It only adds: it cannot remove or edit locations, and adding one that is already there changes nothing.
 - `--label` and `--link` put a tag on the child, usually the ticket key and its URL.
 - `--command` is an executable path, not a flag string: for example a wrapper script that sets env vars and execs the agent. The flags MI adds (`--model`, `--effort`, ...) are passed through to it. `--model` and `--effort` pick the child's model and effort.
+- `--provider` picks the agent: `claude` (the default) or `codex`. With it, MI checks that the agent is installed and knows the model and effort, and refuses before anything is created (a custom `--command` is not checked). Codex must be enabled in Settings, and needs a version with `--no-daemon` (0.178.0 has it). Both agents take `--message` and `mi child send`, report the states below and resume their own conversation.
+- **Trust a repo once** before creating Codex children in it: open `codex` there and accept. Until then a child reports `blocked_by_dialog` and its message waits; MI never answers that dialog. Trusting the repo covers its worktrees.
 - With `--json`, stdout is only the JSON result (for `create`, the new instance; for `close`, the answer with its `warning` if any). Progress and warnings always go to stderr. Without `--json`, stdout is one short line.
 - `list` shows `STATE` (see [Child states](#child-states)), `STALLED` (`yes` for a stalled child), `DELIVERED` (when it delivered) and `SESSION` (`absent` means tmux lost it; close it).
 

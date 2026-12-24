@@ -100,6 +100,13 @@ describe("persistableSession", () => {
     const codex = snapshot({ provider: "codex", sessionId: "codex-1", idSource: undefined, configDir: undefined });
     expect(persistableSession({ provider: "codex", configDir: undefined }, codex, idle)).toEqual({ sessionId: "codex-1" });
   });
+
+  it("saves a codex child's session only when its own watcher claimed it", () => {
+    const child = { provider: "codex" as const, configDir: undefined, parentId: "orch0001" };
+    const codex = snapshot({ provider: "codex", sessionId: "codex-1", idSource: undefined, configDir: undefined });
+    expect(persistableSession(child, codex, idle)).toBeNull();
+    expect(persistableSession(child, { ...codex, ownRollout: true }, idle)).toEqual({ sessionId: "codex-1" });
+  });
 });
 
 describe("withAccountRateLimits", () => {
@@ -187,7 +194,7 @@ describe("resolveLiveStatus", () => {
 
   it("says no agent when nothing known runs in the foreground, whatever the old snapshot says", async () => {
     const { response } = await resolve({ kind: "none" }, snapshot());
-    expect(response).toEqual({ available: false, reason: "no-agent" });
+    expect(response).toEqual({ available: false, reason: "no-agent", provider: "claude" });
   });
 
   it("serves the snapshot as before when the probe failed", async () => {

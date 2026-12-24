@@ -639,6 +639,22 @@ describe("a paste MI never submitted", () => {
     expect(await hasUnsubmittedPaste("ccdash-reborn")).toBe(false);
     expect(runTmuxMock.mock.calls.filter((call) => (call[1] as string[])[0] === "capture-pane").at(-1)![1]).toContain("%7");
   });
+
+  it("tells a Codex placeholder from a draft, on the visible screen with its escapes", async () => {
+    const codex = (input: string): string => ["• Done.", RULE, `\x1b[1m› \x1b[0m${input}`, RULE, "  ? for shortcuts"].join("\n");
+    const pasted = await left("ccdash-codex");
+    screen = codex("a draft");
+    expect(await hasUnsubmittedPaste("ccdash-codex", "codex")).toBe(true);
+    await expect(submitPaste("ccdash-codex", "%3", pasted, "codex")).resolves.toBe("submitted");
+    await paste("ccdash-codex", false);
+    screen = codex("\x1b[2mAsk Codex to do anything\x1b[0m");
+    await expect(submitPaste("ccdash-codex", "%3", pasted, "codex")).resolves.toBe("gone");
+    await paste("ccdash-codex", false);
+    expect(await hasUnsubmittedPaste("ccdash-codex", "codex")).toBe(false);
+    const captures = runTmuxMock.mock.calls.map((call) => call[1] as string[]).filter((args) => args[0] === "capture-pane");
+    expect(captures.length).toBeGreaterThan(0);
+    for (const args of captures) expect(args).toContain("-e");
+  });
 });
 
 describe("clientActivitySeconds", () => {

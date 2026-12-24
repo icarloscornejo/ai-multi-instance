@@ -304,7 +304,8 @@ describe("buildChildCreatePayload", () => {
   it("rejects non objects, a bad tag, a message on a non claude agent and an unpasteable message", () => {
     expect("error" in (buildChildCreatePayload([]) as object)).toBe(true);
     expect("error" in (buildChildCreatePayload({ locationPath: "/w", tag: { label: "" } }) as object)).toBe(true);
-    expect("error" in (buildChildCreatePayload({ locationPath: "/w", provider: "codex", message: "hi" }) as object)).toBe(true);
+    expect("error" in (buildChildCreatePayload({ locationPath: "/w", provider: "cursor", message: "hi" }) as object)).toBe(true);
+    expect(buildChildCreatePayload({ locationPath: "/w", provider: "codex", message: "hi" })).toMatchObject({ message: "hi" });
     expect("error" in (buildChildCreatePayload({ locationPath: "/w", message: 5 }) as object)).toBe(true);
     expect("error" in (buildChildCreatePayload({ locationPath: "/w", message: "bad\u001b" }) as object)).toBe(true);
   });

@@ -1,4 +1,7 @@
 import * as nodePty from "@lydell/node-pty";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { persistableSession, snapshotDirectory, type Snapshot } from "./liveStatus";
 import type { WebSocket, RawData } from "ws";
 import type { AttachBuffer } from "./attachBuffer";
 import {
@@ -397,6 +400,20 @@ function watchForAgentReady(instance: InstanceRecord, channelName: string): void
   })();
 }
 
+// The saved session id is written when a browser looks at an instance, which may never happen to a
+// child: its own snapshot is newer.
+async function resumeSessionFor(instance: InstanceRecord): Promise<string | undefined> {
+  const saved: string | undefined = instance.sessionId ?? undefined;
+  if (instance.parentId === undefined) return saved;
+  let snapshot: Snapshot;
+  try {
+    snapshot = JSON.parse(await readFile(path.join(snapshotDirectory(), `${instance.id}.json`), "utf8")) as Snapshot;
+  } catch {
+    return saved;
+  }
+  return persistableSession(instance, snapshot, { kind: "none" })?.sessionId ?? saved;
+}
+
 export async function initializeInstanceSession(
   instance: InstanceRecord,
   onSessionCreated?: () => Promise<void>,
@@ -444,7 +461,7 @@ export async function initializeInstanceSession(
       await setSessionEnvironment(
         instance.tmuxSession,
         LAUNCH_COMMAND_ENV_NAME,
-        buildLaunchCommand(instance, { resumeSessionId: instance.sessionId ?? undefined })
+        buildLaunchCommand(instance, { resumeSessionId: await resumeSessionFor(instance) })
       );
       await markSessionLaunching(instance.tmuxSession);
       if (extraEnvironment !== undefined) await onSessionCreated?.();

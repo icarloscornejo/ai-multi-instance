@@ -1,0 +1,10 @@
+• I will run touch x.txt in the current directory.
+
+  Would you like to run the following command?
+
+  $ touch x.txt
+
+› 1. Yes, proceed
+  2. No, and tell Codex what to do differently
+
+  enter confirm · esc cancel

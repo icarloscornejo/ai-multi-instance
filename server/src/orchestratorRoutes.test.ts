@@ -36,6 +36,8 @@ vi.mock("./store", async (importOriginal) => {
   return { ...actual, loadState, saveState, updateState, __state: state };
 });
 vi.mock("./paths", () => ({ pathExists: vi.fn() }));
+// Never the CLIs installed on this machine.
+vi.mock("./agentCli", () => ({ findExecutable: vi.fn(async () => "found"), checkModelAndEffort: vi.fn(async () => ({})) }));
 vi.mock("./terminal", () => ({ initializeInstanceSession: vi.fn() }));
 // Closing an instance removes its data files: never under the real home.
 vi.mock("./sessionData", () => ({ readSessionData: vi.fn(), removeSessionData: vi.fn(async () => undefined) }));
@@ -114,6 +116,7 @@ vi.mock("./history", async (importOriginal) => ({
 
 import * as storeModule from "./store";
 import { pathExists } from "./paths";
+import { checkModelAndEffort, findExecutable } from "./agentCli";
 import { initializeInstanceSession } from "./terminal";
 import { getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, pasteToSession } from "./tmux";
 import { readAgentStateFile, resolveAgentStates } from "./agentState";
@@ -233,6 +236,8 @@ beforeEach(() => {
   vi.mocked(getOriginalPaneId).mockReset().mockResolvedValue("%1");
   vi.mocked(pasteToSession).mockReset().mockResolvedValue({ submitted: true });
   vi.mocked(resolveAgentStates).mockReset().mockResolvedValue({});
+  vi.mocked(findExecutable).mockReset().mockResolvedValue("found");
+  vi.mocked(checkModelAndEffort).mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -564,13 +569,48 @@ describe("child sessions", () => {
     it("answers 400 before any side effect for a bad tag or a message the agent cannot take", async () => {
       for (const body of [
         { locationPath: "/work/repo", tag: { label: "" } },
-        { locationPath: "/work/repo", provider: "codex", message: "hi" },
+        { locationPath: "/work/repo", provider: "cursor", message: "hi" },
         { locationPath: "/work/repo", message: "bad\u001b" },
         { locationPath: "/work/repo", message: 5 },
       ]) {
         expect((await childRequest(body)).status).toBe(400);
       }
       expect(initMock).not.toHaveBeenCalled();
+    });
+
+    it("creates a Codex child with its effort and first message", async () => {
+      persistingInit();
+      const done = (await readNdjson(await childRequest({ locationPath: "/work/repo", provider: "codex", model: "gpt-a", effort: "low", message: "hi" }))).at(-1) as {
+        instance: { id: string; provider: string; effort: string };
+      };
+      expect(done.instance).toMatchObject({ provider: "codex", effort: "low" });
+      const listed = await fetch(`${baseUrl}/orchestrator/children/${done.instance.id}/messages`, { headers: bearerHeaders });
+      expect(await listed.json()).toEqual([expect.objectContaining({ status: "queued" })]);
+    });
+
+    it("refuses a wrong model with 400 and a missing CLI with 409, before any side effect", async () => {
+      vi.mocked(checkModelAndEffort).mockResolvedValueOnce({ error: "Unknown model 'x'." });
+      expect((await childRequest({ locationPath: "/work/repo", provider: "codex", model: "x" })).status).toBe(400);
+      vi.mocked(findExecutable).mockResolvedValueOnce("missing");
+      const missing = await childRequest({ locationPath: "/work/repo", provider: "codex" });
+      expect(missing.status).toBe(409);
+      expect(((await missing.json()) as { error: string }).error).toContain("npm install -g @openai/codex");
+      expect(initMock).not.toHaveBeenCalled();
+    });
+
+    it("warns, and still creates, when the model cannot be checked", async () => {
+      persistingInit();
+      vi.mocked(checkModelAndEffort).mockResolvedValueOnce({ warning: "The model could not be checked." });
+      const events = await readNdjson(await childRequest({ locationPath: "/work/repo", provider: "codex", model: "x" }));
+      expect(events).toContainEqual(expect.objectContaining({ type: "step-warning", message: "The model could not be checked." }));
+      expect(events.at(-1)?.type).toBe("done");
+    });
+
+    it("checks nothing without --provider, and no executable for a custom command", async () => {
+      persistingInit();
+      await (await childRequest({ locationPath: "/work/repo", label: "plain", model: "whatever" })).text();
+      await (await childRequest({ locationPath: "/work/repo", label: "own", provider: "codex", command: "/bin/wrap.sh" })).text();
+      expect(findExecutable).not.toHaveBeenCalled();
     });
 
     it("lets exactly maxChildren of many parallel creates through, the rest get 409 with no side effect", async () => {
@@ -670,7 +710,7 @@ describe("child sessions", () => {
       for (const body of [{}, { text: 5 }, { text: "  " }, { text: "bad\u001b" }, { text: "a\0b" }, []]) {
         expect((await send("kid00001", body)).status, JSON.stringify(body).slice(0, 40)).toBe(400);
       }
-      expect((await send("codex001", { text: "hi" })).status).toBe(409);
+      expect((await send("codex001", { text: "hi" })).status).toBe(201);
       expect((await send("shell001", { text: "hi" })).status).toBe(409);
       expect(await (await list("kid00001")).json()).toEqual([]);
     });
@@ -700,7 +740,7 @@ describe("child sessions", () => {
       expect(response.status).toBe(200);
       const children = (await response.json()) as Record<string, unknown>[];
       expect(children).toHaveLength(1);
-      expect(children[0]).toMatchObject({ id: "kid00001", branch: "feat/x", tag: { label: "MI-1" }, session: "present", state: "working" });
+      expect(children[0]).toMatchObject({ id: "kid00001", provider: "claude", branch: "feat/x", tag: { label: "MI-1" }, session: "present", state: "working" });
       expect(JSON.stringify(children)).not.toContain("tokenHash");
     });
 
@@ -1000,12 +1040,12 @@ describe("conductor token", () => {
     ["GET", "/instances/agent-states"],
     ["GET", "/instances/kid00001/session-data"],
     ["GET", "/instances/kid00001/terminal-tail"],
+    ["GET", "/instances/kid00001/live-status"],
   ];
   const REFUSED: Array<[string, string]> = [
     ["GET", "/instances"],
     ["GET", "/config"],
     ["GET", "/history"],
-    ["GET", "/instances/kid00001/live-status"],
     ["POST", "/instances"],
     ["POST", "/instances/kid00001/detach"],
     ["DELETE", "/instances/kid00001"],
@@ -1035,6 +1075,19 @@ describe("conductor token", () => {
 
   afterEach(() => {
     authMode.passwordless = false;
+  });
+
+  it("opens live-status for the conductor's own children only", async () => {
+    const token = await createToken();
+    stateHolder.current = { ...savedState(), conductors: savedState().conductors?.map((entry) => ({ ...entry, instanceId: "orch0001", createdAt: "2026-01-01T00:00:00.000Z" })) };
+    const own = await call("GET", "/instances/kid00001/live-status", bearer(token));
+    expect(await own.json()).toMatchObject({ provider: "claude" });
+    for (const id of ["kid00002", "plain001", "orch0002"]) {
+      expect((await call("GET", `/instances/${id}/live-status`, bearer(token))).status, id).toBe(404);
+    }
+    for (const headers of [{}, bearer("wrong")]) {
+      expect((await call("GET", "/instances/kid00001/live-status", headers)).status, JSON.stringify(headers)).toBe(401);
+    }
   });
 
   it("has no ticket queue, for the person either", async () => {

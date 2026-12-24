@@ -56,6 +56,36 @@ async function stateAfter(count: number, startedAtMs: number = STARTED_AT, nowMs
   return readCodexState(snapshotOf(await writeRollout(RECORDED.slice(0, count))), startedAtMs, nowMs);
 }
 
+describe("a Codex turn that failed", () => {
+  // The first limited turn is the repo's recording of one; the rows add the windows around it.
+  const MANUAL: string[] = readFileSync(path.join(import.meta.dirname, "fixtures/codex/rollout-manual.jsonl"), "utf8").trim().split("\n");
+  const limits = (primary: number, secondary: number): string =>
+    JSON.stringify({ timestamp: "2000-01-01T00:00:02.500Z", type: "event_msg", payload: { type: "token_count", rate_limits: {
+      primary: { used_percent: primary, resets_at: 100 }, secondary: { used_percent: secondary, resets_at: 200 } } } });
+  const NO_LIMITS = JSON.stringify({ timestamp: "2000-01-01T00:00:02.600Z", type: "event_msg", payload: { type: "token_count", rate_limits: null } });
+  const read = async (lines: string[]) => {
+    const file: string = await writeRollout(lines);
+    const id: string = (JSON.parse(lines[0]) as { payload: { id: string } }).payload.id;
+    return readCodexState({ sessionId: id, sessionFile: file, paneJobPid: 1 }, 0, NOW);
+  };
+
+  it("is a rate limit, and the next turn clears it", async () => {
+    expect((await read(MANUAL))?.failure).toEqual({ type: "rate_limit" });
+    const next = JSON.stringify({ timestamp: "2000-01-01T00:00:04.000Z", type: "event_msg", payload: { type: "task_started" } });
+    expect((await read([...MANUAL, next]))?.failure).toBeUndefined();
+  });
+
+  it.each([
+    ["the first window", 100, 5, 100],
+    ["the second window", 5, 100, 200],
+    ["both windows", 100, 100, 200],
+    ["neither window", 50, 50, undefined],
+  ])("resets with %s full", async (_name, primary, secondary, resetsAt) => {
+    const lines = [...MANUAL.slice(0, -1), limits(primary, secondary), NO_LIMITS, MANUAL.at(-1) as string];
+    expect((await read(lines))?.failure?.resetsAt).toBe(resetsAt);
+  });
+});
+
 describe("readCodexState", () => {
   it("is waiting while a question is on screen", async () => {
     expect(await stateAfter(QUESTION_PENDING)).toMatchObject({

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,8 @@ import path from "node:path";
 const [instanceId, expectedCwd, startedAtRaw, paneJobPidRaw = "", resumeId = ""] = process.argv.slice(2);
 const startedAt = Number(startedAtRaw);
 const paneJobPid = /^\d+$/.test(paneJobPidRaw) ? Number(paneJobPidRaw) : null;
+// Set by the launch of an orchestrator's child.
+const ownRollout = process.env.AI_MULTI_CODEX_OWN_ROLLOUT === "1";
 const MAX_START_AGE_MS = 60_000;
 // A wrong unit (seconds instead of ms) or a stale value would make the mtime filter below
 // accept every old rollout in the folder, and the oldest one would get claimed.
@@ -113,13 +116,31 @@ async function writeSnapshot(sessionId, filePath, cwd) {
     sessionFile: filePath,
     cwd,
     ...(paneJobPid !== null ? { paneJobPid } : {}),
+    // Proof for the resume: this rollout is the pane's own, not one that merely matched.
+    ...(ownRollout ? { ownRollout: true } : {}),
     updatedAt: new Date().toISOString(),
   };
   await fs.writeFile(`${snapshotPath}.tmp`, JSON.stringify(snapshot), "utf8");
   await fs.rename(`${snapshotPath}.tmp`, snapshotPath);
 }
 
+// A child's Codex writes its own rollout, so the only one it can claim is one its own processes hold
+// open. Folder and time say nothing: another session of the same folder would match them too.
+async function heldRollouts() {
+  const output = await new Promise((resolve) => {
+    execFile("lsof", ["-w", "-g", String(paneJobPid), "-Fn"], { timeout: 5000 }, (_error, stdout) => resolve(String(stdout)));
+  });
+  const files = output.split("\n").filter((line) => line.startsWith("n") && line.endsWith(".jsonl") && line.includes("/sessions/"));
+  const candidates = [];
+  for (const filePath of files.map((line) => line.slice(1))) {
+    const meta = await sessionMeta(filePath).catch(() => null);
+    if (meta?.source === "cli" && typeof meta.id === "string") candidates.push({ filePath, meta });
+  }
+  return candidates;
+}
+
 async function findCandidates() {
+  if (ownRollout && resumeId === "" && paneJobPid !== null) return heldRollouts();
   const candidates = [];
   for (const filePath of await jsonlFiles(sessionsRoot)) {
     // `codex resume <id>` names its rollout outright, and a resumed session with no new turn
@@ -141,7 +162,9 @@ async function findCandidates() {
   return candidates;
 }
 
-for (let attempt = 0; attempt < 120; attempt += 1) {
+// Codex writes a rollout at the first turn, which for a child can come long after its start: its
+// watcher stays for as long as the pane process does, looking less often after the first 30 s.
+for (let attempt = 0; attempt < 120 || (ownRollout && paneJobPid !== null); attempt += 1) {
   // The agent this watcher was started for is gone (a resume that failed fast and fell back to
   // a fresh launch, or the user quit): anything written now would point at a dead job.
   if (paneJobPid !== null && !isProcessAlive(paneJobPid)) process.exit(1);
@@ -151,7 +174,7 @@ for (let attempt = 0; attempt < 120; attempt += 1) {
     await writeSnapshot(candidate.meta.id, candidate.filePath, candidate.meta.cwd ?? expectedCwd);
     process.exit(0);
   }
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await new Promise((resolve) => setTimeout(resolve, attempt < 120 ? 250 : 2000));
 }
 
 process.exit(1);

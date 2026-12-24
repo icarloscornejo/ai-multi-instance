@@ -18,7 +18,7 @@ const GROUPS = {
     create: {
       repo: { type: "string" }, branch: { type: "string" }, base: { type: "string" }, name: { type: "string" },
       label: { type: "string" }, link: { type: "string" }, message: { type: "string" },
-      command: { type: "string" }, model: { type: "string" }, effort: { type: "string" }, ...BOOLEAN_JSON,
+      command: { type: "string" }, provider: { type: "string" }, model: { type: "string" }, effort: { type: "string" }, ...BOOLEAN_JSON,
     },
     list: { ...BOOLEAN_JSON },
     close: { status: { type: "string" }, text: { type: "string" }, link: { type: "string" }, ...BOOLEAN_JSON },
@@ -40,7 +40,7 @@ const POSITIONALS = {
 const USAGE = `Usage:
   mi child create --repo <path> [--branch <name> | --name <text>] [--base <branch>]
                   [--label <text>] [--link <url>] [--message <text>]
-                  [--command <executable>] [--model <name>] [--effort <level>] [--json]
+                  [--command <executable>] [--provider claude|codex] [--model <name>] [--effort <level>] [--json]
   mi child list [--json]
   mi child close <id> [--status completed|failed|cancelled --text <text> [--link <url>]] [--json]
   mi child detach <id> [--json]
@@ -59,6 +59,7 @@ const USAGE = `Usage:
   --message  first message typed into the child's agent once it is idle
   --command  executable that starts the agent (a path, not a flag string), e.g. a wrapper script that
              execs it; the flags MI adds (--model, --effort, ...) are passed to it
+  --provider agent the child runs, claude when left out; --model and --effort are checked against it
   --model, --effort  model and reasoning effort the agent starts with
   send       queues a message, typed into the child's agent when it is idle; put -- before a\n             text that starts with a dash\n  --text     result of the work, 1 to ${MAX_RESULT_TEXT} characters
   conductor token  a token for a process outside MI (drvr), kept by MI under its name with no instance
@@ -132,8 +133,9 @@ function branchActionFor(repo, branch, base) {
 }
 
 function buildCreateBody(flags) {
-  const { repo, branch, base, name, label, link, message, command, model, effort } = flags;
+  const { repo, branch, base, name, label, link, message, command, provider, model, effort } = flags;
   if (repo === undefined) throw new UsageError("create needs --repo.");
+  if (provider !== undefined && !["claude", "codex"].includes(provider)) throw new UsageError("--provider must be claude or codex.");
   for (const [flagName, value] of [
     ["--repo", repo], ["--branch", branch], ["--name", name], ["--label", label], ["--message", message],
     ["--command", command], ["--model", model], ["--effort", effort],
@@ -152,6 +154,7 @@ function buildCreateBody(flags) {
     ...(label === undefined ? {} : { tag: { label: label.trim(), ...(link === undefined ? {} : { link }) } }),
     ...(message === undefined ? {} : { message }),
     ...(command === undefined ? {} : { command: command.trim() }),
+    ...(provider === undefined ? {} : { provider }),
     ...(model === undefined ? {} : { model: model.trim() }),
     ...(effort === undefined ? {} : { effort: effort.trim() }),
   };
@@ -260,8 +263,8 @@ function table(rows) {
 function childTable(children) {
   // The one thing to know about a state that needs explaining.
   const detail = (child) => child.dialog ?? child.endReason ?? (child.resetsAt ? `resets ${child.resetsAt}` : "-");
-  return table([["ID", "LABEL", "BRANCH", "STATE", "AGENT", "STALLED", "DELIVERED", "SESSION", "TAG", "DETAIL"]].concat(
-    children.map((child) => [child.id, child.label, child.branch ?? "-", child.state, child.agent ?? "-", child.stalled ? "yes" : "-", child.deliveredAt ?? "-", child.session, child.tag?.label ?? "-", detail(child)])
+  return table([["ID", "LABEL", "BRANCH", "PROVIDER", "STATE", "AGENT", "STALLED", "DELIVERED", "SESSION", "TAG", "DETAIL"]].concat(
+    children.map((child) => [child.id, child.label, child.branch ?? "-", child.provider ?? "-", child.state, child.agent ?? "-", child.stalled ? "yes" : "-", child.deliveredAt ?? "-", child.session, child.tag?.label ?? "-", detail(child)])
   ));
 }
 

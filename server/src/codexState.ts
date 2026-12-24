@@ -25,6 +25,26 @@ interface RolloutFacts {
   // Unanswered tool calls of the current turn, by call_id.
   pending: Map<string, { name: string; at: string }>;
   updatedAt: string;
+  // Why the last turn failed, until the next one starts.
+  error: string | null;
+  limits: RateLimits | null;
+}
+
+interface RateWindow {
+  used_percent?: number;
+  resets_at?: number;
+}
+interface RateLimits {
+  primary?: RateWindow | null;
+  secondary?: RateWindow | null;
+}
+
+// Only an exhausted window says when the limit ends: a wrong early time is worse than none.
+function resetTime(limits: RateLimits | null): number | undefined {
+  const times: number[] = [limits?.primary, limits?.secondary].flatMap((window) =>
+    (window?.used_percent ?? 0) >= 100 && typeof window?.resets_at === "number" ? [window.resets_at] : []
+  );
+  return times.length === 0 ? undefined : Math.max(...times);
 }
 
 // A call Codex rejects gets its output at once; only an older unanswered question is on screen.
@@ -35,7 +55,7 @@ const MAX_CACHE_ENTRIES = 50;
 const LISTING_TTL_MS = 1_000;
 
 function parseRollout(content: string): RolloutFacts {
-  const facts: RolloutFacts = { meta: {}, turn: null, approvalsOff: false, pending: new Map(), updatedAt: "" };
+  const facts: RolloutFacts = { meta: {}, turn: null, approvalsOff: false, pending: new Map(), updatedAt: "", error: null, limits: null };
   for (const line of content.split("\n")) {
     let event: { timestamp?: unknown; type?: string; payload?: Record<string, unknown> };
     try {
@@ -52,6 +72,14 @@ function parseRollout(content: string): RolloutFacts {
       facts.turn = { open: true, startedAt: timestamp, changedAt: timestamp };
       facts.approvalsOff = false;
       facts.pending.clear();
+      facts.error = null;
+    }
+    if (type === "event_msg" && payload.type === "token_count" && payload.rate_limits) {
+      facts.limits = payload.rate_limits as RateLimits;
+    }
+    if (type === "event_msg" && payload.type === "task_complete" && payload.error) {
+      const { codex_error_info: info } = payload.error as { codex_error_info?: unknown };
+      facts.error = typeof info === "string" ? info : "error";
     }
     if (type === "event_msg" && (payload.type === "task_complete" || payload.type === "turn_aborted")) {
       facts.turn = { open: false, startedAt: facts.turn?.startedAt ?? timestamp, changedAt: timestamp };
@@ -152,21 +180,44 @@ export async function readCodexSnapshot(
   }
 }
 
-// startedAtMs is when the Codex process now in the pane started.
+// When the last turn of this rollout started, null before the first one. Read from the claimed
+// rollout alone, so a second Codex in the folder does not hide it.
+export async function codexTurnStartedAt(snapshot: CodexSnapshot): Promise<number | null> {
+  try {
+    const { turn } = await readFacts(snapshot.sessionFile);
+    return turn === null ? null : Date.parse(turn.startedAt);
+  } catch {
+    return null;
+  }
+}
+
+// startedAtMs is when the Codex process now in the pane started. limitResetsAt comes along for a
+// limit only the screen shows.
 export async function readCodexState(
   snapshot: CodexSnapshot,
   startedAtMs: number,
   nowMs: number
-): Promise<ParsedAgentStateFile | null> {
+): Promise<(ParsedAgentStateFile & { limitResetsAt?: number }) | null> {
   try {
-    const { meta, turn, approvalsOff, pending, updatedAt } = await readFacts(snapshot.sessionFile);
+    const { meta, turn, approvalsOff, pending, updatedAt, error, limits } = await readFacts(snapshot.sessionFile);
     if (meta.source !== "cli" || meta.id !== snapshot.sessionId || turn === null) return null;
     if (await hasOtherCandidate(snapshot.sessionFile, meta.cwd, startedAtMs)) return null;
     const base = { paneJobPid: snapshot.paneJobPid, sessionId: snapshot.sessionId, updatedAt };
     if (!turn.open) {
       // A resumed session is idle since this process opened it, not since the old turn ended.
       const since: string = new Date(Math.max(Date.parse(turn.changedAt), startedAtMs)).toISOString();
-      return { ...base, state: "idle", since, turnStartedAt: turn.startedAt };
+      const resetsAt: number | undefined = resetTime(limits);
+      const failure = error === null ? undefined : error === "usage_limit_exceeded"
+        ? { type: "rate_limit", ...(resetsAt !== undefined && { resetsAt: resetsAt as unknown as string }) }
+        : { type: error };
+      return {
+        ...base,
+        state: "idle",
+        since,
+        turnStartedAt: turn.startedAt,
+        ...(failure !== undefined && { failure }),
+        ...(resetsAt !== undefined && { limitResetsAt: resetsAt }),
+      };
     }
     // A turn left open by an earlier process says nothing about this one.
     if (Date.parse(updatedAt) < startedAtMs) return null;
