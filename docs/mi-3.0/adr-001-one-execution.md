@@ -1,7 +1,8 @@
 # ADR-001: one execution, two views
 
 Status: accepted for the MI 3.0 MVP (MI-75). Evidence: [transcript-inventory.md](transcript-inventory.md)
-and [send-readiness.md](send-readiness.md) (MI-74). Nothing here was measured beyond those trials.
+and [send-readiness.md](send-readiness.md) (MI-74, and MI-114 for how Claude draws its input box and
+how it is cleared). Nothing here was measured beyond those trials.
 
 ## Context
 
@@ -15,7 +16,7 @@ the terminal stays first class.
 |---|---|---|---|
 | Acts on the live TUI process | yes, types into its pane | answers that process's own requests; sends nothing new | no: each drives a session of its own (ACP and SDK start the agent themselves) |
 | Reads the live conversation | yes, per the CLI's own JSONL | only the events it is told about | only its own session, or by resuming one, which is a second consumer |
-| Safety | no channel says the input is empty; residual races (below) | bound to one invocation; an unanswered hook leaves the dialog to the person | no TUI races, but two agents can act on the same files |
+| Safety | no channel says the input is empty, so MI reads it off the screen; residual races (below) | bound to one invocation; an unanswered hook leaves the dialog to the person | no TUI races, but two agents can act on the same files |
 | Permissions and questions | cannot answer them; typing at a dialog can approve it (Codex) or answer it (Claude) | Claude: can allow or deny that exact request (trialed). Codex: hooks not trialed | rich, but only for turns it started |
 | Latency | records appear whole, no token streaming | immediate, per event | streaming |
 | tmux | unchanged | unchanged | bypasses it |
@@ -54,11 +55,32 @@ All of these, or no send:
 - The target is the original pane, never the session's active one.
 - Checked before the paste and again right before Enter. If the second check fails: no Enter, receipt
   `uncertain`, no retry.
-- The person confirms each send, warned that a draft in the input cannot be detected, is sent along
-  and can change what the text does.
+- The input box, read right before typing (MI-114), is empty. The grey suggestion or placeholder
+  Claude draws in it does not count.
+
+What the box holds decides the answer:
+
+- Nothing typed: the message is typed.
+- A draft: `failed`, `terminal-draft`, with a revision that stands for that draft in that
+  conversation. Nothing is typed, and the draft's text is in no answer and no log.
+- A draft, and the send carries its revision (`replaceDraft`): MI clears the box, checks that it
+  reads empty, then types and submits only the new message. A draft that changed answers
+  `terminal-draft` with the new revision and is left as it is.
+- A box that cannot be read or cleared for certain (a dialog, shell mode, a draft taller than the
+  box or picked from the history, one starting like `1. ` or holding a line of ten or more `─`, copy
+  mode): `needs-terminal`.
+
+So a send needs no confirmation each time, only on a conflict: the draft that the confirmation warned
+about is now seen. The web still asks every time until its own change lands.
 
 Residual races that no check closes: `/clear` or a kill between the check and the keystroke, and
 anyone typing in Terminal or an outside tmux client at the same time. Server locks do not reach them.
+A key pressed between the last read and the paste is caught before Enter (no Enter, `uncertain`). One
+pressed while a draft is being cleared can be erased with it.
+
+The revision does not see trailing spaces, or tabs against spaces. An input of only blank lines
+counts as empty. A resize that wraps a draft again gives a new revision: one more question, nothing
+lost.
 
 **Codex send is `unavailable`** until a signal rules out a stale id after `/new` (the old id reads
 `idle` until the first turn of the new conversation). Whatever unblocks it must also never send
@@ -80,8 +102,9 @@ during startup, before the first turn or right after a slash command.
 - A `dispatched` attempt not confirmed within the **10 minute window**, or whose pane moves to another
   conversation or loses its agent first, ends `uncertain` and stays so.
 - An attempt that ends after the paste without Enter is `uncertain` with error code
-  `pasted-not-submitted`. The text is still in the agent's input and the next send would submit both,
-  so the UI asks the person to check the terminal first.
+  `pasted-not-submitted`. The text is still in the agent's input, so the next send is refused (first
+  as `not-ready`, up to 30 s without a newer idle, then as `terminal-draft`) and the UI asks the person
+  to check the terminal first.
 - Never retry on its own.
 
 ## Concurrent clients
@@ -106,14 +129,14 @@ As built (MI-90, `server/src/conversationReceipts.ts` and `conversationSend.ts`)
   refuse it the same way.
 
 **External tmux clients cannot be excluded.** MI's locks stop only MI. Anyone attached with tmux can
-type between the last check and the keystroke, a text already in the input cannot be told from an
-empty one before a web send (the person confirms each send, warned of it), and a local menu or dialog
-that reports no `waiting` state is not seen.
+type between the last check and the keystroke, and a local menu or dialog that reports no `waiting`
+state and leaves the input box on screen is not seen. A text already in the input is seen (see
+"Sending").
 
 So what that race would make unacceptable stays blocked: commands (`!`, `/`, `exit`, `quit`),
 approvals and questions answered by keystrokes, interrupting anything but a Claude turn that Stop
 has positively verified (one Escape, never twice for a turn), attachments, sending to Codex or
-Cursor, a web send with no person confirming it, and resending an attempt on its own. The two
+Cursor, and resending an attempt on its own. The two
 unattended paths (child messages, PR events) stay allowed, with the hold above. A capability leaves
 this list only with a signal that closes its race, not with a lock.
 

@@ -2,6 +2,7 @@
 // or the one Escape that stops a turn. Every check runs under the session lock, right before typing
 // (and again before Enter). Anything not positively true types nothing; nothing is ever retried, and
 // the text is never logged.
+import { createHmac, randomBytes } from "node:crypto";
 import { readAgentStateFile, parseAgentStateFile, type AgentStateEntry } from "./agentState";
 import { canRead, canWrite, type ConversationFlags } from "./conversationFlags";
 import { claudeCanReceive, claudeHasExtras, claudeVersionOf, defaultHistoryDeps } from "./conversationHistory";
@@ -15,10 +16,12 @@ import { isRestartInProgress } from "./sessionRestart";
 import {
   assertPasteable,
   capturePane,
+  clearInput,
   isPaneInMode,
   lastClientInput,
   lastPasteAt,
   pasteToSession,
+  readInput,
   sendKeyToPane,
 } from "./tmux";
 import type { InstanceRecord } from "./types";
@@ -59,6 +62,8 @@ export interface ConversationSenderDeps {
   capture: (pane: string) => Promise<string>;
   pressKey: (pane: string, key: "Escape") => Promise<void>;
   sleep: (ms: number) => Promise<void>;
+  readInput: typeof readInput;
+  clearInput: typeof clearInput;
 }
 
 // Wrapped: nothing of tmux or the registry is read just by importing the routes.
@@ -80,7 +85,15 @@ const defaultSenderDeps: ConversationSenderDeps = {
   capture: (pane) => capturePane(pane, 100),
   pressKey: (pane, key) => sendKeyToPane(pane, key),
   sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  readInput: (pane) => readInput(pane),
+  clearInput: (pane, stillReady) => clearInput(pane, stillReady),
 };
+
+// Keyed with a secret made at start: a plain hash of a short draft could be guessed by whoever gets it.
+const REVISION_KEY: Buffer = randomBytes(32);
+// The conversation key already stands for the instance, pane, process and session.
+const draftRevision = (conversationKey: string, draft: string): string =>
+  createHmac("sha256", REVISION_KEY).update(JSON.stringify([conversationKey, draft])).digest("hex");
 
 interface SendRequest {
   actionId: string;
@@ -88,6 +101,8 @@ interface SendRequest {
   text: string;
   // Names the server gave when they were uploaded, never paths.
   images: string[];
+  // The revision of the draft the person agreed to lose.
+  replaceDraft?: string;
 }
 
 // Needs a CLI new enough for them (claudeHasExtras).
@@ -95,15 +110,18 @@ const usesExtras = ({ text, images }: SendRequest): boolean => images.length > 0
 
 // The request, or the code that refuses it.
 function readRequest(body: unknown): SendRequest | SendError {
-  const { actionId, conversationKey, text, images = [] } = (body ?? {}) as Record<string, unknown>;
+  const { actionId, conversationKey, text, images = [], replaceDraft } = (body ?? {}) as Record<string, unknown>;
   if (typeof actionId !== "string" || !ACTION_ID.test(actionId)) return "invalid-payload";
   if (typeof conversationKey !== "string" || conversationKey === "") return "invalid-payload";
   if (typeof text !== "string") return "invalid-payload";
+  if (replaceDraft !== undefined && typeof replaceDraft !== "string") return "invalid-payload";
   if (!Array.isArray(images) || images.length > MAX_IMAGES) return "invalid-payload";
   if (!images.every((name): name is string => typeof name === "string" && PASTED_IMAGE_NAME.test(name))) return "invalid-payload";
   if (text.trim() === "" && images.length === 0) return "invalid-payload";
   // Send is Claude only, so these are its commands. One takes no images.
-  if (isComposerCommand("claude", text)) return images.length > 0 ? "invalid-payload" : { actionId, conversationKey, text, images };
+  if (isComposerCommand("claude", text)) {
+    return images.length > 0 ? "invalid-payload" : { actionId, conversationKey, text, images, replaceDraft };
+  }
   if (COMMAND.test(text)) return "unsupported-text";
   if (CONTROL.test(text) || LINE_CONTINUATION.test(text)) return "unsafe-text";
   try {
@@ -111,7 +129,7 @@ function readRequest(body: unknown): SendRequest | SendError {
   } catch {
     return Buffer.byteLength(text, "utf8") > MAX_PASTE_BYTES ? "text-too-long" : "unsafe-text";
   }
-  return { actionId, conversationKey, text, images };
+  return { actionId, conversationKey, text, images, replaceDraft };
 }
 
 interface StopRequest {
@@ -252,6 +270,7 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
     const paths: string[] = [];
     // The newest keystroke of any terminal client: a newer one before Enter means the input changed.
     let typed: number | null;
+    let draft: string;
     try {
       const ready = await check(instance, conversationKey, extras);
       if (typeof ready === "string") return receipt(actionId, "failed", ready);
@@ -269,6 +288,17 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
       if (typed !== null && Math.floor(deps.now() / 1000) - typed < MIN_CLIENT_IDLE_SECONDS) {
         return receipt(actionId, "failed", "terminal-active");
       }
+      // Once, before typing: the check before Enter would find our own message in the box.
+      const input: string | null = await deps.readInput(pane).catch((error: Error) => {
+        console.error(`[server] send to ${instance.id}: could not read the input (${error.name})`);
+        return null;
+      });
+      if (input === null) return receipt(actionId, "failed", "needs-terminal");
+      draft = input;
+      if (draft !== "") {
+        const revision: string = draftRevision(conversationKey, draft);
+        if (revision !== request.replaceDraft) return { ...receipt(actionId, "failed", "terminal-draft"), draft: { revision } };
+      }
     } catch (error) {
       console.error(`[server] send to ${instance.id}: a check failed (${(error as Error).name})`);
       return receipt(actionId, "failed", "internal");
@@ -282,6 +312,16 @@ export function createConversationSender(deps: ConversationSenderDeps = defaultS
       const stillReady = async (): Promise<boolean> =>
         typeof (await check(instance, conversationKey, extras)) !== "string" &&
         (await deps.lastClientInput(instance.tmuxSession)) === typed;
+      // After the reservation: a full store has to refuse before a draft is erased.
+      const clear = (): Promise<boolean> =>
+        deps.clearInput(pane, stillReady).catch((error: Error) => {
+          console.error(`[server] send to ${instance.id}: clearing failed (${error.name})`);
+          return false;
+        });
+      if (draft !== "" && !(await clear())) {
+        console.error(`[server] send to ${instance.id}: the input was not cleared`);
+        return deps.receipts.finish(actionId, "failed", "needs-terminal");
+      }
       const { submitted, untouched } = await deps.paste(instance.tmuxSession, text, pane, stillReady, paths);
       if (submitted) return deps.receipts.finish(actionId, "dispatched");
       if (untouched) return deps.receipts.finish(actionId, "failed", "needs-terminal");

@@ -25,6 +25,7 @@ const ERRORS = {
   "not-ready": ["MI cannot confirm the agent is ready. Try again, or use the Terminal view.", true],
   busy: ["The agent is working. Send when it finishes.", true],
   "needs-terminal": ["The terminal needs you first.", true],
+  "terminal-draft": ["The terminal input holds text that was not sent. Send it or clear it there, then try again.", true],
   "terminal-active": ["Someone is typing in the terminal. Check it, then try again.", true],
   "action-conflict": ["That action id was already used for another message.", false],
   "too-many-actions": ["Too many messages were sent in the last minutes. Try again later.", true],

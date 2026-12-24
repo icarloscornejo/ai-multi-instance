@@ -52,6 +52,7 @@ const messages: ConversationMessage[] = [
   eventMessage,
   { schemaVersion: version, type: "page", conversationKey: "c1", epoch: "x1", events: [textEvent], before: "h1" },
   { schemaVersion: version, type: "receipt", actionId: "a1", state: "confirmed", eventId: "e1" },
+  { schemaVersion: version, type: "receipt", actionId: "a2", state: "failed", draft: { revision: "r1" } },
   { schemaVersion: version, type: "error", error: { code: "nope", message: "no", retryable: false } },
 ];
 

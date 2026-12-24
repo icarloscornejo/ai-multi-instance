@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
+  clearInput,
   createSession,
   getSessionPresence,
   isPaneInMode,
   pasteToSession,
+  readInput,
   isSessionInitIncomplete,
   killOrphanedDashboardSessions,
   killSession,
@@ -17,6 +19,10 @@ import {
   markSessionLaunching,
   reconcileLegacyTmuxSockets,
 } from "./tmux";
+import { conversationFlags } from "./conversationFlags";
+import { createReceiptStore } from "./conversationReceipts";
+import { createConversationSender, type ConversationSenderDeps } from "./conversationSend";
+import type { InstanceRecord } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -39,6 +45,63 @@ const execFileAsync = promisify(execFile);
 async function socketPathOf(sessionName: string): Promise<string> {
   const { stdout } = await execFileAsync("tmux", ["display-message", "-p", "-t", sessionName, "#{socket_path}"]);
   return stdout.trim();
+}
+
+// Stands in for Claude's input box: a grey suggestion when empty, C-j, C-u, C-k (the cursor stays at
+// the end, so there is nothing for it to delete), a bracketed paste and Enter.
+const INPUT_BOX = `
+const fs = require("node:fs");
+const rule = "\u2500".repeat(60);
+let draft = "";
+let pasting = false;
+function draw() {
+  const body = draft === "" ? "\\x1b[7mr\\x1b[0m\\x1b[38;5;240mun the tests\\x1b[39m" : draft.split("\\n").join("\\r\\n  ");
+  process.stdout.write("\\x1b[2J\\x1b[H" + rule + "\\r\\n\\u276f " + body + "\\r\\n" + rule);
+}
+process.stdin.setRawMode(true);
+process.stdin.on("data", (data) => {
+  for (const key of data.toString().match(/\\x1b\\[20[01]~|[^]/g)) {
+    if (key.length > 1) pasting = key.endsWith("0~");
+    else if (key === "\\x15") draft = draft.endsWith("\\n") ? draft.slice(0, -1) : draft.slice(0, draft.lastIndexOf("\\n") + 1);
+    else if (key === "\\n" || (key === "\\r" && pasting)) draft += "\\n";
+    else if (key === "\\r") {
+      fs.appendFileSync(process.argv[2], draft + "\\n");
+      draft = "";
+    } else if (key !== "\\x0b") draft += key;
+  }
+  draw();
+});
+process.stdout.write("\\x1b[?2004h");
+draw();
+`;
+
+// The real keyboard, everything else saying the send may go.
+function senderDeps(pane: string): ConversationSenderDeps {
+  return {
+    flags: async () => conversationFlags({ providers: { claude: { write: true } } }),
+    resolve: async () => ({
+      status: "resolved",
+      identity: { conversationKey: "key-1", paneId: pane, paneJobPid: 1, provider: "claude", sessionId: "s1" },
+    }),
+    agentState: async () => ({ state: "idle" }),
+    readStateFile: async () =>
+      JSON.stringify({ provider: "claude", paneJobPid: 1, sessionId: "s1", state: "idle", updatedAt: "2026-01-01T00:00:00.000Z" }),
+    isReady: () => true,
+    isRestarting: () => false,
+    claudeVersion: async () => "2.1.346",
+    paneInMode: isPaneInMode,
+    lastPasteAt: () => undefined,
+    lastClientInput: async () => null,
+    receipts: createReceiptStore(),
+    paste: pasteToSession,
+    resolveImage: async () => undefined,
+    now: () => Date.now(),
+    capture: async () => "",
+    pressKey: async () => {},
+    sleep: async () => {},
+    readInput,
+    clearInput,
+  } as unknown as ConversationSenderDeps;
 }
 
 describe("createSession (real tmux)", () => {
@@ -105,6 +168,33 @@ describe("createSession (real tmux)", () => {
       await execFileAsync("tmux", ["set-option", "-w", "-t", sessionName, "synchronize-panes", "off"]);
       await execFileAsync("tmux", ["copy-mode", "-t", sessionName]);
       expect(await isPaneInMode(sessionName)).toBe(true);
+    } finally {
+      await killSession(sessionName);
+    }
+  });
+
+  it("refuses to type over a draft, then clears it, types and submits only the message", async () => {
+    const sessionName = "ccdash-real-draft-session";
+    const received: string = join(isolatedSocketDir, "submitted.txt");
+    const program: string = join(isolatedSocketDir, "input-box.cjs");
+    await writeFile(program, INPUT_BOX);
+    await execFileAsync("tmux", ["new-session", "-d", "-s", sessionName, `'${process.execPath}' '${program}' '${received}'`]);
+    try {
+      expect(await socketPathOf(sessionName)).toContain(isolatedSocketDir);
+      await expect.poll(() => readInput(sessionName)).toBe("");
+      await execFileAsync("tmux", ["send-keys", "-t", sessionName, "-l", "first line"]);
+      await execFileAsync("tmux", ["send-keys", "-t", sessionName, "C-j"]);
+      await execFileAsync("tmux", ["send-keys", "-t", sessionName, "-l", "second line"]);
+      await expect.poll(() => readInput(sessionName)).toMatch(/first line[^]*second line/);
+      const sender = createConversationSender(senderDeps(sessionName));
+      const instance = { id: "inst", tmuxSession: sessionName } as InstanceRecord;
+      const body = { actionId: "action-real-1", conversationKey: "key-1", text: "new message" };
+      const refused = await sender.send(instance, body);
+      expect(refused.error?.code).toBe("terminal-draft");
+      expect(existsSync(received)).toBe(false);
+      const replaced = await sender.send(instance, { ...body, replaceDraft: refused.draft!.revision });
+      expect(replaced.state).toBe("dispatched");
+      await expect.poll(() => readFile(received, "utf8")).toBe("new message\n");
     } finally {
       await killSession(sessionName);
     }

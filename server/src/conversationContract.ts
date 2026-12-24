@@ -296,6 +296,8 @@ const receipt = {
   state: oneOf(["pending", "dispatched", "confirmed", "failed", "uncertain"], "uncertain"),
   error: optional(conversationError),
   eventId: optional(id()),
+  // With `terminal-draft`: which draft is in the terminal input, never its text.
+  draft: optional(object({ revision: id() })),
 };
 const receiptShape = object(receipt);
 export type ConversationReceipt = Infer<typeof receiptShape>;

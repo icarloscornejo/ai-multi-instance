@@ -159,8 +159,9 @@ Off by default. Turn it on with the same command and
 later; Codex stays read only.
 
 MI types the message into the agent's own pane, only while the agent is idle,
-and you confirm each send: it cannot see whether the terminal holds a draft or
-an open menu, and anything typed there is sent along. It refuses messages that
+and you confirm each send. If the terminal input holds a draft, nothing is typed
+and MI says so; the grey suggestion Claude draws is not a draft. An open menu
+that leaves the input box on screen is not seen. It refuses messages that
 start with `!` or `/`, are just `exit` or `quit`, end in `;` or `\`, hold
 control characters or exceed 4000 bytes.
 It never retries. A session that has not had a first prompt yet has no

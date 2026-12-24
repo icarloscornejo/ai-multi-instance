@@ -62,6 +62,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}) {
     pressKey: async () => {},
     sleep: async () => {},
     resolveImage: async () => undefined,
+    readInput: async () => "",
+    clearInput: async () => true,
     ...changes,
   };
   return { sender: createConversationSender(deps), paste: (changes.paste as typeof paste | undefined) ?? paste };
@@ -331,4 +333,72 @@ describe("sending images and commands", () => {
     expect(outcome(await sender.send(INSTANCE, { ...body, images: [NAME, NAME] }))).toEqual(["failed", "action-conflict"]);
     expect(paste).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("a draft in the terminal", () => {
+  const DRAFT = "❯ secret half sentence";
+  const revisionOf = async (draft: string = DRAFT, changes: Record<string, unknown> = {}): Promise<string> => {
+    const { sender } = setup({ readInput: async () => draft, resolve: async () => resolved(changes) });
+    return (await sender.send(INSTANCE, request(changes))).draft!.revision;
+  };
+
+  it("is left alone: its revision is answered, its text is in no answer and no log", async () => {
+    const logged = vi.spyOn(console, "error");
+    let input = DRAFT;
+    const clearInput = vi.fn(async () => true);
+    const { sender, paste } = setup({ readInput: async () => input, clearInput });
+    const body = request();
+    const receipt = await sender.send(INSTANCE, body);
+    expect(outcome(receipt)).toEqual(["failed", "terminal-draft"]);
+    expect(receipt.draft?.revision).toBeTruthy();
+    expect(parseConversationMessage(JSON.stringify(receipt))).toEqual({ ok: true, message: receipt });
+    expect(JSON.stringify([receipt, logged.mock.calls])).not.toContain("secret");
+    expect(paste).not.toHaveBeenCalled();
+    expect(clearInput).not.toHaveBeenCalled();
+    input = "";
+    expect((await sender.send(INSTANCE, body)).state).toBe("dispatched");
+    logged.mockRestore();
+  });
+
+  it("is cleared once when the revision matches, and only the message is typed", async () => {
+    const calls: string[] = [];
+    const paste = vi.fn<ConversationSenderDeps["paste"]>(async (_session, text) => {
+      calls.push(`paste ${text}`);
+      return { submitted: true };
+    });
+    const clearInput = async (pane: string): Promise<boolean> => {
+      calls.push(`clear ${pane}`);
+      return true;
+    };
+    const { sender } = setup({ readInput: async () => DRAFT, clearInput, paste });
+    const first = await sender.send(INSTANCE, request());
+    expect((await sender.send(INSTANCE, request({ replaceDraft: first.draft!.revision }))).state).toBe("dispatched");
+    expect(calls).toEqual(["clear %7", "paste hello"]);
+  });
+
+  it("answers the new revision when <row> (every row)", async () => await eachRowAsync([
+    ["the draft changed", `${DRAFT} and more`, {}],
+    ["the same words sit in another conversation", DRAFT, { conversationKey: "key-2" }],
+  ], async (_name, draft, changes) => {
+    const before = await revisionOf();
+    const clearInput = vi.fn(async () => true);
+    const { sender, paste } = setup({ readInput: async () => draft, resolve: async () => resolved(changes), clearInput });
+    const receipt = await sender.send(INSTANCE, request({ ...changes, replaceDraft: before }));
+    expect(outcome(receipt)).toEqual(["failed", "terminal-draft"]);
+    expect(receipt.draft!.revision).not.toBe(before);
+    expect(clearInput).not.toHaveBeenCalled();
+    expect(paste).not.toHaveBeenCalled();
+  }));
+
+  it("needs the terminal when <row> (every row)", async () => await eachRowAsync([
+    ["the input cannot be read", { readInput: async () => null }],
+    ["reading the input fails", { readInput: async () => Promise.reject(new Error("tmux")) }],
+    ["the input does not clear", { clearInput: async () => false }],
+    ["clearing fails", { clearInput: async () => Promise.reject(new Error("tmux")) }],
+  ], async (_name, changes) => {
+    const replaceDraft = await revisionOf();
+    const { sender, paste } = setup({ readInput: async () => DRAFT, ...changes });
+    expect(outcome(await sender.send(INSTANCE, request({ replaceDraft })))).toEqual(["failed", "needs-terminal"]);
+    expect(paste).not.toHaveBeenCalled();
+  }));
 });

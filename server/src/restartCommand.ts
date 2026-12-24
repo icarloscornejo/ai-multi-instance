@@ -182,12 +182,19 @@ function isInputBox(window: ScreenWindow): boolean {
   return /^\s*[❯>](?!\s*\d+\.)(\s|$)/.test(window.lines[window.topBorder + 1] ?? "");
 }
 
+// The row indexes between the rules of the input box, null when there is no box.
+export function inputRows(paneText: string): { from: number; to: number } | null {
+  const window = screenWindow(paneText);
+  return window !== null && isInputBox(window) ? { from: window.topBorder + 1, to: window.bottomBorder } : null;
+}
+
 // The images waiting in the input box, undefined when there is no box. Never the history's. Joined
 // before counting: a narrow pane can wrap inside a marker.
 export function inputImageCount(paneText: string): number | undefined {
-  const window = screenWindow(stripAnsi(paneText));
-  if (window === null || !isInputBox(window)) return undefined;
-  const input: string = window.lines.slice(window.topBorder + 1, window.bottomBorder).join(" ").replace(/\s+/g, " ");
+  const text: string = stripAnsi(paneText);
+  const box = inputRows(text);
+  if (box === null) return undefined;
+  const input: string = text.split("\n").slice(box.from, box.to).join(" ").replace(/\s+/g, " ");
   return input.match(/\[Image #\d+\]/g)?.length ?? 0;
 }
 

@@ -16,9 +16,11 @@ vi.mock("node:child_process", () => {
 });
 
 import { execFile } from "node:child_process";
+import { eachRowAsync } from "../../test-support/eachRow";
 import {
   TmuxError,
   capturePane,
+  clearInput,
   clientActivitySeconds,
   createSession,
   getOriginalPaneId,
@@ -765,5 +767,49 @@ describe("pane-targeted helpers for restart", () => {
     expect(error).toBeInstanceOf(Error);
     expect(JSON.stringify(error)).not.toContain("SECRET_VALUE");
     expect((error as Error).message).not.toContain("SECRET_VALUE");
+  });
+});
+
+describe("clearInput", () => {
+  const RULE: string = "─".repeat(40);
+  const screen = (input: string): string => ["⏺ Done.", RULE, input, RULE].join("\n");
+  // Answers each look at the pane with the next screen, the last one for good.
+  function pane(...screens: string[]): string[][] {
+    const keys: string[][] = [];
+    runTmuxMock.mockImplementation(async (_file: string, argv: string[]) => {
+      if (argv[0] === "send-keys") keys.push(argv.slice(1));
+      const stdout: string = argv[0] === "capture-pane" ? (screens.length > 1 ? screens.shift()! : screens[0]) : "";
+      return { stdout, stderr: "" };
+    });
+    return keys;
+  }
+  const clear = async (ready: boolean = true): Promise<boolean> => {
+    const cleared = clearInput("%7", async () => ready);
+    await vi.runAllTimersAsync();
+    return cleared;
+  };
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("presses C-u and C-k, 20 at a time, until the input reads empty", async () => {
+    const keys = pane(screen("❯ still here"), screen("❯ "));
+    expect(await clear()).toBe(true);
+    const round = [["-t", "%7", "-N", "20", "C-u"], ["-t", "%7", "-N", "20", "C-k"]];
+    expect(keys).toEqual([...round, ...round]);
+  });
+
+  it("gives up on <row> (every row)", async () => await eachRowAsync([
+    ["a box it can no longer read", "$ shell", 2],
+    ["a draft that stays after its rounds", screen("❯ stuck"), 20],
+  ], async (_name, shown, presses) => {
+    const keys = pane(shown);
+    expect(await clear()).toBe(false);
+    expect(keys).toHaveLength(presses);
+  }));
+
+  it("presses nothing once the send is no longer ready", async () => {
+    const keys = pane(screen("❯ text"));
+    expect(await clear(false)).toBe(false);
+    expect(keys).toEqual([]);
   });
 });

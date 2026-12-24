@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { inputText } from "./dialogScreen";
 import { claudeScreen, inputImageCount, isPromptEmpty } from "./restartCommand";
 
 const execFileAsync = promisify(execFile);
@@ -414,6 +415,33 @@ export async function pasteToSession(
   } catch {
     return { submitted: false };
   }
+}
+
+// What the input box of the pane holds (see inputText). The visible screen only: an old box in the
+// scrollback is not the input.
+export async function readInput(target: string): Promise<string | null> {
+  return inputText(await capturePane(target, 0, true));
+}
+
+const CLEAR_ROUNDS = 10;
+const CLEAR_LOOK_MS = 100;
+// Claude drops a long burst of control keys whole: 60 got through, 80 did not.
+const CLEAR_KEYS = "20";
+
+// C-u deletes to the start of the row and then joins it with the one above; C-k does the same forward.
+// Not C-c, which quits on a second press, nor Escape twice, which opens the rewind on an empty input.
+// true only once the box reads empty. `stillReady` is asked before every round and at the end.
+export async function clearInput(target: string, stillReady: () => Promise<boolean>): Promise<boolean> {
+  for (let round = 0; round < CLEAR_ROUNDS; round += 1) {
+    if (!(await stillReady())) return false;
+    await sendToPane(target, ["-N", CLEAR_KEYS, "C-u"]);
+    await sendToPane(target, ["-N", CLEAR_KEYS, "C-k"]);
+    await sleep(CLEAR_LOOK_MS);
+    const input: string | null = await readInput(target);
+    if (input === null) return false;
+    if (input === "") return stillReady();
+  }
+  return false;
 }
 
 // Enter for a paste left without one, never the text again. "gone": it can no longer be submitted on

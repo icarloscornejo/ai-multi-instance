@@ -61,6 +61,8 @@ function setup(changes: Partial<ConversationSenderDeps> = {}, { before = BUSY, a
     pressKey,
     sleep: async () => {},
     resolveImage: async () => undefined,
+    readInput: async () => "",
+    clearInput: async () => true,
     ...changes,
   };
   return { sender: createConversationSender(deps), pressKey, paste };

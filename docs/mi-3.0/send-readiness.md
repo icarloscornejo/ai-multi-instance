@@ -41,12 +41,13 @@ timing protections in `childMessage.ts` are not exercised. Shells were `bash` 3.
 | No agent in the pane | yes, by process probe | yes, by process probe |
 | Turn running | yes, while hooks fire | partly: with approvals on, unknown while a tool call is pending (with `approval_policy: never` it reads `working`; a pending `request_user_input` reads `waiting` after 2 s) |
 | Waiting for approval or question | `waiting`, but it stays after the answer while the tool runs, and after Escape | approval: no. It cannot be told apart from a running tool |
-| Idle and empty input | idle yes, **empty no** | idle yes if claimed and no other Codex rollout in the same folder was written since this process started, **empty no** |
+| Idle and empty input | idle yes, **empty no** (since MI-114 yes, off the screen) | idle yes if claimed and no other Codex rollout in the same folder was written since this process started, **empty no** |
 | Which conversation receives the text | no: `/clear` can happen after the check | no |
 
 Also seen on Claude: Escape before any output fires no hook, so the state stays `working` until the
 next event. That fails closed. A grey prompt suggestion in an empty input looks like a draft on
-screen, so screen scraping cannot decide "empty" either.
+screen, so screen scraping cannot decide "empty" either. (MI-114: with the capture's attributes it
+can, see "Claude's input box".)
 
 ## Gaps found in MI today
 
@@ -75,12 +76,29 @@ screen, so screen scraping cannot decide "empty" either.
   `prompt`, which is all a message absorbed mid-turn leaves. If neither appears, say so and do not
   retry on your own.
 - Do not add an automatic retry: nothing deduplicates.
-- A draft cannot be detected. Either the person confirms each send, or the composer must be the only
-  way to type. Clearing the input with keys was not trialed.
+- Read the input box before typing and leave a draft alone (MI-114,
+  [ADR-001](adr-001-one-execution.md), "Sending"; findings below).
 - On Codex, sending on a positive `idle` is allowed: an approval prompt only exists inside an open
   turn, which never reads `idle`. Never send on unknown: an approval prompt and a running tool look
   identical there, and a send would approve the command.
 - Do not send during a Codex startup, before the first turn, or right after a slash command.
+
+## Claude's input box (MI-114, 2.1.357)
+
+Read with `capture-pane -p -e` on a private tmux server.
+
+- The suggestion after a turn and the hint after a command are grey, not dim, by theme (`38;5;240`
+  light, `38;5;248` dark, `38;2;95;95;95` and `38;2;168;168;168` in truecolor, `90` light-ansi, dim
+  and `37` dark-ansi). The new session placeholder is `ESC[0;2m` in one sequence. The first cell is in
+  reverse video when the cursor sits on it.
+- Typed text had the default colour in the light and dark themes with 256 colours. Truecolor and the
+  ansi themes were not captured for typed text.
+- The prompt is at column 0 and the other rows of a draft are indented two spaces.
+- A draft taller than the box says so in its rule (`↑ 21 more`, `↓ 11 more`), a prompt picked from
+  the history too (`History 2/2`). Such a rule does not start with ten dashes.
+- C-u then C-k, repeated, empties the box from any cursor position, and does nothing on an empty one.
+  A burst of 80 or more control keys was dropped whole; 60 got through. C-c quits on a second press
+  and Escape twice opens the rewind on an empty input, so neither is used.
 
 ## Claude hooks (AC4)
 
