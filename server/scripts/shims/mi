@@ -5,6 +5,7 @@
 // in every dashboard pane; node built-ins only.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { text as readText } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 
 const MAX_RESULT_TEXT = 500;
@@ -27,6 +28,7 @@ const GROUPS = {
     messages: { ...BOOLEAN_JSON },
   },
   location: { add: { ...BOOLEAN_JSON } },
+  conductor: { report: { ...BOOLEAN_JSON } },
   // Typed as `mi conductor token <verb>`; it is the dashboard owner's, so it logs in with the password.
   "conductor-token": { create: { ...BOOLEAN_JSON }, list: { ...BOOLEAN_JSON }, revoke: { ...BOOLEAN_JSON } },
 };
@@ -47,6 +49,7 @@ const USAGE = `Usage:
   mi child send <id> <text> [--json]
   mi child messages <id> [--json]
   mi location add <path> [--json]
+  mi conductor report [--json]      (the report as JSON on stdin)
   mi conductor token create <name> [--json]
   mi conductor token list [--json]
   mi conductor token revoke <name> [--json]
@@ -65,7 +68,8 @@ const USAGE = `Usage:
   conductor token  a token for a process outside MI (drvr), kept by MI under its name with no instance
              behind it; shown once. These commands are the dashboard owner's: set MI_PASSWORD (not
              needed when MI has no password) and never use a bearer token
-Child and location commands need MI_TOKEN (set in an orchestrator's terminal) or MI_CONDUCTOR_TOKEN. MI_URL defaults to
+Child and location commands need MI_TOKEN (set in an orchestrator's terminal) or MI_CONDUCTOR_TOKEN; conductor report
+uses MI_CONDUCTOR_TOKEN, else MI_TOKEN. MI_URL defaults to
 ${DEFAULT_URL}.${process.env.MI_GUIDE ? `\nGuide for agents: ${process.env.MI_GUIDE}` : ""}`;
 
 const NO_CONFIRMATION = "no confirmation from MI that the child was created. Do not retry blindly: run `mi child list` first.";
@@ -169,6 +173,17 @@ function buildCloseBody(flags) {
   if (text.length > MAX_RESULT_TEXT) throw new UsageError(`--text is over ${MAX_RESULT_TEXT} characters.`);
   requireHttpUrl("--link", link);
   return { result: { status, text, ...(link === undefined ? {} : { link }) } };
+}
+
+// The server is the only validator; this only refuses what cannot be sent.
+async function readReport() {
+  const usage = "conductor report reads the report as JSON on stdin.";
+  if (process.stdin.isTTY) throw new UsageError(usage);
+  try {
+    return JSON.parse(await readText(process.stdin));
+  } catch {
+    throw new UsageError(`stdin is not valid JSON: ${usage}`);
+  }
 }
 
 function describeFailure(status, rawBody) {
@@ -313,6 +328,7 @@ async function run(argv) {
     : command === "child close" ? buildCloseBody(flags)
     : command === "location add" ? buildLocationBody(id)
     : command === "child send" ? (requireText("<text>", text), { text })
+    : command === "conductor report" ? await readReport()
     : undefined;
   const url = (process.env.MI_URL || DEFAULT_URL).replace(/\/+$/, "");
   const print = (value, humanLine) => console.log(flags.json ? JSON.stringify(value) : humanLine);
@@ -321,13 +337,18 @@ async function run(argv) {
     await runConductorToken(url, subcommand, id, print);
     return;
   }
-  const token = process.env.MI_TOKEN || process.env.MI_CONDUCTOR_TOKEN;
+  // A report is the conductor's own: an orchestrator's token is refused there, so it goes second.
+  const token = command === "conductor report"
+    ? process.env.MI_CONDUCTOR_TOKEN || process.env.MI_TOKEN
+    : process.env.MI_TOKEN || process.env.MI_CONDUCTOR_TOKEN;
   if (!token) {
     throw new RuntimeError(`MI_TOKEN or MI_CONDUCTOR_TOKEN not set. Run mi inside an orchestrator's terminal.${process.env.MI_GUIDE ? ` Guide: ${process.env.MI_GUIDE}` : ""}`);
   }
   const connection = { url, token };
 
-  if (subcommand === "add") {
+  if (command === "conductor report") {
+    print(await request(connection, "PUT", "/report", body, { timeoutHint: "Sending it again is safe." }), "reported");
+  } else if (subcommand === "add") {
     const answer = await request(connection, "POST", "/locations", body, { timeoutHint: "Running it again is safe." });
     print(answer, `${answer.added ? "added" : "already configured"} ${answer.location}`);
   } else if (subcommand === "create") {

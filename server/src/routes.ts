@@ -53,6 +53,7 @@ import { PASTED_IMAGE_DIRECTORY, PASTED_IMAGE_EXTENSIONS, savePastedImage, sniff
 import { CONDUCTOR_NAME_PATTERN, loadState, updateState } from "./store";
 import { capturePane, getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, signalChannel } from "./tmux";
 import { conversationTail } from "./restartCommand";
+import { parseConductorReport, pruneConductorReports, readConductorReports, saveConductorReport, withConductorReports } from "./conductorReports";
 import { conversationCounters } from "./conversationCounters";
 import { applyFlagsPatch, conversationFlags, type ConversationFlags } from "./conversationFlags";
 import { conversationHistory, historyError,type HistoryReply } from "./conversationHistory";
@@ -129,20 +130,30 @@ function wrapAsync(handler: AsyncHandler) {
 // body-parser reports an oversized (413) or cut-off (400) upload as an error carrying a status,
 // but the app-wide error handler in index.ts answers every error with 500. Answer with the
 // parser's own status here instead, and leave that handler alone.
-function readPastedImageBody(request: Request, response: Response, next: NextFunction): void {
-  parsePastedImageBytes(request, response, (error?: unknown): void => {
-    if (error === undefined) {
-      next();
-      return;
-    }
-    const status: unknown = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
-    if (typeof status === "number" && status >= 400 && status < 500) {
-      response.status(status).json({ error: error instanceof Error ? error.message : "Invalid image upload." });
-      return;
-    }
-    next(error);
-  });
+function parsedBody(parse: ReturnType<typeof express.raw>, refusal: (status: number, error: unknown) => string) {
+  return (request: Request, response: Response, next: NextFunction): void => {
+    parse(request, response, (error?: unknown): void => {
+      if (error === undefined) {
+        next();
+        return;
+      }
+      const status: unknown = typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
+      if (typeof status === "number" && status >= 400 && status < 500) {
+        response.status(status).json({ error: refusal(status, error) });
+        return;
+      }
+      next(error);
+    });
+  };
 }
+
+const readPastedImageBody = parsedBody(parsePastedImageBytes, (_status, error) => (error instanceof Error ? error.message : "Invalid image upload."));
+
+// Mounted in index.ts before the app-wide parser, which has a higher limit and then skips it.
+export const readReportBody = parsedBody(express.json({ limit: "64kb" }), (status, error) => {
+  if (status === 413) return "The report is over 64 KB.";
+  return status !== 400 && error instanceof Error ? error.message : "The report is not valid JSON.";
+});
 
 // Thrown from inside a POST /instances updateState mutator when the commit-time revalidation
 // (label+locationPath, id, or tmuxSession uniqueness) fails against the LATEST state - not the
@@ -1152,6 +1163,36 @@ apiRouter.post(
   })
 );
 
+// Replaces the conductor's last report. Anything about another name or another's child changes nothing.
+apiRouter.put(
+  "/orchestrator/report",
+  wrapAsync(async (request, response) => {
+    const entry = response.locals.conductor as ConductorToken | undefined;
+    if (entry === undefined) {
+      response.status(401).json({ error: "Only a conductor token can send a report." });
+      return;
+    }
+    const report = parseConductorReport(request.body);
+    if ("error" in report) {
+      response.status(400).json({ error: report.error });
+      return;
+    }
+    const caller = response.locals.orchestrator as InstanceRecord;
+    const own = new Set((await loadState()).instances.filter((instance) => instance.parentId === caller.id).map((instance) => instance.id));
+    const foreign: string | undefined = Object.keys(report.children).find((id) => !own.has(id));
+    if (report.name !== entry.name || foreign !== undefined) {
+      response.status(404).json({ error: foreign === undefined ? "Not your conductor name." : `Not your child: ${foreign.slice(0, 40)}.` });
+      return;
+    }
+    const receivedMs: number = Date.now();
+    if (!(await saveConductorReport(entry, report, receivedMs))) {
+      response.status(401).json({ error: "The conductor token was revoked." });
+      return;
+    }
+    response.json({ receivedAt: new Date(receivedMs).toISOString() });
+  })
+);
+
 apiRouter.get(
   "/locations/exists",
   wrapAsync(async (request, response) => {
@@ -1458,6 +1499,12 @@ apiRouter.get(
         : [caller, ...state.instances.filter((instance) => instance.id !== caller.id && instance.parentId === caller.id)];
     const states = await resolveAgentStates(instances, { readState: readAgentStateFile, readCodexSnapshot, findAgent, ...childLooks });
     if (caller !== undefined) delete states[caller.id];
+    // Conductor reports are for the browser only: a conductor would read back its own.
+    if (caller === undefined && (state.conductors ?? []).length > 0) {
+      const reports = await readConductorReports();
+      response.json(withConductorReports(state, reports, states, Date.now()));
+      return;
+    }
     response.json(states);
   })
 );
@@ -2979,8 +3026,13 @@ apiRouter.delete(
       }
       return { result: true, nextState: draft };
     });
-    if (revoked) response.json({ revoked });
-    else response.status(404).json({ error: "Conductor token not found." });
+    if (!revoked) {
+      response.status(404).json({ error: "Conductor token not found." });
+      return;
+    }
+    // A report that stays behind is ignored anyway and the next write drops it.
+    await pruneConductorReports().catch((error: Error) => console.error("[server] could not drop a revoked conductor's report:", error.message));
+    response.json({ revoked });
   })
 );
 

@@ -112,9 +112,11 @@ export function SessionPanel(props: SessionPanelProps) {
   const title: string = child.tag?.label ?? child.label;
   const cost: string | null = costText(liveStatus ?? undefined, data);
 
-  const since: string | undefined = status === "waiting" ? (entry?.needSince ?? entry?.updatedAt) : entry?.updatedAt;
+  // The answer box goes by MI's own reading, or a reported state would hide an open question.
+  const seen: CardStatus = cardStatus(entry && { ...entry, reported: undefined });
+  const since: string | undefined = seen === "waiting" ? (entry?.needSince ?? entry?.updatedAt) : entry?.updatedAt;
   const need =
-    status === "waiting" || status === "stalled" ? { status, minutes: since === undefined ? null : minutesSince(since) } : null;
+    seen === "waiting" || seen === "stalled" ? { status: seen, minutes: since === undefined ? null : minutesSince(since) } : null;
 
   const externalTabs: SessionTab[] = data?.snapshot?.tabs ?? [];
   const tabs: { key: string; name: string }[] = [
@@ -171,7 +173,7 @@ export function SessionPanel(props: SessionPanelProps) {
       <>
         <h2 className="text-[16px] font-[650] tracking-[-.02em] text-txt-primary">Instance details</h2>
         <Section title="Session">
-          {status !== "none" && <StatusLabel kind={STATUS_WORDS[status] as StatusKind} showDot />}
+          {status !== "none" && <StatusLabel kind={STATUS_WORDS[status] as StatusKind} instanceId={child.id} showDot />}
           <MetricRow label="Provider" value={PROVIDER_LABELS[provider]} />
           {model !== null && <MetricRow label="Model" value={model} />}
           <MetricRow label="Uptime" value={`${minutesSince(child.createdAt)}m`} />
@@ -275,7 +277,7 @@ export function SessionPanel(props: SessionPanelProps) {
             {parentName !== undefined && ` · ${parentName}`}
           </div>
           <div className="mt-[7px] flex flex-wrap items-center gap-[10px] text-[12px] text-txt-secondary">
-            {status === "none" ? <span>No status</span> : <StatusLabel kind={STATUS_WORDS[status] as StatusKind} showDot />}
+            {status === "none" ? <span>No status</span> : <StatusLabel kind={STATUS_WORDS[status] as StatusKind} instanceId={child.id} showDot />}
             <span className="mt-[6px]">
               {PROVIDER_LABELS[provider]}
               {cost !== null && ` · ${cost}`}

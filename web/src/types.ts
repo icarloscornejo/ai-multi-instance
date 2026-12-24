@@ -194,15 +194,29 @@ export interface RestartResult {
   commandSource: "process" | "instance" | "hint" | "launch";
 }
 
-// Decided by the server for orchestrator children only (server/src/agentState.ts).
+// What a conductor can say about one of its children.
+export type ReportedState =
+  | "your_turn" | "orchestrator_silent" | "unattended" | "attention" | "orchestrator_turn" | "checking" | "fixing"
+  | "waiting_answer" | "paused" | "closing" | "merge_train" | "testing" | "delivered" | "working";
+
+// A child's reported state as the browser receives it.
+export interface ReportedChild {
+  state: ReportedState;
+  text?: string;
+  // The reported name of the orchestrator, for the states that name it.
+  orchestrator: string;
+}
+
+// Every state a chip can show: the server's child state (server/src/agentState.ts) or the reported one.
 export type ChildState =
-  | AgentState | "delivered" | "background" | "stalled"
+  | AgentState | ReportedState | "background" | "stalled"
   | "limited" | "error" | "blocked_by_dialog" | "ended" | "unknown";
 
 // pending: a request is proven open. possible: the agent said it waits, nothing confirms it still does.
 export type WaitEvidence = "pending" | "possible";
 
 // needSince: waiting since, or when a stalled child crossed its parent's threshold.
+// The answer also has a `conductors` list under that key once a conductor reported; nothing here reads it yet.
 export type AgentStatesResponse = Record<
   string,
   {
@@ -213,6 +227,8 @@ export type AgentStatesResponse = Record<
     wait?: WaitEvidence;
     childState?: ChildState;
     deliveredAt?: string;
+    // While the child's conductor has a fresh report on it; it is what the chips show.
+    reported?: ReportedChild;
   }
 >;
 

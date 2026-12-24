@@ -121,12 +121,13 @@ import { initializeInstanceSession } from "./terminal";
 import { getOriginalPaneId, getPaneCurrentPath, getSessionPresence, killSession, pasteToSession } from "./tmux";
 import { readAgentStateFile, resolveAgentStates } from "./agentState";
 import { _resetChildMessageDeliveryForTests, _useChildMessageFileForTests, deliverQueuedMessages } from "./childMessage";
+import { _useConductorReportsFileForTests, readConductorReports } from "./conductorReports";
 import { currentBranch } from "./git";
 import { readSessionData } from "./sessionData";
 import { historyStore } from "./history";
 import { hashToken, resetChildTracking } from "./orchestrator";
 import { realRestartDeps } from "./restartDeps";
-import { apiRouter } from "./routes";
+import { apiRouter, readReportBody } from "./routes";
 import { listenOnFreePort } from "../../test-support/listen";
 
 const COOKIE = { cookie: "ccdash_auth=valid" };
@@ -203,6 +204,7 @@ let messageFolder: string;
 beforeEach(async () => {
   messageFolder = await fs.mkdtemp(path.join(os.tmpdir(), "mi-route-messages-"));
   _useChildMessageFileForTests(path.join(messageFolder, "child-messages.json"));
+  _useConductorReportsFileForTests(path.join(messageFolder, "conductor-reports.json"));
   _resetChildMessageDeliveryForTests();
   vi.mocked(readAgentStateFile)
     .mockReset()
@@ -216,6 +218,7 @@ afterEach(async () => {
 
 beforeAll(async () => {
   const app = express();
+  app.use("/orchestrator/report", readReportBody);
   app.use(express.json());
   app.use("/", apiRouter);
   ({ server, baseUrl } = await listenOnFreePort(app));
@@ -1088,6 +1091,96 @@ describe("conductor token", () => {
     for (const headers of [{}, bearer("wrong")]) {
       expect((await call("GET", "/instances/kid00001/live-status", headers)).status, JSON.stringify(headers)).toBe(401);
     }
+  });
+
+  describe("conductor report", () => {
+    const orchestrator = { name: "Atlas", computer: "Laptop", sameComputer: true };
+    const body = (children: Record<string, unknown> = {}, name = "drvr"): Record<string, unknown> => ({ name, orchestrator, children });
+    const send = (headers: Record<string, string>, payload: unknown): Promise<Response> => call("PUT", "/orchestrator/report", headers, payload);
+
+    const conductorWithChild = async (): Promise<string> => {
+      const token = await createToken();
+      stateHolder.current = {
+        ...savedState(),
+        instances: [...savedState().instances, makeInstance({ id: "cond0001", tmuxSession: "ccdash-cond0001", label: "cond kid", parentId: "conductor:drvr" })],
+      };
+      return token;
+    };
+
+    const browserStates = async (): Promise<Record<string, unknown>> => {
+      vi.mocked(resolveAgentStates).mockResolvedValue({ cond0001: { state: "idle", updatedAt: "2026-01-01T00:00:00Z", childState: "idle" } });
+      return (await call("GET", "/instances/agent-states", COOKIE)).json() as Promise<Record<string, unknown>>;
+    };
+
+    it("stores a report of the conductor's own children, shown to the browser only", async () => {
+      const token = await conductorWithChild();
+      expect(await browserStates()).not.toHaveProperty("conductors");
+
+      const response = await send(bearer(token), body({ cond0001: { state: "testing" } }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ receivedAt: expect.any(String) });
+
+      expect(await browserStates()).toMatchObject({
+        cond0001: { childState: "idle", reported: { state: "testing", orchestrator: "Atlas" } },
+        conductors: [{ name: "drvr", orchestrator, children: ["cond0001"], reportAgeMs: expect.any(Number) }],
+      });
+      const own = (await (await call("GET", "/instances/agent-states", bearer(token))).json()) as Record<string, object>;
+      expect(own).not.toHaveProperty("conductors");
+      expect(own.cond0001).not.toHaveProperty("reported");
+    });
+
+    it("does not read the report file without conductors", async () => {
+      const read = vi.spyOn(fs, "readFile");
+      expect((await call("GET", "/instances/agent-states", COOKIE)).status).toBe(200);
+      expect(read.mock.calls.filter(([file]) => String(file).endsWith("conductor-reports.json"))).toEqual([]);
+    });
+
+    it("stores it for an entry that still acts as its orchestrator", async () => {
+      const token = await createToken();
+      stateHolder.current = { ...savedState(), conductors: savedState().conductors?.map((entry) => ({ ...entry, instanceId: "orch0001", createdAt: "2026-01-01T00:00:00.000Z" })) };
+      expect((await send(bearer(token), body({ kid00001: { state: "paused" } }))).status).toBe(200);
+    });
+
+    it("refuses anything else and changes nothing", async () => {
+      const token = await conductorWithChild();
+      expect((await send(bearer(token), body({ cond0001: { state: "testing" } }))).status).toBe(200);
+      const before = await readConductorReports();
+      const refused: Array<[string, Record<string, string>, unknown, number]> = [
+        ["another name", bearer(token), body({}, "other"), 404],
+        ["a child that is not its own", bearer(token), body({ cond0001: { state: "paused" }, kid00002: { state: "paused" } }), 404],
+        ["a plain instance", bearer(token), body({ plain001: { state: "paused" } }), 404],
+        ["an unknown state", bearer(token), body({ cond0001: { state: "sleeping" } }), 400],
+        ["no token", {}, body(), 401],
+        ["a password session", COOKIE, body(), 401],
+        ["an orchestrator token", bearer("secret"), body(), 401],
+        ["a request from outside", { ...bearer(token), "cf-connecting-ip": "198.51.100.7" }, body(), 403],
+      ];
+      for (const [what, headers, payload, status] of refused) {
+        expect((await send(headers, payload)).status, what).toBe(status);
+      }
+      expect(await readConductorReports()).toEqual(before);
+    });
+
+    it("takes a body of 64 KB and refuses a bigger or broken one", async () => {
+      const token = await createToken();
+      const put = (raw: string): Promise<Response> =>
+        fetch(`${baseUrl}/orchestrator/report`, { method: "PUT", headers: { ...bearer(token), "Content-Type": "application/json" }, body: raw });
+      const json = JSON.stringify(body());
+      expect((await put(json.padEnd(65536, " "))).status).toBe(200);
+      const tooBig = await put(json.padEnd(65537, " "));
+      expect(tooBig.status).toBe(413);
+      expect(await tooBig.json()).toEqual({ error: "The report is over 64 KB." });
+      const broken = await put("{nope");
+      expect(broken.status).toBe(400);
+      expect(await broken.json()).toEqual({ error: "The report is not valid JSON." });
+    });
+
+    it("goes away with the token", async () => {
+      const token = await createToken();
+      expect((await send(bearer(token), body())).status).toBe(200);
+      expect((await call("DELETE", "/conductor-tokens/drvr", COOKIE)).status).toBe(200);
+      expect(await readConductorReports()).toEqual([]);
+    });
   });
 
   it("has no ticket queue, for the person either", async () => {

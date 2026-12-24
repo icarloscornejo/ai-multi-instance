@@ -10,6 +10,7 @@ import {
   type BoardFilter,
   type CardStatus,
   BLOCKED_STATES,
+  WORKING_STATES,
 } from "../boardModel";
 import { scopeRecords } from "../history";
 import { useBoardData } from "../hooks/useBoardData";
@@ -144,7 +145,7 @@ function Row({ card, layout, onClick }: { card: BoardCard; layout: Layout; onCli
       <RowMain title={card.title} subtitle={card.subtitle} />
       {card.step !== null && <StageBar step={card.step} status={card.status} layout={layout} />}
       <span className="flex md:min-w-0">
-        <StatusLabel kind={card.word.toLowerCase() as StatusKind} showDot />
+        <StatusLabel kind={card.word.toLowerCase() as StatusKind} instanceId={card.instanceId ?? undefined} showDot />
       </span>
       <span className={`${VALUE} hidden ${layout === "list" ? "md:block" : ""}`}>{card.detail}</span>
       <span className={VALUE}>
@@ -364,7 +365,7 @@ export function Board({ orchestrator, instances, entries, needs, liveStatus, onO
       <div className="flex flex-wrap items-center gap-[18px] border-y border-line py-[12px] text-[13px] max-md:gap-[12px]">
         {[
           { label: "Active", value: children.length },
-          { label: "Working", value: cards.filter((card) => card.status === "working").length },
+          { label: "Working", value: cards.filter((card) => WORKING_STATES.includes(card.status)).length },
           { label: "Needs you", value: childNeeds.length, tone: childNeeds.length > 0 ? "text-status-warn" : "" },
           { label: "Closed today", value: data.historyFailed ? "?" : closedToday },
         ].map(({ label, value, tone = "" }) => (

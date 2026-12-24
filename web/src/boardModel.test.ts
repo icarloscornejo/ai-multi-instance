@@ -255,6 +255,16 @@ describe("hook based child states", () => {
     expect(cards.map((card) => card.word)).toEqual(["limited", "error", "blocked_by_dialog", "ended", "unknown"]);
   });
 
+  it("keeps a card with any reported state in a column", () => {
+    const states = ["your_turn", "orchestrator_silent", "unattended", "attention", "orchestrator_turn", "checking", "fixing", "waiting_answer", "paused", "closing", "merge_train", "testing"] as const;
+    for (const state of states) {
+      const one = buildCards(sources({ entries: { "idle-kid": { state: "idle", updatedAt: "x", reported: { state, orchestrator: "Atlas" } } } }));
+      const column = buildColumns(one, ALL).find((found) => found.cards.some((card) => card.key === "idle-kid"));
+      const needs = ["your_turn", "orchestrator_silent", "unattended", "attention"].includes(state);
+      expect(column?.title, state).toBe(needs ? "Waiting" : "Working");
+    }
+  });
+
   it("gives restart and answers no hook word for a child that cannot take them", () => {
     expect(hookWords({ a: entry("limited"), b: entry("ended"), c: entry("unknown"), d: entry("blocked_by_dialog") }))
       .toEqual({ a: "idle" });

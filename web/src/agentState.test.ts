@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentStateLabel, agentStateTone, sortByWaiting } from "./agentState";
+import { agentStateLabel, agentStateTone, shownState, sortByWaiting } from "./agentState";
 import { eachRow } from "../../test-support/eachRow";
 
 type Item = { id: string };
@@ -32,6 +32,22 @@ describe("sortByWaiting", () => {
 
   it("handles an empty list", () => {
     expect(sortByWaiting([], { a: "waiting" })).toEqual([]);
+  });
+});
+
+describe("shownState", () => {
+  const entry = { state: "idle", childState: "stalled", updatedAt: "x" } as const;
+
+  it("takes the reported state, then the child state, then the hook's", () => {
+    expect(shownState({ ...entry, reported: { state: "testing", orchestrator: "Atlas" } })).toBe("testing");
+    expect(shownState(entry)).toBe("stalled");
+    expect(shownState({ state: "idle", updatedAt: "x" })).toBe("idle");
+    expect(shownState(undefined)).toBeUndefined();
+  });
+
+  it("sorts what the report says needs the person first", () => {
+    const sorted = sortByWaiting(items, { b: "testing", c: "your_turn", d: "orchestrator_silent", e: "unattended", a: "attention" });
+    expect(sorted.map((item) => item.id)).toEqual(["a", "c", "d", "e", "b"]);
   });
 });
 

@@ -1,6 +1,7 @@
 // Shared UI primitives for MI 2.0 (V4). Thin wrappers over the class strings in ../ui so the
 // look has one source. No screen adopts them yet.
-import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
+import { useContext, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { AgentEntriesContext } from "../agentState";
 import {
   btnDanger,
   btnGhost,
@@ -74,14 +75,19 @@ export function SegmentedControl<Value extends string>({
 }
 
 // Word plus optional dot, colored by statusTone.
-export function StatusLabel({ kind, showDot = false }: { kind: StatusKind; showDot?: boolean }): ReactElement {
+export function StatusLabel({ kind, showDot = false, instanceId }: { kind: StatusKind; showDot?: boolean; instanceId?: string }): ReactElement {
+  const boss: string | undefined = useContext(AgentEntriesContext)[instanceId ?? ""]?.reported?.orchestrator;
+  let word: string = kind === "possible" ? "Possible wait" : kind.charAt(0).toUpperCase() + kind.slice(1).replace(/_/g, " ");
+  if (boss !== undefined && kind === "orchestrator_turn") word = `${boss}'s turn`;
+  if (boss !== undefined && kind === "orchestrator_silent") word = `${boss} not answering`;
   // V4: heavier for what asks for attention or finished; idle is a hollow dot.
-  const weight: string = ["waiting", "stalled", "failed", "completed", "delivered"].includes(kind) ? "font-[750]" : "font-[650]";
+  const heavy: string[] = ["waiting", "stalled", "failed", "completed", "delivered", "your_turn", "orchestrator_silent", "unattended", "attention"];
+  const weight: string = heavy.includes(kind) ? "font-[750]" : "font-[650]";
   const dot: string = kind === "idle" || kind === "possible" ? "border border-current" : "bg-current";
   return (
     <span className={`inline-flex items-center gap-[6px] text-[11px] leading-[normal] ${weight} ${statusTone(kind)}`}>
       {showDot && <span data-dot="" aria-hidden="true" className={`h-[6px] w-[6px] rounded-full ${dot}`} />}
-      {kind === "possible" ? "Possible wait" : kind.charAt(0).toUpperCase() + kind.slice(1).replace(/_/g, " ")}
+      {word}
     </span>
   );
 }

@@ -9,6 +9,8 @@ type Flat<T> = { [K in keyof T]: T[K] };
 
 export type TypesDrift = [
   Expect<Equals<web.AgentProvider, server.AgentProvider>>,
+  Expect<Equals<web.ReportedState, server.ReportedState>>,
+  Expect<Equals<web.ReportedChild, server.ReportedChild>>,
   Expect<Equals<web.ConversationIdentity["provider"], server.AgentProvider>>,
   Expect<Equals<web.OrchestratorConfig, server.OrchestratorConfig>>,
   Expect<Equals<web.PrEventsSetting, server.PrEventsSetting>>,

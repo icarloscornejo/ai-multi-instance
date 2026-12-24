@@ -1,3 +1,4 @@
+import { shownState } from "./agentState";
 import { formatCompactNumber, PROVIDER_LABELS } from "./liveStatusFormatting";
 import { formatUsage, repoName, scopeRecords } from "./history";
 import type { AgentStatesResponse, ChildState, HistoryRecord, Instance, LiveStatus, SessionData } from "./types";
@@ -66,10 +67,28 @@ export const STATUS_WORDS: Record<CardStatus, string> = {
   unknown: "unknown",
   none: "no status",
   completed: "completed",
+  your_turn: "your_turn",
+  orchestrator_silent: "orchestrator_silent",
+  unattended: "unattended",
+  attention: "attention",
+  orchestrator_turn: "orchestrator_turn",
+  checking: "checking",
+  fixing: "fixing",
+  waiting_answer: "waiting_answer",
+  paused: "paused",
+  closing: "closing",
+  merge_train: "merge_train",
+  testing: "testing",
 };
 
 // Stuck until the person does something, without being a question the agent asked.
-export const BLOCKED_STATES: readonly CardStatus[] = ["limited", "error", "blocked_by_dialog"];
+export const BLOCKED_STATES: readonly CardStatus[] = [
+  "limited", "error", "blocked_by_dialog", "your_turn", "orchestrator_silent", "unattended", "attention",
+];
+// Under way, for the person: the reported states that need nothing from them.
+export const WORKING_STATES: readonly CardStatus[] = [
+  "working", "orchestrator_turn", "checking", "fixing", "waiting_answer", "paused", "closing", "merge_train", "testing",
+];
 // No state to put in a column of its own.
 const NO_STATUS: readonly CardStatus[] = ["none", "ended", "unknown"];
 
@@ -81,7 +100,7 @@ const subtitle = (...parts: (string | null)[]): string => parts.filter((part) =>
 const issueLink = (link: string | undefined): string | null => (link !== undefined && /^https?:\/\//i.test(link) ? link : null);
 
 export const cardStatus = (entry: AgentStatesResponse[string] | undefined): CardStatus =>
-  entry === undefined ? "none" : (entry.childState ?? entry.state);
+  shownState(entry) ?? "none";
 
 // The next or previous sibling in list order, wrapping; the same id when there is none.
 export function adjacentChild(instances: Instance[], childId: string, step: 1 | -1): string {
@@ -192,7 +211,7 @@ export function buildColumns(cards: BoardCard[], { search, repo, group }: BoardF
     ...(["waiting", "stalled", "working", "background", "delivered"] as const).map((status) => ({
       title: status.charAt(0).toUpperCase() + status.slice(1),
       status,
-      cards: withStatus(status, ...(status === "waiting" ? BLOCKED_STATES : [])),
+      cards: withStatus(...(status === "waiting" ? [status, ...BLOCKED_STATES] : status === "working" ? WORKING_STATES : [status])),
     })),
     // Idle under the threshold is none of the five.
     ...(cards.some((card) => card.status === "idle") ? [{ title: "Idle", status: "idle" as const, cards: withStatus("idle") }] : []),

@@ -67,7 +67,7 @@ import {
 import { reconcileFetchedInstances, shouldApplyRefresh } from "./instanceSync";
 import { retryDelayMs } from "./retry";
 import { restartNotice, shouldApplyLateNotice, type RestartNotice } from "./restartAction";
-import { ShownStatesContext } from "./agentState";
+import { AgentEntriesContext, shownState } from "./agentState";
 import type {
   ChildState,
   CreateInstancePayload,
@@ -256,7 +256,8 @@ export function App() {
   const closeActions = useCallback((): void => setActionsId(null), []);
   // What the chips say. agentStates stays the hook's word, which restart and answers depend on.
   const shownStates: Record<string, ChildState> = Object.fromEntries(
-    Object.entries(agentEntries).map(([instanceId, entry]) => [instanceId, entry.childState ?? entry.state]),
+    // The answer's `conductors` key is no entry and matches no instance.
+    Object.entries(agentEntries).map(([instanceId, entry]) => [instanceId, shownState(entry) as ChildState]),
   );
 
   // Orchestrators this device shows as Board. The board only covers the terminal, never unmounts it.
@@ -1073,7 +1074,7 @@ export function App() {
   );
 
   return (
-    <ShownStatesContext.Provider value={shownStates}>
+    <AgentEntriesContext.Provider value={agentEntries}>
     <SendInputContext.Provider value={sendToTerminal}>
     <div
       // index.html asks for viewport-fit=cover, so a notched phone held sideways needs the insets.
@@ -1543,7 +1544,7 @@ export function App() {
       )}
     </div>
     </SendInputContext.Provider>
-    </ShownStatesContext.Provider>
+    </AgentEntriesContext.Provider>
   );
 }
 

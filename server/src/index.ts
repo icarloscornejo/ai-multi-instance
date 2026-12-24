@@ -24,7 +24,7 @@ import { startChildMessageDelivery } from "./childMessage";
 import { startPrEventsPoller } from "./prEventsPoller";
 import { historyStore, nextLocalMidnight } from "./history";
 import { countSystemDynamicPtys, getPtmxMax } from "./ptyCapacity";
-import { apiRouter } from "./routes";
+import { apiRouter, readReportBody } from "./routes";
 import { ensureSessionDataFolders } from "./sessionData";
 import { waitForRestartsToFinish } from "./sessionRestart";
 import { migrateNamedTunnelProtocol } from "./namedTunnel";
@@ -104,6 +104,7 @@ const serverPort: number = Number(process.env.PORT ?? 3001);
 const serverHost: string = process.env.HOST ?? "127.0.0.1";
 
 const app = express();
+app.use("/api/orchestrator/report", readReportBody);
 app.use(express.json());
 app.use("/api", apiRouter);
 

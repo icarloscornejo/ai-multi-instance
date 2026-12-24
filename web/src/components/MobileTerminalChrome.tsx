@@ -3,6 +3,7 @@ import { api } from "../api";
 import { useLiveStatus } from "../hooks/useLiveStatus";
 import type { AgentState, AgentStatesResponse, ChildState,Instance, PrEventsResponse, UpdateInstancePayload } from "../types";
 import { Modal } from "./Modal";
+import { shownState } from "../agentState";
 import { StatusLabel } from "./primitives";
 import { InspectorContent } from "./Sidebar";
 import { ViewSwitch, type WorkspaceView } from "./WorkspaceHeader";
@@ -101,7 +102,7 @@ export function SwitcherDialog({
   return (
     <Modal title="Switch instance" onClose={onClose}>
       {instances.map((candidate) => {
-        const state: ChildState | undefined = states[candidate.id]?.childState ?? states[candidate.id]?.state;
+        const state: ChildState | undefined = shownState(states[candidate.id]);
         return (
           <button
             key={candidate.id}
@@ -114,7 +115,7 @@ export function SwitcherDialog({
             className={rowClassName}
           >
             <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
-            {state !== undefined && <StatusLabel kind={state} showDot />}
+            {state !== undefined && <StatusLabel kind={state} instanceId={candidate.id} showDot />}
           </button>
         );
       })}

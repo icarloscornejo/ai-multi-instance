@@ -63,6 +63,16 @@ function conductorParent(entry: ConductorToken): InstanceRecord {
   };
 }
 
+// Who the conductor's children belong to. A copied entry acts as its orchestrator while that
+// instance lives, so its children stay visible. The creation time too: an id can be reused.
+export function actingOrchestrator(state: DashboardState, entry: ConductorToken): InstanceRecord {
+  return (
+    state.instances.find(
+      (instance) => instance.id === entry.instanceId && instance.createdAt === entry.createdAt && instance.orchestrator !== undefined
+    ) ?? conductorParent(entry)
+  );
+}
+
 // The registry's instances plus one stand-in per conductor, for every lookup of a parent by id.
 export function withConductorParents(state: DashboardState): InstanceRecord[] {
   return [...state.instances, ...(state.conductors ?? []).map(conductorParent)];
@@ -81,7 +91,7 @@ export function publicInstance(instance: InstanceRecord): Omit<InstanceRecord, "
   return rest;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -125,6 +135,7 @@ function refuseNonLocal(request: Request, response: Response): boolean {
 const CONDUCTOR_ROUTES: ReadonlyArray<{ method?: string; path: RegExp }> = [
   { path: /^\/orchestrator\/children(\/.*)?$/ },
   { method: "POST", path: /^\/orchestrator\/locations\/?$/ },
+  { method: "PUT", path: /^\/orchestrator\/report\/?$/ },
   { method: "GET", path: /^\/instances\/agent-states\/?$/ },
   { method: "GET", path: /^\/instances\/[^/]+\/(session-data|terminal-tail|live-status)\/?$/ },
 ];
@@ -145,18 +156,14 @@ export async function conductorGate(request: Request, response: Response, next: 
       next();
       return;
     }
-    // A copied entry acts as its orchestrator while that instance lives, so its children stay visible.
-    // The creation time too: an id can be reused by a newer orchestrator.
-    const orchestrator: InstanceRecord =
-      state.instances.find(
-        (instance) => instance.id === entry.instanceId && instance.createdAt === entry.createdAt && instance.orchestrator !== undefined
-      ) ?? conductorParent(entry);
+    const orchestrator: InstanceRecord = actingOrchestrator(state, entry);
     if (refuseNonLocal(request, response)) return;
     if (!CONDUCTOR_ROUTES.some((route) => (route.method === undefined || route.method === request.method) && route.path.test(request.path))) {
       response.status(401).json({ error: "The conductor token does not open this route." });
       return;
     }
     response.locals.orchestrator = orchestrator;
+    response.locals.conductor = entry;
     next();
   } catch {
     // Not logged, same reason as below.

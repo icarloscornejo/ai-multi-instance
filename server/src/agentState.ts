@@ -8,7 +8,7 @@ import { dialogTitle } from "./dialogScreen";
 import { findPaneAgent, type PaneAgent } from "./paneAgent";
 import { hasBackgroundFooter } from "./paneBackground";
 import { claudeScreen, looksBusy } from "./restartCommand";
-import type { AgentProvider, InstanceRecord } from "./types";
+import type { AgentProvider, InstanceRecord, ReportedChild } from "./types";
 
 export type AgentState = "waiting" | "working" | "idle";
 
@@ -66,6 +66,8 @@ export interface AgentStateEntry {
   // Only on blocked_by_dialog: the first line of the dialog.
   dialog?: string;
   endReason?: string;
+  // Only for the browser, while the child's conductor has a fresh report on it.
+  reported?: ReportedChild;
 }
 
 export interface AgentStateDeps {

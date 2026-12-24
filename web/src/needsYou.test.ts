@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hookWords } from "./hooks/useAgentStates";
 import { formatWaited, isOpenOldestKey, listNeeds } from "./needsYou";
 import type { AgentStatesResponse, Instance } from "./types";
 import { eachRow } from "../../test-support/eachRow";
@@ -28,6 +29,12 @@ describe("listNeeds", () => {
       ["kid", "stalled", "boss"],
       ["solo", "waiting", undefined],
     ]);
+  });
+
+  it("is not disturbed by the conductors list of the same answer", () => {
+    const answer = { ...entries, conductors: [] } as unknown as AgentStatesResponse;
+    expect(listNeeds(answer, INSTANCES)).toEqual(listNeeds(entries, INSTANCES));
+    expect(hookWords(answer).solo).toBe("waiting");
   });
 
   it("names the parent of a conductor's child, which has no instance", () => {

@@ -88,7 +88,7 @@ beforeEach(() => {
 });
 
 // Async on purpose: the fake server lives in this process, so a blocking spawn would deadlock it.
-function runMi(args: string[], env: Record<string, string | undefined> = {}): Promise<MiResult> {
+function runMi(args: string[], env: Record<string, string | undefined> = {}, input?: string): Promise<MiResult> {
   const fullEnvironment: Record<string, string> = {
     PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
     MI_URL: baseUrl,
@@ -100,10 +100,11 @@ function runMi(args: string[], env: Record<string, string | undefined> = {}): Pr
     else fullEnvironment[name] = value;
   }
   return new Promise((resolve) => {
-    execFile(miScript, args, { env: fullEnvironment, timeout: 20_000 }, (error, stdout, stderr) => {
+    const spawned = execFile(miScript, args, { env: fullEnvironment, timeout: 20_000 }, (error, stdout, stderr) => {
       const code: number = error === null ? 0 : typeof error.code === "number" ? error.code : 99;
       resolve({ code, stdout, stderr });
     });
+    if (input !== undefined) spawned.stdin?.end(input);
   });
 }
 
@@ -660,6 +661,29 @@ describe("mi argument validation", () => {
     expect(result.stdout).toContain("main");
     expect(result.stdout).toContain("/docs/orchestrator-guide.md");
     expect(requests).toHaveLength(0);
+  });
+});
+
+describe("mi conductor report", () => {
+  const report = { name: "drvr", orchestrator: { name: "Atlas", computer: "Laptop", sameComputer: true }, children: {} };
+  const conductor = "c".repeat(64);
+
+  it("sends stdin as it is, with the conductor token first", async () => {
+    reply = { status: 200, body: { receivedAt: "2026-12-24T12:00:00.000Z" } };
+    const result = await runMi(["conductor", "report"], { MI_CONDUCTOR_TOKEN: conductor }, JSON.stringify(report));
+    expect(result.code).toBe(0);
+    expect(result.stdout.trim()).toBe("reported");
+    expect(requests).toEqual([expect.objectContaining({ method: "PUT", url: "/api/orchestrator/report", authorization: `Bearer ${conductor}`, body: report })]);
+  });
+
+  it("sends nothing when stdin is not JSON, and prints the reason of a refusal", async () => {
+    const broken = await runMi(["conductor", "report"], {}, "{nope");
+    expect(broken.code).toBe(2);
+    expect(requests).toHaveLength(0);
+    reply = { status: 400, body: { error: "Unknown state." } };
+    const refused = await runMi(["conductor", "report"], {}, JSON.stringify(report));
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("Unknown state.");
   });
 });
 

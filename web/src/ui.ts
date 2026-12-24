@@ -1,3 +1,5 @@
+import type { ReportedState } from "./types";
+
 // Shared className constants for the AI Multi-Instance design system. Centralized
 // here so every modal/screen picks
 // up style changes from one place instead of redefining these strings per file.
@@ -55,6 +57,7 @@ export function segmentedButtonClassName(selected: boolean): string {
 }
 
 export type StatusKind =
+  | ReportedState
   | "waiting"
   | "possible"
   | "stalled"
@@ -78,16 +81,26 @@ export function statusTone(kind: StatusKind): string {
     case "waiting":
     case "limited":
     case "blocked_by_dialog":
+    case "checking":
+    case "fixing":
+    case "waiting_answer":
       return "text-status-warn";
     case "error":
     case "stalled":
     case "failed":
     case "stopped":
+    case "your_turn":
+    case "orchestrator_silent":
+    case "unattended":
+    case "attention":
       return "text-diff-removed";
     case "completed":
     case "delivered":
+    case "testing":
       return "text-diff-added";
     case "working":
+    case "orchestrator_turn":
+    case "closing":
       return "text-status-info";
     default:
       return "text-txt-secondary";

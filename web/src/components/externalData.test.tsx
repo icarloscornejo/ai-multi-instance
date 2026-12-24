@@ -1,9 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { AgentEntriesContext } from "../agentState";
 import { beginAnswer, markTyped, questionKey } from "../externalData";
-import type { AgentState, SessionData, SessionSnapshot } from "../types";
+import type { AgentState, AgentStatesResponse, Instance, SessionData, SessionSnapshot } from "../types";
 import { ExternalData, SessionContext } from "./ExternalData";
 import { Markdown } from "./Markdown";
+import { SessionPanel } from "./SessionPanel";
 
 const markdown = (source: string): string => renderToStaticMarkup(<Markdown source={source} />);
 const QUESTION = { text: "Keep it?", options: [{ label: "Yes", text: "yes" }] };
@@ -45,6 +47,25 @@ describe("Markdown subset", () => {
     const started: number = Date.now();
     markdown("[".repeat(65536));
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe("SessionPanel with a reported state", () => {
+  it("shows the reported chip and still asks what MI sees on the screen", () => {
+    const entry: AgentStatesResponse[string] = { state: "waiting", updatedAt: "2026-12-24T10:00:00Z", reported: { state: "your_turn", orchestrator: "Atlas" } };
+    const child = { id: "c-1", label: "kid", locationPath: "/work/repo", provider: "claude", model: null, createdAt: "2026-12-24T09:00:00Z" } as Instance;
+    const none = (): void => undefined;
+    const html: string = renderToStaticMarkup(
+      <AgentEntriesContext.Provider value={{ "c-1": entry }}>
+        <SessionPanel
+          child={child} entry={entry} restartPending={false} isMobile={false} conversation={false} initialView="terminal"
+          onConversationDisabled={none} onStep={none} onClose={none} onChooseView={none} onTerminalShown={none} onFocusTerminal={none}
+          onOpenFull={none} onSendKey={none} onRestart={none} onCancelSession={none} onDetach={async () => undefined}
+        />
+      </AgentEntriesContext.Provider>,
+    );
+    expect(html).toContain("Your turn");
+    expect(html).toContain("Terminal awaiting input. Read the latest output below.");
   });
 });
 

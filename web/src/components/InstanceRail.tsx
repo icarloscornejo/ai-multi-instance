@@ -199,7 +199,7 @@ function RailRow({
             {instance.label}
           </span>
           <PrBadge pending={prEventsPending} provider={prEventsProvider} />
-          {agentState !== undefined && <RailStatus kind={agentState} />}
+          {agentState !== undefined && <RailStatus kind={agentState} instanceId={instance.id} />}
         </button>
       )}
       {!isEditing && <CloseButton onClose={() => onCloseRequest(instance)} />}
@@ -375,12 +375,12 @@ function GroupRow({
   );
 }
 
-function RailStatus({ kind, isChild = false }: { kind: ChildState | undefined; isChild?: boolean }) {
+function RailStatus({ kind, instanceId, isChild = false }: { kind: ChildState | undefined; instanceId: string; isChild?: boolean }) {
   const size: string = isChild ? "text-[10px] [&>span]:text-[10px]" : "text-[11px]";
   return (
     <span className={`flex shrink-0 ${size}`}>
       {kind !== undefined ? (
-        <StatusLabel kind={kind} showDot />
+        <StatusLabel kind={kind} instanceId={instanceId} showDot />
       ) : (
         <span className="inline-flex items-center gap-[6px] font-[650] text-txt-secondary">
           <span data-dot="" aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
@@ -664,7 +664,7 @@ export function InstanceRail({
               trailing={
                 <>
                   {prBadge(child)}
-                  <RailStatus kind={agentStates[child.id]} isChild />
+                  <RailStatus kind={agentStates[child.id]} instanceId={child.id} isChild />
                 </>
               }
               closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}
@@ -693,7 +693,7 @@ export function InstanceRail({
           trailing={
             <>
               {prBadge(child)}
-              <RailStatus kind={agentStates[child.id]} isChild />
+              <RailStatus kind={agentStates[child.id]} instanceId={child.id} isChild />
             </>
           }
           closeButton={<CloseButton onClose={() => onCloseRequest(child)} />}

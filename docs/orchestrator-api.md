@@ -51,10 +51,50 @@ A conductor token is its own entry in MI (`name`, sha256 `hash`, `createdAt`), n
 - It acts on exactly these routes (the list is `CONDUCTOR_ROUTES` in `server/src/orchestrator.ts`):
   - everything under `/orchestrator/children`
   - `POST /orchestrator/locations`
+  - `PUT /orchestrator/report` ([Conductor report](#conductor-report))
   - `GET /instances/agent-states` (only its children)
   - `GET /instances/:id/session-data`, `GET /instances/:id/terminal-tail` and `GET /instances/:id/live-status` (its children; any other id is 404). `live-status` is where an account's usage is; every answer says its `provider`
 - Every other route answers 401 to it, also with a password session in the same request and on a dashboard with no password. It cannot create or revoke tokens.
 - On a dashboard with no password, a revoked or unknown token counts as no token: the request gets what any anonymous request gets.
+
+## Conductor report
+
+A conductor tells MI who it is and what its children are doing: `mi conductor report` with the report as JSON on stdin, which is `PUT /api/orchestrator/report` with the conductor token (`MI_CONDUCTOR_TOKEN`, else `MI_TOKEN`). Each report replaces the last one.
+
+```bash
+mi conductor report <<'JSON'
+{
+  "name": "conductor-a",
+  "orchestrator": { "name": "Atlas", "computer": "Studio Laptop", "sameComputer": true },
+  "children": {
+    "1a2b3c4d": { "state": "testing", "text": "Running the checks" },
+    "5e6f7a8b": { "state": "orchestrator_turn" }
+  }
+}
+JSON
+```
+
+- `name` is the conductor's own token name. `orchestrator` needs all three keys; `name` and `computer` are 1 to 200 characters. `children` is keyed by child id and may be `{}` (a free conductor). `text` is optional, up to 200 characters.
+- States:
+  - `your_turn`: it waits for the person
+  - `orchestrator_silent`: the orchestrator does not answer
+  - `unattended`: nobody is looking after it
+  - `attention`: something is wrong and needs a look
+  - `orchestrator_turn`: it waits for the orchestrator
+  - `checking`: its work is being checked
+  - `fixing`: it is fixing what a check found
+  - `waiting_answer`: it waits for an answer
+  - `paused`: paused
+  - `closing`: it is being closed
+  - `merge_train`: it waits in line to be merged
+  - `testing`: its tests run
+  - `delivered`: its work is delivered
+  - `working`: it works
+- A stored report answers 200 `{"receivedAt": "<ISO time>"}`.
+- Refusals, in the order of the checks: 400 (not JSON) or 413 (over 64 KB) before the token is looked at; 403 for a conductor token from outside this machine; 401 without a live conductor token; 400 with the reason for an unknown key or state, a missing key or a long text; 404 for another conductor's name or a child that is not its own. A refused report changes nothing: for a 404 on a child, drop that child and send again.
+- While a report is at most 5 minutes old, the browser shows the reported state of each child in it; after that, or for a child that is not in it, MI's own reading. A permission or question MI sees on the screen wins over a reported `working`. A reported state that does not need the person also clears MI's `stalled` guess. `orchestrator_turn` and `orchestrator_silent` show as "<name>'s turn" and "<name> not answering", with the reported orchestrator name.
+- Only the browser sees it: `GET /instances/agent-states` adds `reported: {state, text, orchestrator}` to those children and a `conductors` list of `{name, orchestrator, children, reportAgeMs}`, one per conductor with a report, also an old one or one with no children. A conductor that reads the route, and `mi child list`, still get MI's own reading.
+- The last report of each conductor is kept in `data/conductor-reports.json`, so it survives a restart. Revoking the token removes it.
 
 ## Locations
 

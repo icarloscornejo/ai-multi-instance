@@ -74,6 +74,19 @@ export interface ConductorToken {
   instanceId?: string;
 }
 
+// What a conductor can say about one of its children.
+export type ReportedState =
+  | "your_turn" | "orchestrator_silent" | "unattended" | "attention" | "orchestrator_turn" | "checking" | "fixing"
+  | "waiting_answer" | "paused" | "closing" | "merge_train" | "testing" | "delivered" | "working";
+
+// A child's reported state as the browser receives it.
+export interface ReportedChild {
+  state: ReportedState;
+  text?: string;
+  // The reported name of the orchestrator, for the states that name it.
+  orchestrator: string;
+}
+
 export interface DashboardState {
   schemaVersion: 3;
   config: DashboardConfig;

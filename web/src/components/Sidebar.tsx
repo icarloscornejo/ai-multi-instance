@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { ShownStatesContext } from "../agentState";
+import { AgentEntriesContext, shownState } from "../agentState";
 import {
   PROVIDER_DEFAULT_COMMANDS,
   PROVIDER_LABELS,
@@ -212,8 +212,8 @@ export function InspectorContent({
     }
   }
 
-  const shownState: StatusKind | undefined = useContext(ShownStatesContext)[instance.id] ?? agentState;
-  const statusKind: StatusKind | null = isStopped(liveStatus) ? "stopped" : (shownState ?? null);
+  const shown: StatusKind | undefined = shownState(useContext(AgentEntriesContext)[instance.id]) ?? agentState;
+  const statusKind: StatusKind | null = isStopped(liveStatus) ? "stopped" : (shown ?? null);
   const upstream = displayedBranch === null ? null : upstreamFor(liveStatus, displayedBranch);
   let remote: { text: string; colorClass: string } | null = null;
   if (upstream !== null) {
@@ -237,7 +237,7 @@ export function InspectorContent({
       <Section title="Session">
         {statusKind !== null && (
           <div className="flex">
-            <StatusLabel kind={statusKind} showDot />
+            <StatusLabel kind={statusKind} instanceId={instance.id} showDot />
           </div>
         )}
         <MetricRow label="Provider" value={PROVIDER_LABELS[instance.provider]} />

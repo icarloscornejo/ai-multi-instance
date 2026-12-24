@@ -1,8 +1,13 @@
 import { createContext } from "react";
-import type { AgentState, ChildState } from "./types";
+import type { AgentState, AgentStatesResponse, ChildState } from "./types";
 
-// The state every chip shows: the server's child state, else the hook's.
-export const ShownStatesContext = createContext<Record<string, ChildState>>({});
+// The polled entries, for the chips deep in the tree.
+export const AgentEntriesContext = createContext<AgentStatesResponse>({});
+
+// The state every chip shows: the conductor's report, else the server's child state, else the hook's.
+export function shownState(entry: AgentStatesResponse[string] | undefined): ChildState | undefined {
+  return entry?.reported?.state ?? entry?.childState ?? entry?.state;
+}
 
 const LABELS: Record<AgentState, string> = {
   waiting: "Waiting",
@@ -28,7 +33,10 @@ export function agentStateTone(state: AgentState): string {
 
 // A question, or stuck until the person does something.
 export function needsPerson(state: ChildState | undefined): boolean {
-  return state === "waiting" || state === "limited" || state === "error" || state === "blocked_by_dialog";
+  return (
+    state === "waiting" || state === "limited" || state === "error" || state === "blocked_by_dialog" ||
+    state === "your_turn" || state === "orchestrator_silent" || state === "unattended" || state === "attention"
+  );
 }
 
 // Display order only: callers keep the stored order and never write this result back.

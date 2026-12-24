@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { AgentEntriesContext } from "../agentState";
 import type { StatusKind } from "../ui";
 import { MetricRow, StatusLabel } from "./primitives";
 import { eachRow } from "../../../test-support/eachRow";
@@ -20,6 +21,18 @@ const TONE_BY_KIND: Record<StatusKind, string> = {
   error: "text-diff-removed",
   ended: "text-txt-secondary",
   unknown: "text-txt-secondary",
+  your_turn: "text-diff-removed",
+  orchestrator_silent: "text-diff-removed",
+  unattended: "text-diff-removed",
+  attention: "text-diff-removed",
+  orchestrator_turn: "text-status-info",
+  closing: "text-status-info",
+  checking: "text-status-warn",
+  fixing: "text-status-warn",
+  waiting_answer: "text-status-warn",
+  testing: "text-diff-added",
+  paused: "text-txt-secondary",
+  merge_train: "text-txt-secondary",
 };
 
 describe("StatusLabel", () => {
@@ -28,6 +41,24 @@ describe("StatusLabel", () => {
     expect(markup).toContain(toneClassName);
     expect(markup).toContain(kind.charAt(0).toUpperCase() + kind.slice(1).replace(/_/g, " "));
   }));
+
+  it("says the reported name of the orchestrator", () => {
+    const entry = { state: "idle", updatedAt: "x" } as const;
+    const entries = {
+      one: { ...entry, reported: { state: "orchestrator_turn", orchestrator: "Atlas" } },
+      two: { ...entry, reported: { state: "orchestrator_silent", orchestrator: "Borealis" } },
+    } as const;
+    const markup: string = renderToStaticMarkup(
+      <AgentEntriesContext.Provider value={entries}>
+        <StatusLabel kind="orchestrator_turn" instanceId="one" />
+        <StatusLabel kind="orchestrator_silent" instanceId="two" />
+        <StatusLabel kind="orchestrator_turn" instanceId="missing" />
+      </AgentEntriesContext.Provider>,
+    );
+    expect(markup).toContain("Atlas&#x27;s turn");
+    expect(markup).toContain("Borealis not answering");
+    expect(markup).toContain("Orchestrator turn");
+  });
 
   it("renders the optional dot only when asked", () => {
     expect(renderToStaticMarkup(<StatusLabel kind="waiting" showDot />)).toContain("data-dot");
