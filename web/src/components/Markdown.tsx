@@ -1,6 +1,6 @@
 // Our own Markdown subset (epic decision): headings, lists, tables, bold, italics, code and http
 // links. It only builds React elements, so raw HTML stays text and nothing is ever fetched.
-import { memo, useState, type ReactElement, type ReactNode } from "react";
+import { memo, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 import { safeLink } from "../externalData";
 import { copyText } from "./Sidebar";
 
@@ -76,16 +76,25 @@ function tableHeader(line: string, next: string): string[] | null {
   return header.length === delimiter.length ? header : null;
 }
 
-// Copies the whole value, which may be more than what is on screen. It only writes the clipboard.
-export function CopyButton({ label, value }: { label: string; value: string }): ReactElement {
-  const [copied, setCopied] = useState<boolean | null>(null);
+// What happened, in the words the button shows. Refused, `source` is left selected to copy by hand.
+export async function copyOrSelect(value: string, source?: HTMLElement | null): Promise<string> {
+  if (await copyText(value).catch(() => false)) return "Copied";
+  if (!source) return "Copy failed";
+  // After copyText: its fallback moves the focus and the selection.
+  getSelection()?.selectAllChildren(source);
+  return "Selected, copy it by hand";
+}
+
+// Copies the whole value, which may be more than what is on screen.
+export function CopyButton({ label, value, source }: { label: string; value: string; source?: RefObject<HTMLElement | null> }): ReactElement {
+  const [copied, setCopied] = useState<string | null>(null);
   const copy = async (): Promise<void> => {
-    setCopied(await copyText(value).catch(() => false));
+    setCopied(await copyOrSelect(value, source?.current));
     setTimeout(() => setCopied(null), 1500);
   };
   return (
     <button type="button" aria-label={label} onClick={() => void copy()} className="min-h-[24px] flex-none rounded-sm px-[6px]">
-      <span aria-live="polite">{copied === null ? "Copy" : copied ? "Copied" : "Copy failed"}</span>
+      <span aria-live="polite">{copied ?? "Copy"}</span>
     </button>
   );
 }

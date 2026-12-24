@@ -71,6 +71,11 @@ what the source recorded: never a diff read from the worktree, never an assumed 
 diffs of 64 KiB do not fit in one message, so the producer cuts them to stay under it and sets
 `truncated`, which makes the client drop the added and removed counts.
 
+The two limits (`MAX_TEXT`, 64 KiB per text field, and `MAX_TOOL_RESULT_BYTES`, 512 KiB per tool
+result) live in the contract. A field cut at `MAX_TEXT` is exactly that long, so the client names
+the limit from the length. Claude's exit code comes from the `Exit code N` line it writes first in
+the result of a failed command.
+
 ## Plans and subagents
 
 A `plan` event is the whole plan or todo list, in order, named by its `itemId`: the client replaces

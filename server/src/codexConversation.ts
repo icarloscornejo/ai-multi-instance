@@ -3,11 +3,10 @@
 // repeats them and carries the system prompts and the injected context. Types this does not know are
 // ignored (docs/mi-3.0/transcript-inventory.md), and no record becomes an approval.
 import type { ConversationEvent } from "./conversationContract";
-import { parseConversationEvent } from "./conversationContract";
+import { MAX_TEXT, parseConversationEvent } from "./conversationContract";
 import type { HistoryParser } from "./conversationHistory";
 
-// The contract's own limits for a text field and an error message.
-const MAX_TEXT = 64 * 1024;
+// The contract's own limit for an error message.
 const MAX_ERROR_MESSAGE = 4 * 1024;
 
 const TOOLS: Record<string, "command" | "edit"> = {

@@ -173,6 +173,17 @@ describe("tools", () => {
     expect(events[3]).not.toHaveProperty("summary");
   });
 
+  it("takes the exit code a failed command records, and only that one", () => {
+    const events = parse(
+      toolResult("t1", "Exit code 2\nboom", {}, true),
+      toolResult("t2", "boom", {}, true),
+      toolResult("t3", "Exit code 2\nprinted by a command that succeeded")
+    );
+    expect(events[0]).toMatchObject({ exitCode: 2, output: "Exit code 2\nboom" });
+    expect(events[1]).not.toHaveProperty("exitCode");
+    expect(events[2]).not.toHaveProperty("exitCode");
+  });
+
   it("carries the diff the record holds", () => {
     const patch = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-a", "+b"] }];
     const events = parse(

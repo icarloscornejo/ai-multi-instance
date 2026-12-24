@@ -1,12 +1,46 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { Markdown } from "./Markdown";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Markdown, copyOrSelect } from "./Markdown";
 
 const markdown = (source: string): string => renderToStaticMarkup(<Markdown source={source} />);
 // The text of every code block, as the browser would show it.
 const codeBlocks = (html: string): string[] =>
   [...html.matchAll(/<pre[^>]*>(.*?)<\/pre>/gs)].map(([, body]) => body.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"));
 const count = (html: string, tag: string): number => html.split(`<${tag}`).length - 1;
+
+describe("copying", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Both ways copyText has: the clipboard API, then the hidden textarea.
+  function browser(clipboard: boolean): { written: string[]; selected: unknown[] } {
+    const written: string[] = [];
+    const selected: unknown[] = [];
+    vi.stubGlobal("window", { isSecureContext: true });
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: async (value: string) => (clipboard ? void written.push(value) : Promise.reject(new Error("denied"))) },
+    });
+    vi.stubGlobal("document", {
+      activeElement: null,
+      body: { appendChild: () => {}, removeChild: () => {} },
+      createElement: () => ({ style: {}, focus: () => {}, select: () => {} }),
+      execCommand: () => false,
+    });
+    vi.stubGlobal("getSelection", () => ({ selectAllChildren: (node: unknown) => selected.push(node) }));
+    return { written, selected };
+  }
+
+  it("writes the exact value, or selects the text when the browser refuses both ways", async () => {
+    const element = {} as HTMLElement;
+    const allowed = browser(true);
+    expect(await copyOrSelect("a\n  b\n", element)).toBe("Copied");
+    expect(allowed.written).toEqual(["a\n  b\n"]);
+    expect(allowed.selected).toEqual([]);
+    const refused = browser(false);
+    expect(await copyOrSelect("a", element)).toBe("Selected, copy it by hand");
+    expect(refused.selected).toEqual([element]);
+    expect(await copyOrSelect("a")).toBe("Copy failed");
+  });
+});
 
 describe("fenced code", () => {
   it("keeps the whitespace of the block and offers to copy it", () => {

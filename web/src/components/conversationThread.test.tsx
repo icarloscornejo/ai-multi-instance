@@ -1,8 +1,10 @@
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { parseConversationEvent } from "../../../server/src/conversationContract";
+import { MAX_TEXT, parseConversationEvent } from "../../../server/src/conversationContract";
 import type { ConversationEvent } from "../types";
 import { Thread, keyTurns, toTurns } from "./ConversationThread";
+import { Detail } from "./ConversationTool";
 import { eachRow } from "../../../test-support/eachRow";
 
 let serial = 0;
@@ -28,6 +30,19 @@ const result = (callId: string, status: string, output?: string): ConversationEv
 const render = (events: ConversationEvent[], agent = "Claude"): string => renderToStaticMarkup(<Thread events={events} agent={agent} />);
 const count = (html: string, part: string): number => html.split(part).length - 1;
 const rows = (html: string): string[] => html.match(/<details.*?<\/details>/gs) ?? [];
+
+// What a tool row mounts once opened, in its full view. A closed row draws none of it.
+function detail(events: ConversationEvent[]): string {
+  type Rows = ReturnType<typeof toTurns>[number]["rows"];
+  const tools = (all: Rows): ReactElement[] =>
+    all.flatMap((row) => ("rows" in row ? tools(row.rows) : "event" in row || "plan" in row ? [] : [<Detail {...row} full key={row.key} />]));
+  return renderToStaticMarkup(<>{tools(toTurns(events).flatMap((turn) => turn.rows))}</>);
+}
+// The text of the <pre> blocks, as the browser shows it.
+const blocksOf = (html: string): string[] =>
+  [...html.matchAll(/<pre[^>]*>(.*?)<\/pre>/gs)].map(([, body]) =>
+    body.replace(/<[^>]+>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&"),
+  );
 
 describe("a question in the history", () => {
   it("is read-only: <row> (every row)", () => eachRow(["question", "approval"], (kind) => {
@@ -75,7 +90,7 @@ describe("Thread", () => {
     const [done, failed] = rows(html);
     expect(done).toContain("server/src/index.ts");
     expect(done).toContain("Done");
-    expect(done).toContain("1 file changed");
+    expect(detail(events)).toContain("1 file changed");
     expect(failed).toContain("Failed");
     expect(html).toContain(">Error<");
     expect(html).toContain("The request was rejected.");
@@ -87,7 +102,7 @@ describe("Thread", () => {
     expect(running).not.toMatch(/Done|Failed|Unknown|No result/);
     const orphan: string = render([result("gone", "success", "kept output")]);
     expect(rows(orphan)).toHaveLength(1);
-    expect(orphan).toContain("kept output");
+    expect(detail([result("gone", "success", "kept output")])).toContain("kept output");
   });
 
   it("draws a result that arrived before its call on the call's row", () => {
@@ -124,13 +139,6 @@ describe("Thread", () => {
     expect(second).toContain("Done");
   });
 
-  it("cuts a huge tool summary in the open row", () => {
-    const summary = `${"x".repeat(65_000)} end of summary`;
-    const [row] = rows(render([call("a", "Bash", { summary })]));
-    expect(row).toContain("Truncated");
-    expect(row).not.toContain("end of summary");
-  });
-
   it("says once, above the turns, that the CLI version is not verified", () => {
     const marker = event({ kind: "unsupported", category: "unverified-version" });
     const html: string = render([say("user", "Hi"), marker, say("assistant", "Hello")]);
@@ -160,7 +168,8 @@ describe("Thread", () => {
 
 describe("tool rows", () => {
   const outcome = (fields: object): ConversationEvent => event({ kind: "tool_result", callId: "a", status: "success", ...fields });
-  const open = (events: ConversationEvent[]): string => rows(render(events))[0];
+  // The closed summary line and then the opened detail.
+  const open = (events: ConversationEvent[]): string => rows(render(events))[0] + detail(events);
   const changed = (change: object, extra: object = {}): string =>
     open([call("a", "apply_patch", { tool: "edit" }), outcome({ changes: [{ path: "src/a.ts", change: "modify", ...change }], ...extra })]);
   const DIFF = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n keep\n-- old flag\n+new flag\n+more";
@@ -184,18 +193,74 @@ describe("tool rows", () => {
     expect(none).toContain("Unknown");
   });
 
-  it("cuts long text with a notice, and says when the source cut it", () => {
-    const long: string = open([call("a", "Bash"), outcome({ output: numbered(100) })]);
-    expect(long).toContain("line 40.");
-    expect(long).not.toContain("line 41.");
-    expect(long).toContain("Truncated");
-    expect(long).not.toContain("Cut by the source");
-    expect(open([call("a", "Bash"), outcome({ output: "short", truncated: true })])).toContain("Cut by the source");
+  const UNKNOWN_LIMIT = "The source was cut. Its limit is not recorded.";
+  const SERVER_CUT = "cut this text at 65,536 characters";
+  const ran = (fields: object): ConversationEvent[] => [call("a", "Bash", { tool: "command", summary: "npm test" }), outcome(fields)];
+
+  it("mounts nothing of the detail in a closed row", () => {
+    const html: string = render(ran({ output: "kept output" }));
+    expect(html).toContain("npm test");
+    expect(html).not.toMatch(/<pre|<button|kept output/);
   });
 
-  it("does not call a text cut for the newline that ends it", () => {
-    expect(open([call("a", "Bash"), outcome({ output: "a\n".repeat(40) })])).not.toContain("Truncated");
-    expect(changed({ diff: "+a\n".repeat(400) })).not.toContain("Truncated");
+  it("holds the whole output with its line breaks, with no cut and no notice", () => {
+    const output: string = numbered(500);
+    const html: string = detail(ran({ output }));
+    expect(blocksOf(html)).toEqual(["npm test", output]);
+    expect(html).not.toMatch(/Truncated|was cut|cut this/);
+    expect(html).toContain('aria-label="Copy output"');
+  });
+
+  it("names the server's limit only for the field that reached it", () => {
+    expect(detail(ran({ output: "x".repeat(MAX_TEXT), truncated: true }))).toContain(SERVER_CUT);
+    const exact: string = detail(ran({ output: "x".repeat(MAX_TEXT) }));
+    expect(exact).not.toContain(SERVER_CUT);
+    const short: string = detail(ran({ output: "short", truncated: true }));
+    expect(short).toContain(UNKNOWN_LIMIT);
+    expect(short).not.toContain(SERVER_CUT);
+  });
+
+  it("states the diff limit on a modified file left without a diff, not on a created one", () => {
+    const cut = { truncated: true };
+    const modified: string = changed({}, cut);
+    expect(modified).toContain("No diff available.");
+    expect(modified).toContain("over 512 KiB");
+    expect(changed({ change: "add" }, cut)).not.toContain("512 KiB");
+    expect(changed({})).not.toContain("512 KiB");
+  });
+
+  it("repeats what the agent wrote about its own cut", () => {
+    const claude = "<persisted-output>\nOutput too large (31.6KB). Full output saved to: /tmp/x\n\nPreview (first 2KB):\nrow\n</persisted-output>";
+    expect(detail(ran({ output: claude }))).toContain("The agent kept only the first 2KB of 31.6KB.");
+    const codex = "start …120 tokens truncated… middle …45 chars truncated… end";
+    expect(detail(ran({ output: codex }))).toContain("This output has a truncation marker: 120 tokens and 45 chars.");
+  });
+
+  it("shows a failed command's error first, then the command, the code and the whole record", () => {
+    const output = "running\nTypeError: nope\n    at run (a.js:1)";
+    const html: string = detail(ran({ status: "error", exitCode: 1, output }));
+    const at = (part: string): number => html.indexOf(part);
+    expect(html).toContain("Failed: TypeError: nope");
+    expect(at("Failed: ")).toBeLessThan(at(">Command<"));
+    expect(at(">Command<")).toBeLessThan(at("Exit code 1"));
+    expect(at("Exit code 1")).toBeLessThan(at(">Output<"));
+    expect(blocksOf(html)).toEqual(["npm test", output]);
+  });
+
+  it("picks the line that says what failed: <name> (every row)", () => eachRow([
+    { name: "Node", output: 'file:1\n  throw new TypeError("connection failed");\n  ^\n\nTypeError: connection failed\n\nNode.js v22', line: "TypeError: connection failed" },
+    { name: "Codex script", output: "Script failed\nWall time 0.1 seconds\nOutput:\nTypeError: x", line: "TypeError: x" },
+    { name: "header alone", output: "Script failed\nWall time 0.1 seconds\nOutput:\n", line: "Script failed" },
+    { name: "silent Codex command", output: "Chunk ID: a1\nWall time: 0.1 seconds\nProcess exited with code 1\nOriginal token count: 0\nOutput:\n", line: "Chunk ID: a1" },
+    { name: "no keyword",output: "Exit code 2\nstep one\nstep two\n", line: "step two" },
+  ], ({ output, line }) => {
+    expect(detail(ran({ status: "error", output }))).toContain(`Failed: ${line.replaceAll('"', "&quot;")}<`);
+  }));
+
+  it("invents no exit code and no error line", () => {
+    const html: string = detail(ran({ status: "error" }));
+    expect(html).toContain(">Failed<");
+    expect(html).not.toMatch(/Exit code|Failed:/);
   });
 
   it("keeps the changed path as the target of an empty summary", () => {
@@ -218,17 +283,32 @@ describe("tool rows", () => {
     expect(row).toContain("−1");
   });
 
-  it("does not colour the file header as a change, and draws no line after the last one", () => {
-    const row: string = changed({ diff: `${DIFF}\n` });
-    expect(row).toMatch(/class="block px-\[12px\] ">--- a\/src\/a\.ts</);
-    expect(row).toMatch(/class="block px-\[12px\] bg-diff-removed-dim">-- old flag</);
-    expect(count(row, 'class="block px-')).toBe(DIFF.split("\n").length);
+  it("colours runs of changed lines, not the file header, and keeps the diff exact", () => {
+    const diff = `${DIFF}\n\n+after a blank line`;
+    const row: string = changed({ diff });
+    expect(blocksOf(row)).toEqual([diff]);
+    expect(row).toMatch(/">--- a\/src\/a\.ts\n\+\+\+ b\/src\/a\.ts\n@@/);
+    expect(row).toMatch(/bg-diff-removed-dim">-- old flag\n</);
+    expect(row).toMatch(/bg-diff-added-dim">\+new flag\n\+more\n</);
+    expect(count(row, "bg-diff-added-dim")).toBe(2);
+  });
+
+  it("gives each file one header with its kind and counts", () => {
+    const changes = [
+      { path: "a.ts", change: "add", diff: "+one\n+two" },
+      { path: "b.ts", change: "delete", diff: "-gone" },
+    ];
+    const html: string = detail([call("a", "apply_patch", { tool: "edit" }), outcome({ changes })]);
+    for (const [path, word, added, removed] of [["a.ts", "Added", 2, 0], ["b.ts", "Deleted", 0, 1]] as const) {
+      expect(html).toMatch(new RegExp(`>${path}</span> ${word} <span[^>]*>\\+${added}</span> <span[^>]*>−${removed}<`));
+      expect(count(html, `>${path}</span>`)).toBe(1);
+    }
   });
 
   it("gives no counts when the source cut the event", () => {
     const row: string = changed({ diff: DIFF }, { truncated: true });
     expect(row).not.toContain("+2");
-    expect(row).toContain("Cut by the source");
+    expect(row).toContain(UNKNOWN_LIMIT);
   });
 
   it("summarizes a change that has no diff without inventing lines", () => {
@@ -245,14 +325,6 @@ describe("tool rows", () => {
       expect(row).not.toMatch(/bytes here|differ|Copy diff/);
     }));
 
-  it("shares one diff budget between the files of a row", () => {
-    const changes = ["a", "b"].map((name) => ({ path: `${name}.ts`, change: "add", diff: numbered(300, `+${name}`) }));
-    const row: string = open([call("a", "Edit"), outcome({ changes })]);
-    expect(row).toContain("+a 300.");
-    expect(row).toContain("+b 100.");
-    expect(row).not.toContain("+b 101.");
-    expect(count(row, "+300")).toBe(2);
-  });
 });
 
 const plan = (itemId: string, states: string[], extra: object = {}): ConversationEvent =>
@@ -326,18 +398,25 @@ describe("subagents", () => {
     expect(root).not.toMatch(/Task for routes|routes output|tests output|answer|routes\.ts/);
     expect(count(html, '<article aria-label="You"')).toBe(1);
     expect(count(html, '<article aria-label="Claude"')).toBe(1);
-    // The only buttons are the thread's own copy buttons.
-    expect(html.match(/<button[^>]*>[^<]*/g)?.filter((button) => !button.includes("Copy"))).toEqual([]);
+    // Its own Agent call: a result leaked from a block would add a row.
+    expect(count(root, "<details")).toBe(1);
+    // Nothing to press but the thread's own copy buttons.
+    expect((html.match(/<button[^>]*>[^<]*/g) ?? []).filter((button) => !button.includes("Copy"))).toEqual([]);
     expect(found[0]).toContain("Done");
     expect(found[1]).toContain("Running");
   });
 
   it("pairs calls and keeps the order inside each of two parallel agents", () => {
     const [routes, tests] = blocks(render(TWO_AGENTS));
-    expect(routes).toMatch(/Task for routes.*routes\.ts.*Failed.*routes output.*Routes answer/s);
-    expect(routes).not.toMatch(/tests output|health|Tests answer/);
-    expect(tests).toMatch(/health.*Done.*tests output.*Tests answer/s);
-    expect(tests).not.toMatch(/routes output|Routes answer/);
+    expect(routes).toMatch(/Task for routes.*routes\.ts.*Failed.*Routes answer/s);
+    expect(routes).not.toMatch(/health|Tests answer/);
+    expect(tests).toMatch(/health.*Done.*Tests answer/s);
+    expect(tests).not.toContain("Routes answer");
+    for (const [agentId, own, other] of [["a1", "routes output", "tests output"], ["a2", "tests output", "routes output"]]) {
+      const opened: string = detail(TWO_AGENTS.filter((entry) => entry.agentId === agentId));
+      expect(opened).toContain(own);
+      expect(opened).not.toContain(other);
+    }
   });
 
   it("keeps the plan of the turn active while agents report", () => {

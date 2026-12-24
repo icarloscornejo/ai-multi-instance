@@ -8,7 +8,9 @@ export const CONVERSATION_MAX_EVENTS = 200;
 const MAX_STRING = 256;
 const MAX_LABEL = 1024;
 const MAX_ERROR_MESSAGE = 4 * 1024;
-const MAX_TEXT = 64 * 1024;
+export const MAX_TEXT = 64 * 1024;
+// Past this, serialized, a parser leaves the diff out of a tool result.
+export const MAX_TOOL_RESULT_BYTES: number = 512 * 1024;
 const MAX_OPTIONS = 20;
 const MAX_CATEGORY = 64;
 const MAX_CHANGES = 50;

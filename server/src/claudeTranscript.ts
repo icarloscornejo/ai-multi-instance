@@ -1,19 +1,17 @@
 // Claude Code's transcript records as conversation events. The format is internal to the CLI and
 // changes between versions (docs/mi-3.0/transcript-inventory.md): what is not understood is left
 // out, never guessed. Pure: it opens nothing and logs nothing.
-import { parseConversationEvent } from "./conversationContract";
+import { MAX_TEXT, MAX_TOOL_RESULT_BYTES, parseConversationEvent } from "./conversationContract";
 import type { ConversationEvent, ConversationFileChange } from "./conversationContract";
 import { markerEvent, type TranscriptRecord } from "./transcriptReader";
 
 // ADR-002's ring, and half a message for one tool result.
 const MAX_HELD_EVENTS = 1000;
 const MAX_HELD_BYTES: number = 2 * 1024 * 1024;
-const MAX_EVENT_BYTES: number = 512 * 1024;
 // The contract's own field limits.
 const MAX_ID = 256;
 const MAX_PATH = 1024;
 const MAX_ERROR = 4 * 1024;
-const MAX_TEXT = 64 * 1024;
 
 type Fields = Record<string, unknown>;
 type ToolKind = "read" | "search" | "edit" | "command" | "unknown";
@@ -170,17 +168,20 @@ export function createClaudeParser(
       (record.toolUseResult === undefined && Array.isArray(block.content) && /agentId: [a-z0-9-]+/.test(text));
     const output: string = report ? "" : text;
     const change: ConversationFileChange | undefined = report ? undefined : fileChange(record.toolUseResult, flags);
+    // Claude Code opens the result of a failed command with its code.
+    const exit: RegExpExecArray | null = block.is_error === true ? /^Exit code (\d+)(?:\n|$)/.exec(output) : null;
     const event: Fields = {
       ...base,
       eventId,
       kind: "tool_result",
       callId: callId.slice(0, MAX_ID),
       status: block.is_error === true ? "error" : "success",
+      ...(exit !== null && { exitCode: Number(exit[1]) }),
       ...(output !== "" && { output: cut(output, MAX_TEXT, flags) }),
       ...(change !== undefined && { changes: [change] }),
     };
     // Counted in bytes, as the message is: escaping can make the two cut fields far bigger.
-    if (change?.diff !== undefined && Buffer.byteLength(JSON.stringify(event)) > MAX_EVENT_BYTES) {
+    if (change?.diff !== undefined && Buffer.byteLength(JSON.stringify(event)) > MAX_TOOL_RESULT_BYTES) {
       delete change.diff;
       flags.truncated = true;
     }

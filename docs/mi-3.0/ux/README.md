@@ -19,6 +19,9 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (Light and Dark on
 
 - One line per action: chevron, what it did, result. Collapsed by default; output only when expanded.
 - A native `<details>`, so click, Enter and Space toggle it. 44 px tall on phones.
+- The detail is mounted only when the row is opened: a preview at most 140 px tall that scrolls inside without dragging the thread, then "View full".
+- The full view is a dialog up to 940 px or 94% of the window wide, with everything MI received and a copy button per field. Esc closes it and nothing else. Without clipboard access the text is left selected.
+- A failed action shows the error line first. A cut by the server or the agent is stated, with its limit when it is known.
 
 ## Spacing
 
