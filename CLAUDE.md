@@ -9,3 +9,7 @@ Always name the remote and branch explicitly: `git push <remote> <branch>`. A Pr
 ## Punctuation in published text
 
 Do not use the em-dash character (U+2014) in code, commit messages, PR text or any published content. Use a comma, colon, parentheses or a plain hyphen instead. Check the commit message before running `git commit`, because a hook blocks it otherwise.
+
+## Before asking a question
+
+Read the notes already provided for the task (earlier notes, handoffs and related docs under `docs/`) and check whether they answer it. Ask only if they do not.
