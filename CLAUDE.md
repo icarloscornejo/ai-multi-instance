@@ -5,3 +5,7 @@ Change existing files only with the Edit tool. Never write to them from Bash, in
 ## Pushing
 
 Always name the remote and branch explicitly: `git push <remote> <branch>`. A PreToolUse hook denies a push whose destination it cannot read, such as a bare `git push`.
+
+## Punctuation in published text
+
+Do not use the em-dash character (U+2014) in code, commit messages, PR text or any published content. Use a comma, colon, parentheses or a plain hyphen instead. Check the commit message before running `git commit`, because a hook blocks it otherwise.
