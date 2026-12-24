@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useConversationWidth, useTextSize } from "../hooks/useHostPrefs";
+import { ConversationEdges } from "./ConversationEdges";
 import { CONVERSATION_DISABLED } from "../../../server/src/conversationFlags";
 import { conversationOutbox, hidden, useOutbox, type Outgoing } from "../conversationOutbox";
 import { conversationStore, sensitiveActionsAllowed, useConversation, type ConversationState } from "../conversationStore";
@@ -136,7 +138,7 @@ function Loading(): ReactNode {
   }, []);
   if (!shown) return null;
   return (
-    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-[14px] p-[20px]">
+    <div className="convo convo-band flex flex-col gap-[14px] py-[20px]">
       <span className="sr-only">Loading conversation</span>
       {["w-[40%] self-end", "w-[85%]", "w-[70%]", "w-[55%] self-end", "w-[80%]"].map((shape) => (
         <div key={shape} aria-hidden="true" className={`skel h-[16px] ${shape}`} />
@@ -157,8 +159,8 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
     <div
       className={
         docked
-          ? "mx-auto my-[12px] flex w-[calc(100%-40px)] max-w-[820px] flex-wrap items-center gap-[12px] rounded-md border border-line2 bg-panel2 px-[12px] py-[8px]"
-          : "m-auto flex max-w-[480px] flex-col items-center gap-[10px] p-[20px] text-center"
+          ? "convo convo-band my-[12px] flex flex-wrap items-center gap-[12px] rounded-md border border-line2 bg-panel2 px-[12px] py-[8px]"
+          : "convo m-auto flex max-w-[480px] flex-col items-center gap-[10px] p-[20px] text-center"
       }
     >
       {notice.welcome && <Icon name="author" size={32} />}
@@ -202,9 +204,14 @@ interface ConversationPanelProps {
   onOpenTerminal: (focusTerminal?: boolean) => void;
   // The server turned the view off.
   onDisabled: () => void;
+  // Desktop, full view: the column's edges can be dragged. Else it uses all the width.
+  resizable?: boolean;
 }
 
-export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, onDisabled }: ConversationPanelProps) {
+export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, onDisabled, resizable = false }: ConversationPanelProps) {
+  // The percent is all that matters here: there is no old px zoom for this scope.
+  const size: number = useTextSize("conversation", 0);
+  const width: number = useConversationWidth();
   const state: ConversationState = useConversation(instanceId);
   const store = conversationStore(instanceId);
   const errorCode: string | undefined = state.error?.code;
@@ -249,7 +256,14 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
   });
   const arrival = useMemo(() => ({ fresh: state.fresh, enter }), [state.fresh, enter]);
   return (
-    <div id={id} role="tabpanel" aria-label="Conversation" tabIndex={-1} className={`${panelClassName} flex-col`}>
+    <div
+      id={id}
+      role="tabpanel"
+      aria-label="Conversation"
+      tabIndex={-1}
+      className={`${panelClassName} flex-col`}
+      style={{ "--convo-size": size / 100, "--convo-width": resizable ? `${width}px` : "100vw" } as CSSProperties}
+    >
       {/* Kept while empty, so the scroll is wired from the start. */}
       <div className={thread ? "relative min-h-0 flex-1" : "hidden"}>
         <div
@@ -258,34 +272,50 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
           aria-label="Messages"
           tabIndex={0}
           onScroll={onScroll}
-          className="relative h-full overflow-auto p-[20px] [overflow-anchor:none] max-md:px-[14px]"
+          className="relative h-full overflow-auto px-[20px] py-[calc(20px*var(--convo-size,1))] [overflow-anchor:none] max-md:px-[14px]"
         >
-          <div ref={content} className="mx-auto flex max-w-[820px] flex-col gap-[16px]">
-            {/* Headings inside a message are h3: this keeps the page's outline in order. */}
-            <h2 className="sr-only">Messages</h2>
-            <History state={state} instanceId={instanceId} />
-            <ArrivalContext.Provider value={arrival}>
-              <Thread key={state.events[0]?.conversationKey} events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} status={state.status} />
-            </ArrivalContext.Provider>
-            {rows.map((message) => (
-              <LocalRow key={message.actionId} conversationKey={conversationKey} message={message} />
-            ))}
+          {/* Holds the edges beside the text, which the hook must not take for rows. */}
+          <div className="relative mx-auto min-h-full max-w-[var(--convo-width)]">
+            <div ref={content} className="convo flex flex-col gap-[16px]">
+              {/* Headings inside a message are h3: this keeps the page's outline in order. */}
+              <h2 className="sr-only">Messages</h2>
+              <History state={state} instanceId={instanceId} />
+              <ArrivalContext.Provider value={arrival}>
+                <Thread key={state.events[0]?.conversationKey} events={state.events} agent={AGENTS[state.identity?.provider ?? "custom"]} status={state.status} />
+              </ArrivalContext.Provider>
+              {rows.map((message) => (
+                <LocalRow key={message.actionId} conversationKey={conversationKey} message={message} />
+              ))}
+            </div>
+            {resizable && thread && <ConversationEdges />}
           </div>
         </div>
         {!atEnd && (
-          <Button onClick={toEnd} className="absolute bottom-[10px] left-1/2 -translate-x-1/2 shadow-modal">
+          <Button onClick={toEnd} className="convo absolute bottom-[10px] left-1/2 -translate-x-1/2 shadow-modal">
             Latest
           </Button>
         )}
       </div>
       {/* Outside the scroll, so the thread cannot push it away. Always in the tree, so a change
           is announced. */}
-      <div
-        role="status"
-        className={`empty:absolute ${thread ? "max-h-[40%] flex-none overflow-auto" : "flex min-h-0 flex-1 overflow-auto"}`}
-      >
-        {view.loading && <Loading key={instanceId} />}
-        {notice && <Notice notice={notice} docked={thread} onRetry={store.retry} onOpenTerminal={onOpenTerminal} />}
+      {/* The same parent always, so the status is never remounted. */}
+      <div className={thread ? "contents" : "relative flex min-h-0 flex-1"}>
+        <div
+          role="status"
+          className={`empty:absolute ${thread ? "max-h-[40%] flex-none overflow-auto" : "flex min-h-0 flex-1 overflow-auto"}`}
+        >
+          {view.loading && <Loading key={instanceId} />}
+          {notice && <Notice notice={notice} docked={thread} onRetry={store.retry} onOpenTerminal={onOpenTerminal} />}
+        </div>
+        {/* A new conversation: the message box has a width to change too. Beside the status, so
+            they are not read out with the notice. */}
+        {resizable && !thread && canCompose(state) && (
+          <div className="pointer-events-none absolute inset-0 overflow-hidden px-[20px]">
+            <div className="relative mx-auto h-full max-w-[var(--convo-width)]">
+              <ConversationEdges />
+            </div>
+          </div>
+        )}
       </div>
       {/* Above the card, so the card is what sits on the composer. */}
       <SendRefusal refusal={refusal} onOpenTerminal={noticeTerminal ? undefined : onOpenTerminal} />

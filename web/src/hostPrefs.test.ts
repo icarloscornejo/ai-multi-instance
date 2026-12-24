@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  clampConversationWidth,
+  getHostConversationWidth,
   getHostDefaultView,
-  getHostFontSize,
   getHostInspectorVisible,
+  getHostTextSize,
   preferredView,
   removeBoardChoice,
+  setHostConversationWidth,
   setHostDefaultView,
-  setHostFontSize,
   setHostInspectorVisible,
   setHostInstanceView,
+  setHostTextSize,
+  stepTextSize,
 } from "./hostPrefs";
 
 const STORAGE_KEY = "ccdash.inspectorVisible";
@@ -25,18 +29,75 @@ beforeEach(() => {
   });
 });
 
-describe("terminal font size scopes", () => {
-  it("keeps the main and panel sizes apart", () => {
-    expect(getHostFontSize(13)).toBe(13);
-    expect(getHostFontSize(13, "panel")).toBe(13);
-    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
-    vi.stubGlobal("CustomEvent", class { constructor(public type: string, public init: unknown) {} });
-    setHostFontSize(16, "panel");
-    expect(getHostFontSize(13, "panel")).toBe(16);
-    expect(getHostFontSize(13)).toBe(13);
-    setHostFontSize(11);
-    expect(getHostFontSize(13)).toBe(11);
-    expect(getHostFontSize(13, "panel")).toBe(16);
+const stubWindow = (): ReturnType<typeof vi.fn> => {
+  const dispatchEvent = vi.fn();
+  vi.stubGlobal("window", { dispatchEvent });
+  return dispatchEvent;
+};
+
+describe("text size", () => {
+  beforeEach(() => void stubWindow());
+
+  it("steps by 10 from 70 to 120 and reads junk as 100", () => {
+    expect([stepTextSize(70, -1), stepTextSize(120, 1), stepTextSize(100, -1), stepTextSize(100, 1)]).toEqual([70, 120, 90, 110]);
+    for (const [stored, read] of [["", 100], ["x", 100], ["0", 100], ["-5", 100], ["85", 90], ["300", 120]] as const) {
+      storage.set("ccdash.terminalSize", stored);
+      expect(getHostTextSize("main", 13)).toBe(read);
+    }
+  });
+
+  it.each([
+    [13, 10, 80], [13, 11, 80], [13, 12, 90], [13, 13, 100], [13, 14, 110], [13, 14.9, 110], [13, 15, 120], [13, 18, 120],
+    [12, 10, 80], [12, 11, 90], [12, 12, 100], [12, 13, 110], [12, 14, 120], [12, 16, 120],
+  ])("turns an old zoom on base %s px of %s px into %s%%", (basePx: number, px: number, size: number) => {
+    storage.set("ccdash.fontSize", String(px));
+    expect(getHostTextSize("main", basePx)).toBe(size);
+  });
+
+  it("prefers the new size over the old zoom and leaves the old key alone", () => {
+    storage.set("ccdash.fontSize", "16");
+    setHostTextSize(80, "main");
+    expect(getHostTextSize("main", 13)).toBe(80);
+    expect(storage.get("ccdash.fontSize")).toBe("16");
+  });
+
+  it("keeps the three sizes apart", () => {
+    setHostTextSize(120, "panel");
+    setHostTextSize(70, "conversation");
+    expect([getHostTextSize("main", 13), getHostTextSize("panel", 13), getHostTextSize("conversation", 13)]).toEqual([100, 120, 70]);
+  });
+
+  it("applies a change the browser cannot save, until a later save works", () => {
+    const dispatchEvent = stubWindow();
+    const refused = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    setHostTextSize(110, "conversation");
+    setHostConversationWidth(900);
+    expect([getHostTextSize("conversation", 13), getHostConversationWidth()]).toEqual([110, 900]);
+    expect(dispatchEvent).toHaveBeenCalledTimes(2);
+    refused.mockRestore();
+    setHostTextSize(90, "conversation");
+    setHostConversationWidth(800);
+    expect([storage.get("ccdash.conversationSize"), storage.get("ccdash.conversationWidth")]).toEqual(["90", "800"]);
+  });
+});
+
+describe("conversation width", () => {
+  it("is 820 px until one is saved, and keeps a width larger than any window", () => {
+    expect(getHostConversationWidth()).toBe(820);
+    for (const junk of ["x", "359", "-1", "Infinity"]) {
+      storage.set("ccdash.conversationWidth", junk);
+      expect(getHostConversationWidth()).toBe(820);
+    }
+    storage.set("ccdash.conversationWidth", "3000");
+    expect(getHostConversationWidth()).toBe(3000);
+  });
+
+  it("is limited to 360 px and the free space, which wins when it is smaller", () => {
+    expect([clampConversationWidth(359, 1200), clampConversationWidth(360, 1200), clampConversationWidth(1900, 1200)]).toEqual([360, 360, 1200]);
+    expect(clampConversationWidth(820, 300)).toBe(300);
+    expect(clampConversationWidth(733.4, 1200)).toBe(733);
   });
 });
 

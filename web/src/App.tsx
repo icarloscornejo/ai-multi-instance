@@ -33,6 +33,7 @@ import {
   setHostInspectorVisible,
   setHostInstanceView,
 } from "./hostPrefs";
+import { TextSizeButtons } from "./components/TextSizeButtons";
 import { WorkspaceHeader } from "./components/WorkspaceHeader";
 import { isPlainTerminal, sessionStatus } from "./liveStatusFormatting";
 import { SessionPanel } from "./components/SessionPanel";
@@ -1193,6 +1194,14 @@ export function App() {
               undefined
             }
             tabs={sessionTabs}
+            textSize={
+              <TextSizeButtons
+                scope={conversationShown ? "conversation" : "main"}
+                basePx={activeInstance.fontSize}
+                percent
+                className="flex h-[38px] w-[34px] shrink-0 items-center justify-center rounded-sm border border-transparent bg-transparent text-[12px] text-txt-primary transition-colors hover:bg-soft"
+              />
+            }
             detailsOpen={inspectorOpen}
             onToggleDetails={toggleInspector}
           />
@@ -1348,6 +1357,7 @@ export function App() {
                 <ConversationBoundary key={activeInstance.id} instanceId={activeInstance.id} onOpenTerminal={openTerminalTab}>
                   <ConversationPanel
                     instanceId={activeInstance.id}
+                    resizable={!isMobile}
                     wait={agentEntries[activeInstance.id]?.wait}
                     turn={agentEntries[activeInstance.id]?.turnStartedAt}
                     onOpenTerminal={openTerminalTab}

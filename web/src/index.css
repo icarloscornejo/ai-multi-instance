@@ -357,6 +357,17 @@ select {
   outline: 2px solid var(--color-ink);
   outline-offset: 3px;
 }
+/* Conversation's text size: scales text, icons and spaces together. ConversationPanel sets it. */
+.convo {
+  zoom: var(--convo-size, 1);
+}
+/* As wide as the column at any size: zoom multiplies px, so they are divided first. */
+.convo-band {
+  margin-inline: auto;
+  width: calc(100% - var(--convo-gutter, 40px) / var(--convo-size, 1));
+  max-width: calc(var(--convo-width, 820px) / var(--convo-size, 1));
+}
+
 /* El rail recorta con overflow-y-auto: ahi el anillo se dibuja hacia adentro para no perderse */
 .rail-scroll :focus-visible {
   outline-offset: -2px;

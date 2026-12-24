@@ -8,19 +8,21 @@ interface WorkspaceHeaderProps {
   instanceId?: string;
   state?: StatusKind;
   tabs: ReactNode;
+  // The text size buttons of the open tab.
+  textSize?: ReactNode;
   detailsOpen: boolean;
   onToggleDetails: () => void;
 }
 
 // The one top bar of the desktop. It spans the session and the Details panel, so its center
 // stays put when the panel opens.
-export function WorkspaceHeader({ label, instanceId, state, tabs, detailsOpen, onToggleDetails }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ label, instanceId, state, tabs, textSize, detailsOpen, onToggleDetails }: WorkspaceHeaderProps) {
   return (
     <header className="@container col-span-2 col-start-2 row-start-1 h-[48px] min-w-0 shrink-0 border-b border-line bg-panel">
       {/* Equal side tracks keep the middle in the middle. A narrow bar gives that up to fit. */}
       <div className="grid h-full grid-cols-[minmax(200px,1fr)_minmax(0,auto)_minmax(200px,1fr)] items-stretch gap-[10px] px-[12px] @max-[640px]:grid-cols-[auto_minmax(0,1fr)_auto]">
         <div className="min-w-0">{tabs}</div>
-        <div className="flex min-w-0 items-center justify-center gap-[10px]">
+        <div className="flex min-w-0 items-center justify-center gap-[10px] overflow-hidden">
           <span title={label} className="min-w-0 truncate text-[14px] font-[650] leading-[normal] text-txt-bright">
             {label}
           </span>
@@ -30,7 +32,8 @@ export function WorkspaceHeader({ label, instanceId, state, tabs, detailsOpen, o
             </span>
           )}
         </div>
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-end gap-[2px]">
+          {textSize}
           <button
             type="button"
             aria-label="Details"

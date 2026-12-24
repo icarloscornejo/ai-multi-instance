@@ -11,8 +11,21 @@ const NEAR_TOP_PX = 200;
 // How long after a release a click may still come.
 const CLICK_WAIT_MS = 300;
 
+// Where in the text the reader is, to find it again after a reflow: `part` of the way into the
+// element at the top edge. `width` and `shown` are the content's width in its own px and on screen,
+// `path` the child index at each step down to that element.
+interface Reading {
+  part: number;
+  width: number;
+  shown: number | undefined;
+  path: number[];
+}
+
+// A live message splits its text into spans that are gone when the thread is drawn again.
+const TEXT_BLOCKS = new Set(["P", "H3", "LI"]);
+
 // Kept for the life of the page. `generation` tells a position of replaced content apart.
-const positions = new Map<string, { generation: number; top: number }>();
+const positions = new Map<string, { generation: number; top: number; reading?: Reading }>();
 
 interface Press {
   // Something was growing when it began, before the press completed it.
@@ -52,6 +65,7 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
   // The rows on screen and where they were.
   const anchors = useRef<{ node: HTMLElement; top: number }[]>([]);
   const anchorScroll = useRef<number>(0);
+  const reading = useRef<(Reading & { node: HTMLElement }) | null>(null);
   const [reveal] = useState<Reveal>(createReveal);
   // A row animates once: a regrouping or an older page can build it again.
   const entered = useRef(new Set<string>());
@@ -66,20 +80,54 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
     last.current = box.scrollTop;
   };
 
+  const readAt = (box: HTMLElement): (Reading & { node: HTMLElement }) | null => {
+    let node: HTMLElement | null = content.current;
+    if (node === null) return null;
+    const edge: number = box.getBoundingClientRect().top;
+    const path: number[] = [];
+    while (!TEXT_BLOCKS.has(node.tagName)) {
+      const children = Array.from(node.children) as HTMLElement[];
+      const index: number = children.findIndex((child) => {
+        const rect = child.getBoundingClientRect();
+        return rect.bottom > edge && rect.top < edge + 40;
+      });
+      if (index < 0) break;
+      path.push(index);
+      node = children[index]!;
+    }
+    const rect = node.getBoundingClientRect();
+    return {
+      node,
+      path,
+      part: rect.height > 0 ? (edge - rect.top) / rect.height : 0,
+      width: content.current!.offsetWidth,
+      shown: content.current!.getBoundingClientRect().width,
+    };
+  };
+
+  const placeReading = (box: HTMLElement, node: HTMLElement, part: number): void => {
+    const rect = node.getBoundingClientRect();
+    if (rect.height > 0) write(box, box.scrollTop + onScreen(node, box) + part * rect.height);
+  };
+
   const remember = (): void => {
     const box = scroller.current;
     if (box === null) return;
     anchors.current = Array.from(content.current?.querySelectorAll<HTMLElement>("[data-item]") ?? []).flatMap((node) => {
       const top: number = placeOf(node, box);
-      return top + node.offsetHeight > box.scrollTop && top < box.scrollTop + box.clientHeight ? [{ node, top }] : [];
+      return top + node.getBoundingClientRect().height > box.scrollTop && top < box.scrollTop + box.clientHeight ? [{ node, top }] : [];
     });
     anchorScroll.current = box.scrollTop;
+    reading.current = readAt(box);
   };
 
   // A row of a block or a group closed since is stood for by what stayed on screen.
   const standIn = (node: HTMLElement): HTMLElement | undefined =>
     node.closest<HTMLElement>("[data-agent]:not([open])") ??
     (node.hidden ? node.closest("[data-group]")?.querySelectorAll<HTMLElement>("[data-item]")[0] : node);
+
+  // The text wraps differently since the reading position was taken.
+  const reflowed = (): boolean => reading.current?.node.isConnected === true && content.current?.offsetWidth !== reading.current.width;
 
   const place = (): void => {
     const box = scroller.current;
@@ -90,8 +138,13 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
       const moved: number = onScreen(pressed.row, box) - pressed.at;
       if (moved !== 0) write(box, box.scrollTop + moved);
     } else if (following.current) {
+      // Nothing is being read: a later scroll up must not be measured against an old width.
+      reading.current = null;
       write(box, box.scrollHeight);
       return;
+    } else if (reflowed()) {
+      // Another text size or column width: the rows' tops alone would let their text move.
+      placeReading(box, reading.current!.node, reading.current!.part);
     } else {
       for (const held of anchors.current) {
         const node = standIn(held.node);
@@ -114,7 +167,16 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
   };
 
   useLayoutEffect(() => {
-    if (saved !== undefined && scroller.current !== null) write(scroller.current, saved.top);
+    const box = scroller.current;
+    if (saved === undefined || box === null) return;
+    write(box, saved.top);
+    // Left at another size or width, the same scrollTop is another passage.
+    const was: Reading | undefined = saved.reading;
+    const now = content.current;
+    if (was === undefined || now === null || (now.offsetWidth === was.width && now.getBoundingClientRect().width === was.shown)) return;
+    let node: HTMLElement | undefined = now;
+    for (const index of was.path) node = node?.children[index] as HTMLElement | undefined;
+    if (node !== undefined) placeReading(box, node, was.part);
   }, [saved]);
   useLayoutEffect(place);
   // Growth without a render: expanding a row, a resized window, fonts, a row coming in.
@@ -194,9 +256,12 @@ export function useThreadScroll(instanceId: string, generation: number, onNearTo
       endPress();
     }
     setAtEnd(following.current);
+    // While dragging, the scroll we wrote arrives when the text has wrapped again but before
+    // the resize notice: taking the position then would lose the passage.
+    if (Math.abs(box.scrollTop - last.current) <= 1 && reflowed()) place();
+    else remember();
     if (following.current) positions.delete(instanceId);
-    else positions.set(instanceId, { generation, top: at });
-    remember();
+    else positions.set(instanceId, { generation, top: box.scrollTop, reading: reading.current ?? undefined });
     if (!following.current && at < NEAR_TOP_PX) onNearTop();
   };
 

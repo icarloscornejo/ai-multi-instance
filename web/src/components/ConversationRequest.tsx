@@ -79,7 +79,7 @@ interface RequestProps {
 }
 
 const cardClassName: string =
-  "mx-auto mt-[8px] flex max-h-[60%] w-[calc(100%-40px)] max-w-[820px] flex-none flex-col gap-[10px] overflow-auto rounded-lg border border-line2 bg-panel p-[12px] text-[14px] text-txt-primary max-md:w-[calc(100%-28px)]";
+  "convo convo-band mt-[8px] flex max-h-[60%] flex-none flex-col gap-[10px] overflow-auto rounded-lg border border-line2 bg-panel p-[12px] text-[14px] text-txt-primary max-md:[--convo-gutter:28px]";
 const detailClassName: string =
   "max-h-[30vh] min-h-[40px] flex-none overflow-auto whitespace-pre-wrap break-all rounded-sm p-[12px] font-mono text-[12.5px] text-txt-primary";
 const row: string = "flex flex-wrap items-center gap-[8px]";

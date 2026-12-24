@@ -67,6 +67,8 @@ beforeEach(() => {
   roots = [];
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("fetch", fakeFetch);
+  const stored = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
   animations.length = 0;
   fakeDocument.visibilityState = "visible";
 });
@@ -810,6 +812,42 @@ describe("the reading position", () => {
     row.offsetTop = 300;
     await change("p-gap", 2, said2("p-gap", 2, "More"));
     expect(box.scrollTop).toBe(280);
+  });
+
+  // A new text size or column width reflows the thread under the reader.
+  it.each([
+    [667, 240],
+    [800, 200],
+  ])("keeps what is read when the thread comes to be %i px wide", async (width: number, top: number) => {
+    const id = `p-reflow-${width}`;
+    const panel = await running(id);
+    const box = sized(panel);
+    const content = box.childNodes[0].childNodes[0] as FakeElement;
+    content.offsetWidth = 800;
+    content.offsetHeight = 1000;
+    await scroll(box, 200);
+    content.offsetWidth = width;
+    content.offsetHeight = 1200;
+    box.scrollHeight = 1200;
+    await panel.update({});
+    expect(box.scrollTop).toBe(top);
+  });
+
+  it("does not pull back the first scroll up after a new width at the end", async () => {
+    const panel = await running("p-end-reflow");
+    const box = sized(panel);
+    const content = box.childNodes[0].childNodes[0] as FakeElement;
+    content.offsetWidth = 800;
+    content.offsetHeight = 1000;
+    await scroll(box, 200);
+    await scroll(box, 600);
+    content.offsetWidth = 667;
+    content.offsetHeight = 1200;
+    box.scrollHeight = 1200;
+    await panel.update({});
+    await scroll(box, box.scrollTop);
+    await scroll(box, 300);
+    expect(box.scrollTop).toBe(300);
   });
 
   it("animates nothing for 200 events while reading above", async () => {

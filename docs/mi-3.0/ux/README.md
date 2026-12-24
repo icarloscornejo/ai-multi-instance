@@ -31,7 +31,7 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype dra
 
 ## Spacing
 
-- Thread column up to 820 px, centered; 20 px side padding, 14 px on phones.
+- Thread column and message box share one width, centered: 820 px by default, dragged by either edge on desktop from 360 px to the free space. Text size 70 to 120% scales the whole view. 20 px side padding, 14 px on phones.
 - Text 15 px with line height 1.55; 24 px between turns, 10 px between the rows of an agent's turn.
 - Your messages have a left border and "You". The agent's text has no box and hangs on a timeline under its name.
 - Small text uses the secondary text color; the dim one misses AA contrast in light.

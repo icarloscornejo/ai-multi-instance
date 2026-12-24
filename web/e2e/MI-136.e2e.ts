@@ -155,7 +155,8 @@ test("keyboard, the saved panel and a plain terminal", async ({ page }) => {
   await expect(tab(page, "Terminal")).toBeFocused();
   // The shown terminal decides about the focus two frames later: Tab after that.
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  await page.keyboard.press("Tab");
+  // The three text size buttons sit before Details.
+  for (let press = 0; press < 4; press += 1) await page.keyboard.press("Tab");
   await expect(toggle(page)).toBeFocused();
   await expect(tab(page, "Details")).toHaveCount(0);
   await page.keyboard.press("Enter");

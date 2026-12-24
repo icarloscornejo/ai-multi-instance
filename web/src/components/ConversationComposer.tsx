@@ -94,7 +94,8 @@ interface ComposerProps {
 export type { Refusal };
 
 const note: string = "flex flex-wrap items-center gap-[8px] text-[13px] text-txt-secondary";
-const column: string = "mx-auto w-full max-w-[860px] flex-none px-[20px] max-md:px-[14px]";
+// The thread's size and width: see .convo-band.
+const column: string = "convo convo-band flex-none max-md:[--convo-gutter:28px]";
 const popup: string = "rounded-[15px] border border-line2 bg-panel2";
 const round: string = "rounded-full!";
 

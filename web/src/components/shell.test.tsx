@@ -149,6 +149,14 @@ describe("WorkspaceHeader", () => {
     expect(markup).toContain('aria-expanded="true"');
   });
 
+  it("puts the size buttons between the name and Details", () => {
+    const markup: string = renderToStaticMarkup(
+      <WorkspaceHeader label="api-gateway" tabs={<b>tabs</b>} textSize={<i>sizes</i>} detailsOpen onToggleDetails={noop} />,
+    );
+    expect(markup.indexOf("api-gateway")).toBeLessThan(markup.indexOf("<i>sizes</i>"));
+    expect(markup.indexOf("<i>sizes</i>")).toBeLessThan(markup.indexOf('aria-label="Details"'));
+  });
+
   it("shows no state word without a state, and says when Details is closed", () => {
     const markup: string = bar(false);
     expect(markup).not.toContain("Working");

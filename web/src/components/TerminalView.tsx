@@ -17,7 +17,9 @@ import {
 } from "../connectionHealth";
 import { logConnection } from "../connectionLog";
 import { useWakeRetry } from "../hooks/useWakeRetry";
-import { FONT_SIZE_CHANGE_EVENT, getHostFontSize, setHostFontSize, type FontSizeChange, type ZoomScope } from "../hostPrefs";
+import { stepHostTextSize } from "../hostPrefs";
+import { useTextSize } from "../hooks/useHostPrefs";
+import { TextSizeButtons } from "./TextSizeButtons";
 import { PROVIDER_OPTIONS } from "../providerOptions";
 import { INITIAL_RECONNECT_STATE, reduceConnection, type ReconnectState } from "../reconnectPolicy";
 import {
@@ -56,59 +58,8 @@ const NOT_SENT_NOTICE_MS = 6_000;
 const NOT_SENT_NOTICE = "Not sent: input typed while reconnecting.";
 const SOCKET_STATE_NAMES = ["connecting", "open", "closing", "closed"] as const;
 
-// Mostly 1px steps; 14.9 is inserted between 14 and 15 because that jump felt too big.
-const FONT_SIZES = [10, 11, 12, 13, 14, 14.9, 15, 16, 17, 18] as const;
-const MIN_FONT_SIZE = FONT_SIZES[0];
+// What 100% is on a phone; on desktop it is the session's own fontSize.
 const MOBILE_DEFAULT_FONT_SIZE = 12;
-
-// Steps through FONT_SIZES by index rather than adding a fixed delta, since the steps aren't
-// uniform. It only broadcasts and saves: every mounted terminal applies the new size from
-// FONT_SIZE_CHANGE_EVENT, so there is a single code path.
-function stepZoom(previousSize: number, direction: 1 | -1, scope: ZoomScope): void {
-  const currentIndex: number = FONT_SIZES.indexOf(previousSize as (typeof FONT_SIZES)[number]);
-  const nextIndex: number = Math.min(
-    FONT_SIZES.length - 1,
-    Math.max(0, (currentIndex === -1 ? 0 : currentIndex) + direction)
-  );
-  const nextSize: number = FONT_SIZES[nextIndex];
-  if (nextSize !== previousSize) {
-    setHostFontSize(nextSize, scope);
-  }
-}
-
-interface TerminalZoomButtonsProps {
-  // Replaces the default look of each button.
-  className?: string;
-  scope?: ZoomScope;
-  // The size in use while nothing is saved for the scope.
-  fallbackFontSize?: number;
-}
-
-// The defaults are the mobile ones, so a mobile bar can render it without props.
-export function TerminalZoomButtons({
-  className = "h-[36px] w-[36px] rounded-[9px] border border-border-strong bg-surface text-[11px] font-normal text-txt-primary hover:bg-soft",
-  scope = "main",
-  fallbackFontSize = MOBILE_DEFAULT_FONT_SIZE,
-}: TerminalZoomButtonsProps) {
-  return (
-    <>
-      {([-1, 1] as const).map((direction) => (
-        <button
-          key={direction}
-          type="button"
-          // Keeps focus in the terminal, so the mobile keyboard does not close.
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => stepZoom(getHostFontSize(fallbackFontSize, scope), direction, scope)}
-          title={direction === 1 ? "Increase text size (Cmd +)" : "Decrease text size (Cmd -)"}
-          aria-label={`${direction === 1 ? "Increase" : "Decrease"} terminal font size`}
-          className={className}
-        >
-          {direction === 1 ? "A+" : "A−"}
-        </button>
-      ))}
-    </>
-  );
-}
 
 // ANSI palette aligned to the design tokens. The neutrals (background/foreground/cursor) mirror
 // --color-terminal/-terminal-text/-terminal-muted from index.css so the terminal surface itself
@@ -172,7 +123,7 @@ interface TerminalViewProps {
   instance: Instance;
   visible: boolean;
   // Which saved zoom this terminal follows: "panel" while it sits in the side panel.
-  zoomScope?: ZoomScope;
+  zoomScope?: "main" | "panel";
   theme: Theme;
   // Mobile navigates into the terminal screen without the user having tapped inside
   // the terminal itself; auto-focusing there would pop the native keyboard unprompted
@@ -405,16 +356,15 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   const lastReturnAtRef = useRef<number>(0);
   const hiddenSinceReturnRef = useRef<boolean>(false);
   const isMobile = useIsMobile();
-  // The server's default is tuned for desktop; mobile starts at the V4's smaller size
-  // until the user picks their own (persisted per-device via hostPrefs, shared by every
-  // instance open on that device).
-  // Mobile keeps one zoom for everything; on desktop the panel has its own (zoomScope).
-  const activeScope: ZoomScope = isMobile ? "main" : zoomScope;
-  const activeScopeRef = useRef<ZoomScope>(activeScope);
-  activeScopeRef.current = activeScope;
-  const [fontSize, setFontSize] = useState<number>(() =>
-    getHostFontSize(isMobile ? MOBILE_DEFAULT_FONT_SIZE : instance.fontSize, activeScope)
-  );
+  // The server's default is tuned for desktop; mobile starts at the V4's smaller size. The
+  // percent is saved per device (hostPrefs). Mobile keeps one for everything; on desktop the
+  // panel has its own (zoomScope).
+  const activeScope = isMobile ? "main" : zoomScope;
+  const basePx: number = isMobile ? MOBILE_DEFAULT_FONT_SIZE : instance.fontSize;
+  // For the key handler, which is bound once.
+  const zoomRef = useRef({ scope: activeScope, basePx });
+  zoomRef.current = { scope: activeScope, basePx };
+  const fontSize: number = (basePx * useTextSize(activeScope, basePx)) / 100;
   // Seeded once from the prop at mount, never re-derived from it afterward - see
   // TerminalViewProps.awaitingAgentReady's own comment for why. Flipped to false either by the
   // server's ready frame (socket.onmessage below) or by the fallback timeout right below.
@@ -599,12 +549,8 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     fitAddon.fit();
   }, []);
 
-  // The keyboard zoom reads the live value off the terminal, see stepZoom.
   const applyZoom = useCallback((direction: 1 | -1): void => {
-    const terminal = terminalRef.current;
-    if (terminal !== null) {
-      stepZoom(terminal.options.fontSize ?? MIN_FONT_SIZE, direction, activeScopeRef.current);
-    }
+    stepHostTextSize(zoomRef.current.scope, zoomRef.current.basePx, direction);
   }, []);
 
   // Create the xterm terminal, once per instance, deferred until fontReady (see its
@@ -1454,38 +1400,14 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
     }
   }, [theme]);
 
-  // Applying the zoom (see applyZoom above) only ever broadcasts FONT_SIZE_CHANGE_EVENT;
-  // every mounted instance, including the one that triggered it, picks up the new size
-  // here. safeFit already no-ops on a hidden container (clientWidth === 0), and the
-  // visibility effect below re-fits when an instance becomes visible again, so applying
-  // this while hidden is safe.
-  const applySize = useCallback(
-    (nextSize: number): void => {
-      setFontSize(nextSize);
-      if (terminalRef.current !== null) {
-        terminalRef.current.options.fontSize = nextSize;
-        requestAnimationFrame(() => safeFit());
-      }
-    },
-    [safeFit]
-  );
-
+  // A new size, or the other scope's on moving in or out of the panel. safeFit already no-ops
+  // on a hidden container, and the visibility effect below re-fits when it is shown again.
   useEffect(() => {
-    const handleFontSizeChange = (event: Event): void => {
-      const { fontSize: nextSize, scope } = (event as CustomEvent<FontSizeChange>).detail;
-      if (scope === activeScopeRef.current) applySize(nextSize);
-    };
-    window.addEventListener(FONT_SIZE_CHANGE_EVENT, handleFontSizeChange);
-    return () => window.removeEventListener(FONT_SIZE_CHANGE_EVENT, handleFontSizeChange);
-  }, [applySize]);
-
-  // Moving between the panel and the full view swaps to the zoom of the new scope.
-  const previousScopeRef = useRef<ZoomScope>(activeScope);
-  useEffect(() => {
-    if (previousScopeRef.current === activeScope) return;
-    previousScopeRef.current = activeScope;
-    applySize(getHostFontSize(instance.fontSize, activeScope));
-  }, [activeScope, instance.fontSize, applySize]);
+    const terminal = terminalRef.current;
+    if (terminal === null || terminal.options.fontSize === fontSize) return;
+    terminal.options.fontSize = fontSize;
+    requestAnimationFrame(() => safeFit());
+  }, [fontSize, safeFit]);
 
   useEffect(() => {
     if (visible && !hasBeenVisible) {
@@ -1652,9 +1574,10 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
             ↓
           </button>
         )}
-        {!isMobile && (
+        {/* The full view has these in the top bar. */}
+        {!isMobile && zoomScope === "panel" && (
           <div className="absolute bottom-[16px] right-[18px] z-10 flex gap-[3px] rounded-[10px] border border-border-strong bg-surface p-[3px] shadow-[var(--shadow-1)]">
-            <TerminalZoomButtons scope={activeScope} fallbackFontSize={instance.fontSize} className={floatingButtonClassName} />
+            <TextSizeButtons scope={activeScope} basePx={basePx} className={floatingButtonClassName} />
           </div>
         )}
       </div>
@@ -1662,7 +1585,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
           last lines, where the agent's input sits. */}
       {isMobile && (
         <div className="flex h-[44px] shrink-0 items-center justify-end gap-[6px] px-[14px]" style={{ background: terminalThemesByMode[theme].background }}>
-          <TerminalZoomButtons scope={activeScope} fallbackFontSize={MOBILE_DEFAULT_FONT_SIZE} />
+          <TextSizeButtons scope={activeScope} basePx={basePx} />
         </div>
       )}
     </div>

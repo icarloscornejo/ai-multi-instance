@@ -78,6 +78,7 @@ export class FakeElement extends FakeNode {
   namespaceURI: string = "http://www.w3.org/1999/xhtml";
   offsetTop = 0;
   offsetHeight = 0;
+  offsetWidth = 0;
   scrollTop = 0;
   scrollHeight = 0;
   clientHeight = 0;
@@ -101,6 +102,9 @@ export class FakeElement extends FakeNode {
     const animation = new FakeAnimation(this, keyframes, options);
     animations.push(animation);
     return animation;
+  }
+  get children(): FakeElement[] {
+    return this.childNodes.filter((node): node is FakeElement => node instanceof FakeElement);
   }
   get hidden(): boolean {
     return this.attributes.has("hidden");
