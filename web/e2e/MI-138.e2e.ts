@@ -137,6 +137,22 @@ const atTheTop = async (page: Page): Promise<string> => {
   return page.evaluate(([x, y]) => (document.elementFromPoint(x, y)!.closest("[data-phone-row]") ? "row" : (document.elementFromPoint(x, y)!.closest('[role="log"]') ? "log" : "other")), [box.x + box.width / 2, box.y + 24]);
 };
 
+// Each text's name ends before its buttons, which keep their touch size.
+async function textRowsFit(page: Page, width: number): Promise<void> {
+  for (const name of ["Terminal text", "Conversation text"]) {
+    const label = menu(page).getByText(name, { exact: true });
+    const buttons = await label.locator("..").getByRole("button").all();
+    expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect((await rect(label)).x + (await rect(label)).width).toBeLessThanOrEqual((await rect(buttons[0]!)).x + 1);
+    for (const button of buttons) {
+      const box = await rect(button);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+  }
+}
+
 test.use({ isMobile: true, hasTouch: true });
 
 for (const theme of THEMES) {
@@ -192,7 +208,8 @@ for (const theme of THEMES) {
       await expect(page.getByRole("article", { name: "You" }).filter({ hasText: "not there yet" })).toBeVisible();
 
       await row(page).getByRole("button", { name: "Menu" }).click();
-      await expect(menu(page).getByRole("button")).toHaveText([/A−/, /100%/, /A\+/, /Needs you/, /Switch session/, /Settings/, /Restart/, /Close session/]);
+      await expect(menu(page).getByRole("button")).toHaveText([/A−/, /100%/, /A\+/, /A−/, /100%/, /A\+/, /Needs you/, /Switch session/, /Settings/, /Restart/, /Close session/]);
+      await textRowsFit(page, width);
       const axe = await new AxeBuilder({ page }).include("header[data-phone-row]").include('[role="dialog"]').include('[role="log"]').analyze();
       expect(axe.violations.filter((each) => each.impact === "serious" || each.impact === "critical")).toEqual([]);
       if (width === 390) await expect(page).toHaveScreenshot(`menu-390-${theme}.png`);
@@ -211,6 +228,12 @@ for (const theme of THEMES) {
     await expect(page.getByRole("banner")).toBeInViewport();
   });
 }
+
+test("on a 320 px phone each text's name and buttons fit in the menu", async ({ page }) => {
+  await open(page, { width: 320, height: 640 });
+  await row(page).getByRole("button", { name: "Menu" }).click();
+  await textRowsFit(page, 320);
+});
 
 test("reading down hides the row without moving the text, and a small move up, the start, focus and a dialog bring it back", async ({ page }) => {
   const app = await open(page);
@@ -333,8 +356,11 @@ test("what the old bars did is in the menu and in Details", async ({ page }) => 
   const openMenu = (): Promise<void> => row(page).getByRole("button", { name: "Menu" }).click();
 
   await openMenu();
-  await menu(page).getByRole("button", { name: "Increase text size" }).click();
-  expect(await page.evaluate(() => [localStorage.getItem("ccdash.conversationSize"), localStorage.getItem("ccdash.terminalSize")])).toEqual(["110", null]);
+  const sizes = () => page.evaluate(() => [localStorage.getItem("ccdash.conversationSize"), localStorage.getItem("ccdash.terminalSize")]);
+  await menu(page).getByRole("button", { name: "Increase conversation text size" }).click();
+  expect(await sizes()).toEqual(["110", null]);
+  await menu(page).getByRole("button", { name: "Increase terminal text size" }).click();
+  expect(await sizes()).toEqual(["110", "110"]);
   await expect(menu(page).getByRole("button", { name: "Restart" })).toBeEnabled();
   await menu(page).getByRole("button", { name: "Cancel session" }).click();
   await expect(page.getByRole("dialog", { name: /Cancel/ })).toBeVisible();

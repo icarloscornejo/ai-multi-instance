@@ -13,8 +13,8 @@ import { MOBILE_DEFAULT_FONT_SIZE, TextSizeButtons } from "./TextSizeButtons";
 
 interface PhoneMenuProps {
   instance: Instance;
-  // Whose size the menu's buttons change: the open tab's.
-  textScope: "main" | "conversation";
+  // Whether the session has a Conversation, which has its own text size.
+  conversation: boolean;
   agentState: AgentState | undefined;
   restartPending: boolean;
   needCount: number;
@@ -127,7 +127,7 @@ export function RenameField({
 
 export function PhoneMenu({
   instance,
-  textScope,
+  conversation,
   agentState,
   restartPending,
   needCount,
@@ -163,13 +163,21 @@ export function PhoneMenu({
   return (
     <BottomSheet onClose={onClose} label="Menu">
       <div className="flex max-h-[75dvh] flex-col overflow-y-auto px-[12px] pb-[12px]">
-        <div className={`${rowClassName} text-txt-primary`}>
-          <LineIcon>
-            <path d="M4 7V5h16v2M12 5v14M9 19h6" />
-          </LineIcon>
-          <span className="min-w-0 flex-1">Text size</span>
-          <TextSizeButtons scope={textScope} basePx={MOBILE_DEFAULT_FONT_SIZE} percent className="h-[44px] w-[44px] rounded-sm text-[15px] text-txt-primary" />
-        </div>
+        {(conversation ? (["main", "conversation"] as const) : (["main"] as const)).map((scope) => (
+          // No gap between the buttons, so the name fits on a 320 px phone.
+          <div key={scope} className={`${rowClassName} gap-0! text-txt-primary`}>
+            <LineIcon>
+              <path d="M4 7V5h16v2M12 5v14M9 19h6" />
+            </LineIcon>
+            <TextSizeButtons
+              scope={scope}
+              basePx={MOBILE_DEFAULT_FONT_SIZE}
+              percent
+              labelClassName="ml-[12px] min-w-0 flex-1"
+              className="h-[44px] w-[44px] shrink-0 rounded-sm text-[15px] text-txt-primary"
+            />
+          </div>
+        ))}
         {row(
           <path d="M3 5h18v14H3zM3 13h5l2 3h4l2-3h5" />,
           "Needs you",

@@ -32,7 +32,7 @@ const chrome = (over: Partial<ComponentProps<typeof MobileTerminalChrome>> = {})
   instance: INSTANCE,
   instances: [INSTANCE],
   tabs: createElement("nav", { "data-tabs": "" }),
-  textScope: "conversation",
+  conversation: true,
   over: true,
   rowScope: "one",
   readRef: createRef<OnRead | null>(),
@@ -92,13 +92,31 @@ describe("the phone's row", () => {
 });
 
 describe("the phone's menu", () => {
-  it("lists its rows in order, with the count and the size of the open tab", () => {
+  it("lists its rows in order, with the count and a row for each text with its own size", () => {
+    stored.set("ccdash.terminalSize", "80");
     stored.set("ccdash.conversationSize", "110");
     const html: string = menu();
-    const order: number[] = ["Text size", "Needs you, 3 sessions", "Switch session", "Settings", "Restart", "Close session"].map((part) => html.indexOf(part));
+    const order: number[] = [
+      "Terminal text",
+      "80%, reset terminal text size",
+      "Conversation text",
+      "110%, reset conversation text size",
+      "Needs you, 3 sessions",
+      "Switch session",
+      "Settings",
+      "Restart",
+      "Close session",
+    ].map((part) => html.indexOf(part));
     expect(order.every((at, index) => at > (order[index - 1] ?? -1))).toBe(true);
-    expect(html).toContain("Decrease text size");
+    expect(html).toContain("Decrease terminal text size");
+    expect(html).toContain("Decrease conversation text size");
     expect(menu({ instance: { ...INSTANCE, parentId: "boss" } })).toContain("Cancel session");
+  });
+
+  it("has only the terminal's row without a Conversation", () => {
+    const html: string = menu({ conversation: false });
+    expect(html).toContain("Terminal text");
+    expect(html).not.toMatch(/conversation text/i);
   });
 
   it("turns Restart off with its reason", () => {
@@ -107,6 +125,6 @@ describe("the phone's menu", () => {
 
   it("counts an old px zoom of the terminal from the phone's 12 px", () => {
     stored.set("ccdash.fontSize", "14");
-    expect(menu({ textScope: "main" })).toContain("120%, reset text size");
+    expect(menu()).toContain("120%, reset terminal text size");
   });
 });

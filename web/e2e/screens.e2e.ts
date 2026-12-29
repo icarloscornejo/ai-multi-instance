@@ -73,7 +73,7 @@ for (const viewport of PHONE_VIEWPORTS) {
         expect(box.height, `${title} height`).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
       }
       await page.getByTitle("Menu", { exact: true }).click();
-      for (const control of [page.getByTitle("Decrease text size (Cmd -)"), page.getByTitle("Increase text size (Cmd +)")]) {
+      for (const control of [page.getByTitle("Decrease terminal text size (Cmd -)"), page.getByTitle("Increase terminal text size (Cmd +)")]) {
         const box = await sizeOf(control.filter({ visible: true }));
         expect(box.width).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);
         expect(box.height).toBeGreaterThanOrEqual(TOUCH_TARGET_PX);

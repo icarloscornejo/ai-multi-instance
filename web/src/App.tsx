@@ -1136,8 +1136,7 @@ export function App() {
           onBack={closeMobileTerminal}
           shown={shownStates[activeInstance.id] ?? agentStates[activeInstance.id]}
           tabs={sessionTabs}
-          // Details changes the conversation's size.
-          textScope={shownTab === "terminal" || !readsSession ? "main" : "conversation"}
+          conversation={readsSession}
           over={conversationShown}
           rowScope={conversationShown && panelChild === undefined ? activeInstance.id : null}
           readRef={readRef}
@@ -1217,6 +1216,7 @@ export function App() {
                 scope={conversationShown ? "conversation" : "main"}
                 basePx={activeInstance.fontSize}
                 percent
+                labelClassName="mr-[6px] hidden whitespace-nowrap text-[12px] text-txt-secondary @min-[900px]:block"
                 className="flex h-[38px] w-[34px] shrink-0 items-center justify-center rounded-sm border border-transparent bg-transparent text-[12px] text-txt-primary transition-colors hover:bg-soft"
               />
             }

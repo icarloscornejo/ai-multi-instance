@@ -19,8 +19,9 @@ interface WorkspaceHeaderProps {
 export function WorkspaceHeader({ label, instanceId, state, tabs, textSize, detailsOpen, onToggleDetails }: WorkspaceHeaderProps) {
   return (
     <header className="@container col-span-2 col-start-2 row-start-1 h-[48px] min-w-0 shrink-0 border-b border-line bg-panel">
-      {/* Equal side tracks keep the middle in the middle. A narrow bar gives that up to fit. */}
-      <div className="grid h-full grid-cols-[minmax(200px,1fr)_minmax(0,auto)_minmax(200px,1fr)] items-stretch gap-[10px] px-[12px] @max-[640px]:grid-cols-[auto_minmax(0,1fr)_auto]">
+      {/* Equal side tracks keep the middle in the middle. A narrow bar gives that up to fit.
+          From 900 px they are wider, to hold the name of the text size. */}
+      <div className="grid h-full grid-cols-[minmax(200px,1fr)_minmax(0,auto)_minmax(200px,1fr)] items-stretch gap-[10px] px-[12px] @max-[640px]:grid-cols-[auto_minmax(0,1fr)_auto] @min-[900px]:grid-cols-[minmax(280px,1fr)_minmax(0,auto)_minmax(280px,1fr)]">
         <div className="min-w-0">{tabs}</div>
         <div className="flex min-w-0 items-center justify-center gap-[10px] overflow-hidden">
           <span title={label} className="min-w-0 truncate text-[14px] font-[650] leading-[normal] text-txt-bright">

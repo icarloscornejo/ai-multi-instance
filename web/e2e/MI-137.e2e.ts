@@ -155,9 +155,10 @@ async function open(page: Page, options: Options = {}): Promise<Opened> {
 }
 
 const banner = (page: Page): Locator => page.getByRole("banner");
-const smaller = (scope: Page | Locator): Locator => scope.getByRole("button", { name: "Decrease text size" });
-const larger = (scope: Page | Locator): Locator => scope.getByRole("button", { name: "Increase text size" });
-const percent = (page: Page): Locator => banner(page).getByRole("button", { name: /reset text size$/ });
+const smaller = (scope: Page | Locator): Locator => scope.getByRole("button", { name: /^Decrease .*text size$/ });
+const larger = (scope: Page | Locator): Locator => scope.getByRole("button", { name: /^Increase .*text size$/ });
+const percent = (page: Page): Locator => banner(page).getByRole("button", { name: /reset .*text size$/ });
+const named = (page: Page, name: string): Locator => banner(page).getByText(name, { exact: true });
 const tab = (page: Page, name: string): Locator => page.getByRole("tab", { name, exact: true });
 const panel = (page: Page): Locator => page.getByRole("tabpanel", { name: "Conversation" });
 const log = (page: Page): Locator => panel(page).getByRole("log", { name: "Messages" });
@@ -200,7 +201,10 @@ test("bar: steps, limits, reset, separate sizes, kept on this device only", asyn
   await setSize(page, 120);
   await expect(larger(banner(page))).toHaveAttribute("aria-disabled", "true");
 
+  await expect(named(page, "Conversation text")).toBeVisible();
+
   await tab(page, "Terminal").click();
+  await expect(named(page, "Terminal text")).toBeVisible();
   await expect(percent(page)).toHaveText("100%");
   await smaller(banner(page)).click();
   await expect(percent(page)).toHaveText("90%");
@@ -215,6 +219,8 @@ test("bar: steps, limits, reset, separate sizes, kept on this device only", asyn
 
   // The narrowest desktop: nothing in the bar overlaps.
   await page.setViewportSize({ width: 768, height: 900 });
+  // No room for the name there: the label and the tooltip still say it.
+  await expect(named(page, "Conversation text")).toBeHidden();
   const parts = [tab(page, "Conversation"), smaller(banner(page)), percent(page), larger(banner(page)), banner(page).getByRole("button", { name: "Details" })];
   const boxes = await Promise.all(parts.map(rect));
   for (let index = 1; index < boxes.length; index += 1) {
@@ -450,10 +456,11 @@ test.describe("phone", () => {
     expect(await column(page).evaluate((node) => getComputedStyle(node).zoom)).toBe("1.2");
     await tab(page, "Terminal").click();
     await page.getByRole("button", { name: "Menu", exact: true }).click();
-    await larger(page).click();
+    await page.getByRole("button", { name: "Increase terminal text size" }).click();
     await expect.poll(() => read(page, "ccdash.terminalSize")).toBe("110");
-    await smaller(page).click();
+    await page.getByRole("button", { name: "Decrease terminal text size" }).click();
     await expect.poll(() => read(page, "ccdash.terminalSize")).toBe("100");
+    expect(await read(page, "ccdash.conversationSize")).toBe("120");
   });
 });
 

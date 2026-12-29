@@ -125,7 +125,15 @@ for (const theme of THEMES) {
       await toggle(page).click();
 
       expect((await new AxeBuilder({ page }).include("header").analyze()).violations).toEqual([]);
+      // The name of the text never covers the session's, with either tab open.
+      const namedAfterTitle = async (name: string): Promise<void> => {
+        const end = await box(title);
+        expect((await box(bar(page).getByText(name, { exact: true }))).x).toBeGreaterThanOrEqual(end.x + end.width);
+      };
+      await namedAfterTitle("Terminal text");
       await expect(bar(page)).toHaveScreenshot(`bar-${width}-${theme}.png`);
+      await tab(page, "Conversation").click();
+      await namedAfterTitle("Conversation text");
     });
   }
 
