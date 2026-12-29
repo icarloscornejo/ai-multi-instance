@@ -17,9 +17,9 @@ import {
 } from "../connectionHealth";
 import { logConnection } from "../connectionLog";
 import { useWakeRetry } from "../hooks/useWakeRetry";
-import { stepHostTextSize } from "../hostPrefs";
+import { stepHostTextSize, terminalPx } from "../hostPrefs";
 import { useTextSize } from "../hooks/useHostPrefs";
-import { MOBILE_DEFAULT_FONT_SIZE, TextSizeButtons } from "./TextSizeButtons";
+import { TextSizeButtons } from "./TextSizeButtons";
 import { PROVIDER_OPTIONS } from "../providerOptions";
 import { INITIAL_RECONNECT_STATE, reduceConnection, type ReconnectState } from "../reconnectPolicy";
 import {
@@ -353,15 +353,13 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   const lastReturnAtRef = useRef<number>(0);
   const hiddenSinceReturnRef = useRef<boolean>(false);
   const isMobile = useIsMobile();
-  // The server's default is tuned for desktop; mobile starts at the V4's smaller size. The
-  // percent is saved per device (hostPrefs). Mobile keeps one for everything; on desktop the
-  // panel has its own (zoomScope).
+  // The percent is saved per device (hostPrefs), and each step has its px on desktop and on a
+  // phone. Mobile keeps one for everything; on desktop the panel has its own (zoomScope).
   const activeScope = isMobile ? "main" : zoomScope;
-  const basePx: number = isMobile ? MOBILE_DEFAULT_FONT_SIZE : instance.fontSize;
   // For the key handler, which is bound once.
-  const zoomRef = useRef({ scope: activeScope, basePx });
-  zoomRef.current = { scope: activeScope, basePx };
-  const fontSize: number = (basePx * useTextSize(activeScope, basePx)) / 100;
+  const zoomRef = useRef({ scope: activeScope, phone: isMobile });
+  zoomRef.current = { scope: activeScope, phone: isMobile };
+  const fontSize: number = terminalPx(useTextSize(activeScope, isMobile), isMobile);
   // Seeded once from the prop at mount, never re-derived from it afterward - see
   // TerminalViewProps.awaitingAgentReady's own comment for why. Flipped to false either by the
   // server's ready frame (socket.onmessage below) or by the fallback timeout right below.
@@ -547,7 +545,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
   }, []);
 
   const applyZoom = useCallback((direction: 1 | -1): void => {
-    stepHostTextSize(zoomRef.current.scope, zoomRef.current.basePx, direction);
+    stepHostTextSize(zoomRef.current.scope, zoomRef.current.phone, direction);
   }, []);
 
   // Create the xterm terminal, once per instance, deferred until fontReady (see its
@@ -1574,7 +1572,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
         {/* The full view has these in the top bar. */}
         {!isMobile && zoomScope === "panel" && (
           <div className="absolute bottom-[16px] right-[18px] z-10 flex gap-[3px] rounded-[10px] border border-border-strong bg-surface p-[3px] shadow-[var(--shadow-1)]">
-            <TextSizeButtons scope={activeScope} basePx={basePx} className={floatingButtonClassName} />
+            <TextSizeButtons scope={activeScope} phone={isMobile} className={floatingButtonClassName} />
           </div>
         )}
       </div>
@@ -1582,7 +1580,7 @@ export const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(fu
           full view has them in the menu. */}
       {isMobile && zoomScope === "panel" && (
         <div className="flex h-[44px] shrink-0 items-center justify-end gap-[6px] px-[14px]" style={{ background: terminalThemesByMode[theme].background }}>
-          <TextSizeButtons scope={activeScope} basePx={basePx} />
+          <TextSizeButtons scope={activeScope} phone={isMobile} />
         </div>
       )}
     </div>

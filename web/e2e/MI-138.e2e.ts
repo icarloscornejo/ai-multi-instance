@@ -201,7 +201,8 @@ for (const theme of THEMES) {
       }
 
       await input(page).fill(Array(12).fill("one more line").join("\n"));
-      expect((await rect(input(page))).height).toBe(160);
+      // 160 px at a phone's 0.9.
+      expect((await rect(input(page))).height).toBe(144);
       await input(page).fill("not there yet");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       // Its delivery note and its buttons stay in its bubble.
@@ -359,7 +360,7 @@ test("what the old bars did is in the menu and in Details", async ({ page }) => 
   const openMenu = (): Promise<void> => row(page).getByRole("button", { name: "Menu" }).click();
 
   await openMenu();
-  const sizes = () => page.evaluate(() => [localStorage.getItem("ccdash.conversationSize"), localStorage.getItem("ccdash.terminalSize")]);
+  const sizes = () => page.evaluate(() => [localStorage.getItem("ccdash.conversationTextSize"), localStorage.getItem("ccdash.terminalTextSize")]);
   await menu(page).getByRole("button", { name: "Increase conversation text size" }).click();
   expect(await sizes()).toEqual(["110", null]);
   await menu(page).getByRole("button", { name: "Increase terminal text size" }).click();
@@ -397,7 +398,7 @@ test("what the old bars did is in the menu and in Details", async ({ page }) => 
 
 test("at 70 and 120% the empty box keeps one line and nothing spills at 360", async ({ page }) => {
   for (const size of ["70", "120"]) {
-    await open(page, { width: 360, height: 800, stored: { "ccdash.conversationSize": size } });
+    await open(page, { width: 360, height: 800, stored: { "ccdash.conversationTextSize": size } });
     expect((await rect(input(page))).height).toBeLessThanOrEqual(56);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
     await page.evaluate(() => sessionStorage.clear());

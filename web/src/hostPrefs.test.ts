@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clampConversationWidth,
+  conversationScale,
+  terminalPx,
+  type TextSizeScope,
   getHostConversationWidth,
   getHostDefaultView,
   getHostInspectorVisible,
@@ -38,33 +41,81 @@ const stubWindow = (): ReturnType<typeof vi.fn> => {
 describe("text size", () => {
   beforeEach(() => void stubWindow());
 
-  it("steps by 10 from 70 to 120 and reads junk as 100", () => {
+  const STEPS = [70, 80, 90, 100, 110, 120];
+  const read = (scope: TextSizeScope, phone: boolean): number => getHostTextSize(scope, phone);
+
+  it("steps by 10 from 70 to 120", () => {
     expect([stepTextSize(70, -1), stepTextSize(120, 1), stepTextSize(100, -1), stepTextSize(100, 1)]).toEqual([70, 120, 90, 110]);
-    for (const [stored, read] of [["", 100], ["x", 100], ["0", 100], ["-5", 100], ["85", 90], ["300", 120]] as const) {
-      storage.set("ccdash.terminalSize", stored);
-      expect(getHostTextSize("main", 13)).toBe(read);
-    }
+  });
+
+  it("draws each terminal step at its px", () => {
+    expect(STEPS.map((size) => terminalPx(size, false))).toEqual([10, 11, 13, 14, 15, 16]);
+    expect(STEPS.map((size) => terminalPx(size, true))).toEqual([7.2, 8.4, 9.6, 10.8, 12, 13.2]);
+  });
+
+  it("moves a phone's conversation one step and leaves desktop's", () => {
+    expect(STEPS.map((size) => conversationScale(size, false))).toEqual([0.7, 0.8, 0.9, 1, 1.1, 1.2]);
+    expect(STEPS.map((size) => conversationScale(size, true))).toEqual([0.6, 0.7, 0.8, 0.9, 1, 1.1]);
   });
 
   it.each([
-    [13, 10, 80], [13, 11, 80], [13, 12, 90], [13, 13, 100], [13, 14, 110], [13, 14.9, 110], [13, 15, 120], [13, 18, 120],
-    [12, 10, 80], [12, 11, 90], [12, 12, 100], [12, 13, 110], [12, 14, 120], [12, 16, 120],
-  ])("turns an old zoom on base %s px of %s px into %s%%", (basePx: number, px: number, size: number) => {
-    storage.set("ccdash.fontSize", String(px));
-    expect(getHostTextSize("main", basePx)).toBe(size);
+    ["ccdash.terminalSize", "main", false, [70, 70, 80, 90, 100, 120]],
+    ["ccdash.panelTerminalSize", "panel", false, [70, 70, 80, 90, 100, 120]],
+    ["ccdash.terminalSize", "main", true, [80, 90, 100, 110, 120, 120]],
+    ["ccdash.conversationSize", "conversation", false, [70, 80, 90, 100, 110, 120]],
+    ["ccdash.conversationSize", "conversation", true, [80, 90, 100, 110, 120, 120]],
+  ] as const)("turns every saved step of %s (%s, phone %s) into the nearest one, once", (key, scope, phone, expected) => {
+    const sizes = STEPS.map((old) => {
+      storage.set(key, String(old));
+      const first: number = read(scope, phone);
+      expect(read(scope, phone)).toBe(first);
+      expect([...storage]).toEqual([[key, String(old)]]);
+      return first;
+    });
+    expect(sizes).toEqual([...expected]);
   });
 
-  it("prefers the new size over the old zoom and leaves the old key alone", () => {
+  it.each([
+    [9, 70, 90], [10, 70, 90], [11, 70, 100], [12, 80, 110], [13, 90, 120], [14, 100, 120], [14.9, 100, 120], [15, 120, 120], [18, 120, 120],
+  ])("turns an old zoom of %s px into %s%% on desktop and %s%% on a phone", (px: number, desktop: number, phone: number) => {
+    storage.set("ccdash.fontSize", String(px));
+    expect([read("main", false), read("main", true)]).toEqual([desktop, phone]);
+    storage.set("ccdash.panelFontSize", String(px));
+    expect(read("panel", false)).toBe(desktop);
+  });
+
+  it("reads junk as 100 in a new key, and as what MI-137 drew in an old one", () => {
+    for (const [stored, size] of [["", 100], ["x", 100], ["0", 100], ["-5", 100], ["85", 90], ["300", 120]] as const) {
+      storage.set("ccdash.terminalTextSize", stored);
+      expect(read("main", false)).toBe(size);
+    }
+    storage.delete("ccdash.terminalTextSize");
+    for (const key of ["ccdash.fontSize", "ccdash.terminalSize"]) {
+      storage.set(key, "x");
+      expect([read("main", false), read("main", true)]).toEqual([90, 110]);
+    }
+  });
+
+  it("prefers the new size, then the percent, then the px, and leaves the old keys alone", () => {
     storage.set("ccdash.fontSize", "16");
+    expect(read("main", false)).toBe(120);
+    storage.set("ccdash.terminalSize", "70");
+    expect(read("main", false)).toBe(70);
     setHostTextSize(80, "main");
-    expect(getHostTextSize("main", 13)).toBe(80);
-    expect(storage.get("ccdash.fontSize")).toBe("16");
+    expect([read("main", false), read("main", true)]).toEqual([80, 80]);
+    expect([storage.get("ccdash.fontSize"), storage.get("ccdash.terminalSize")]).toEqual(["16", "70"]);
+  });
+
+  it("is 100 in every scope with nothing saved", () => {
+    for (const phone of [false, true]) {
+      expect([read("main", phone), read("panel", phone), read("conversation", phone)]).toEqual([100, 100, 100]);
+    }
   });
 
   it("keeps the three sizes apart", () => {
     setHostTextSize(120, "panel");
     setHostTextSize(70, "conversation");
-    expect([getHostTextSize("main", 13), getHostTextSize("panel", 13), getHostTextSize("conversation", 13)]).toEqual([100, 120, 70]);
+    expect([read("main", false), read("panel", false), read("conversation", false)]).toEqual([100, 120, 70]);
   });
 
   it("applies a change the browser cannot save, until a later save works", () => {
@@ -74,12 +125,12 @@ describe("text size", () => {
     });
     setHostTextSize(110, "conversation");
     setHostConversationWidth(900);
-    expect([getHostTextSize("conversation", 13), getHostConversationWidth()]).toEqual([110, 900]);
+    expect([getHostTextSize("conversation", false), getHostConversationWidth()]).toEqual([110, 900]);
     expect(dispatchEvent).toHaveBeenCalledTimes(2);
     refused.mockRestore();
     setHostTextSize(90, "conversation");
     setHostConversationWidth(800);
-    expect([storage.get("ccdash.conversationSize"), storage.get("ccdash.conversationWidth")]).toEqual(["90", "800"]);
+    expect([getHostTextSize("conversation", false), storage.get("ccdash.conversationWidth")]).toEqual([90, "800"]);
   });
 });
 

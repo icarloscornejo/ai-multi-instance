@@ -24,14 +24,23 @@ function save(key: string, value: number): void {
 // Text size in percent. The terminal shown in the side panel ("panel") keeps its own.
 export type TextSizeScope = "main" | "panel" | "conversation";
 const TEXT_SIZE_KEYS: Record<TextSizeScope, string> = {
+  main: "ccdash.terminalTextSize",
+  panel: "ccdash.panelTerminalTextSize",
+  conversation: "ccdash.conversationTextSize",
+};
+// What was saved before, as a percent of one base and earlier as a px zoom: read only, so an
+// older MI still finds them, and turned into a step on every read so nothing has to run once.
+const OLD_PERCENT_KEYS: Record<TextSizeScope, string> = {
   main: "ccdash.terminalSize",
   panel: "ccdash.panelTerminalSize",
   conversation: "ccdash.conversationSize",
 };
-// The terminal zoom saved before, in px: read only, so an older MI still finds it.
 const OLD_PX_KEYS: Partial<Record<TextSizeScope, string>> = { main: "ccdash.fontSize", panel: "ccdash.panelFontSize" };
 export const MIN_TEXT_SIZE = 70;
 export const MAX_TEXT_SIZE = 120;
+// The terminal's px at each step, 70 to 120.
+const DESKTOP_PX = [10, 11, 13, 14, 15, 16];
+const PHONE_PX = [7.2, 8.4, 9.6, 10.8, 12, 13.2];
 
 function toTextSize(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 100;
@@ -40,13 +49,29 @@ function toTextSize(value: number): number {
 
 export const stepTextSize = (size: number, direction: 1 | -1): number => toTextSize(size + 10 * direction);
 
-// `basePx` is what 100% means for a terminal: it turns an old px zoom into a percent.
-export function getHostTextSize(scope: TextSizeScope, basePx: number): number {
+export const terminalPx = (size: number, phone: boolean): number => (phone ? PHONE_PX : DESKTOP_PX)[(size - MIN_TEXT_SIZE) / 10]!;
+
+// On a phone each step of Conversation is one smaller than on a desktop.
+export const conversationScale = (size: number, phone: boolean): number => (size - (phone ? 10 : 0)) / 100;
+
+// The step whose terminal text is nearest to what an old percent drew (13 px, or 12 on a phone).
+function fromOldTerminal(percent: number, phone: boolean): number {
+  const drawn: number = (percent * (phone ? 12 : 13)) / 100;
+  const distances: number[] = (phone ? PHONE_PX : DESKTOP_PX).map((px) => Math.abs(px - drawn));
+  return MIN_TEXT_SIZE + 10 * distances.indexOf(Math.min(...distances));
+}
+
+export function getHostTextSize(scope: TextSizeScope, phone: boolean): number {
   const stored: string | null = readStored(TEXT_SIZE_KEYS[scope]);
   if (stored !== null) return toTextSize(Number(stored));
+  const percent: string | null = readStored(OLD_PERCENT_KEYS[scope]);
+  if (percent !== null) {
+    const old: number = toTextSize(Number(percent));
+    return scope === "conversation" ? toTextSize(old + (phone ? 10 : 0)) : fromOldTerminal(old, phone);
+  }
   const oldKey: string | undefined = OLD_PX_KEYS[scope];
   const oldPx: string | null = oldKey === undefined ? null : readStored(oldKey);
-  return oldPx === null ? 100 : toTextSize((Number(oldPx) / basePx) * 100);
+  return oldPx === null ? 100 : fromOldTerminal(toTextSize((Number(oldPx) / (phone ? 12 : 13)) * 100), phone);
 }
 
 export function setHostTextSize(size: number, scope: TextSizeScope): void {
@@ -54,8 +79,8 @@ export function setHostTextSize(size: number, scope: TextSizeScope): void {
 }
 
 // One step from what is in use. At a limit nothing changes.
-export function stepHostTextSize(scope: TextSizeScope, basePx: number, direction: 1 | -1): void {
-  const size: number = getHostTextSize(scope, basePx);
+export function stepHostTextSize(scope: TextSizeScope, phone: boolean, direction: 1 | -1): void {
+  const size: number = getHostTextSize(scope, phone);
   const next: number = stepTextSize(size, direction);
   if (next !== size) setHostTextSize(next, scope);
 }

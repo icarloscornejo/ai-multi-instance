@@ -9,7 +9,7 @@ import { BottomSheet } from "./BottomSheet";
 import { LineIcon } from "./InstanceCard";
 import { Modal } from "./Modal";
 import { StatusLabel } from "./primitives";
-import { MOBILE_DEFAULT_FONT_SIZE, TextSizeButtons } from "./TextSizeButtons";
+import { TextSizeButtons } from "./TextSizeButtons";
 
 interface PhoneMenuProps {
   instance: Instance;
@@ -171,7 +171,7 @@ export function PhoneMenu({
             </LineIcon>
             <TextSizeButtons
               scope={scope}
-              basePx={MOBILE_DEFAULT_FONT_SIZE}
+              phone
               percent
               labelClassName="ml-[12px] min-w-0 flex-1"
               className="h-[44px] w-[44px] shrink-0 rounded-sm text-[15px] text-txt-primary"

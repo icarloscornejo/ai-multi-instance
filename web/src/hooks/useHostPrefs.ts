@@ -6,8 +6,8 @@ function subscribe(onChange: () => void): () => void {
   return () => window.removeEventListener(HOST_PREF_CHANGE_EVENT, onChange);
 }
 
-export function useTextSize(scope: TextSizeScope, basePx: number): number {
-  const read = (): number => getHostTextSize(scope, basePx);
+export function useTextSize(scope: TextSizeScope, phone: boolean): number {
+  const read = (): number => getHostTextSize(scope, phone);
   return useSyncExternalStore(subscribe, read, read);
 }
 

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { conversationScale } from "../hostPrefs";
 import { useConversationWidth, useTextSize } from "../hooks/useHostPrefs";
+import { useIsMobile } from "../hooks/useIsMobile";
 import { ConversationEdges } from "./ConversationEdges";
 import { CONVERSATION_DISABLED } from "../../../server/src/conversationFlags";
 import { conversationOutbox, hidden, useOutbox, type Outgoing } from "../conversationOutbox";
@@ -194,7 +196,7 @@ export function Notice({ notice, docked, onRetry, onOpenTerminal }: NoticeProps)
 // Shared with the panel's error fallback. pb-safe: a phone has no key bar under this tab. On touch,
 // everything to tap is 44 px.
 export const panelClassName: string =
-  "pb-safe flex min-h-0 min-w-0 flex-1 bg-terminal pointer-coarse:[&_button]:min-h-[44px] pointer-coarse:[&_button]:min-w-[44px] pointer-coarse:[&_summary]:min-h-[44px]";
+  "pb-safe flex min-h-0 min-w-0 flex-1 bg-terminal pointer-coarse:[&_button]:min-h-[var(--convo-touch,44px)] pointer-coarse:[&_button]:min-w-[var(--convo-touch,44px)] pointer-coarse:[&_summary]:min-h-[var(--convo-touch,44px)]";
 
 interface ConversationPanelProps {
   instanceId: string;
@@ -212,8 +214,11 @@ interface ConversationPanelProps {
 }
 
 export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, onDisabled, resizable = false, onRead }: ConversationPanelProps) {
-  // The percent is all that matters here: there is no old px zoom for this scope.
-  const size: number = useTextSize("conversation", 0);
+  const phone: boolean = useIsMobile();
+  const scale: number = conversationScale(useTextSize("conversation", phone), phone);
+  // .convo's zoom shrinks these below 1: under 16 px iPhone zooms the page on focus, and
+  // 44 px is what a finger needs. Rounded up, so the drawn size never lands just under.
+  const unzoomed = (px: number): string => `${Math.ceil(px / Math.min(1, scale))}px`;
   const width: number = useConversationWidth();
   const state: ConversationState = useConversation(instanceId);
   const store = conversationStore(instanceId);
@@ -269,7 +274,7 @@ export function ConversationPanel({ instanceId, id, wait, turn, onOpenTerminal, 
       aria-label="Conversation"
       tabIndex={-1}
       className={`${panelClassName} flex-col`}
-      style={{ "--convo-size": size / 100, "--convo-width": resizable ? `${width}px` : "100vw" } as CSSProperties}
+      style={{ "--convo-size": scale, "--convo-input": unzoomed(16), "--convo-touch": unzoomed(44), "--convo-width": resizable ? `${width}px` : "100vw" } as CSSProperties}
     >
       {/* Kept while empty, so the scroll is wired from the start. */}
       <div className={thread ? "relative min-h-0 flex-1" : "hidden"}>

@@ -86,7 +86,7 @@ export function CommandPanelView({ name, panel, off, status, onChoose, onOpenTer
             aria-current={option.current ? "true" : undefined}
             disabled={off || option.current}
             onClick={() => onChoose(option.line)}
-            className="flex w-full items-center gap-[10px] rounded-md px-[10px] py-[6px] text-left text-txt-primary enabled:cursor-pointer enabled:hover:bg-panel3 pointer-coarse:min-h-[44px]"
+            className="flex w-full items-center gap-[10px] rounded-md px-[10px] py-[6px] text-left text-txt-primary enabled:cursor-pointer enabled:hover:bg-panel3 pointer-coarse:min-h-[var(--convo-touch,44px)]"
           >
             <span className="min-w-0 flex-1 truncate">{option.label}</span>
             {option.current && <span className="flex-none text-[12px] text-txt-secondary">Now</span>}

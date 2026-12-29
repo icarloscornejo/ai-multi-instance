@@ -552,7 +552,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
               // The textarea keeps the focus and the phone keyboard.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => pick(command)}
-              className={`flex cursor-pointer items-center gap-[10px] rounded-md px-[10px] py-[6px] text-[13px] pointer-coarse:min-h-[44px] ${
+              className={`flex cursor-pointer items-center gap-[10px] rounded-md px-[10px] py-[6px] text-[13px] pointer-coarse:min-h-[var(--convo-touch,44px)] ${
                 index === highlighted ? "bg-panel3" : ""
               }`}
             >
@@ -642,7 +642,7 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
             else submit();
           }}
           // A placeholder that wrapped would make the empty box two lines.
-          className="max-h-[160px] min-h-[34px] min-w-[180px] flex-1 resize-none bg-transparent px-[4px] py-[7px] text-[15px] text-txt-primary focus-visible:outline-none! [field-sizing:content] placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-txt-dim max-md:min-w-0 pointer-coarse:min-h-[44px] pointer-coarse:py-[10px] pointer-coarse:text-[16px]"
+          className="max-h-[160px] min-h-[34px] min-w-[180px] flex-1 resize-none bg-transparent px-[4px] py-[7px] text-[15px] text-txt-primary focus-visible:outline-none! [field-sizing:content] placeholder:overflow-hidden placeholder:whitespace-nowrap placeholder:text-txt-dim max-md:min-w-0 pointer-coarse:min-h-[var(--convo-touch,44px)] pointer-coarse:py-[10px] pointer-coarse:text-[length:var(--convo-input,16px)]"
         />
         <div className="ml-auto flex items-center gap-[5px]">
           {canAttach && (

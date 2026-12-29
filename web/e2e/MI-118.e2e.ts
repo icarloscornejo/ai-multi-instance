@@ -307,7 +307,8 @@ test.describe("phone", () => {
     await expect(box(page)).toHaveValue("line\n");
     expect(mock.sends).toEqual([]);
     await pick(page, "one.png");
-    await expect(box(page)).toHaveCSS("font-size", "16px");
+    // As drawn, with the zoom: under 16 px iPhone zooms the page on focus.
+    expect(await box(page).evaluate((node) => parseFloat(getComputedStyle(node).fontSize) * (node as unknown as { currentCSSZoom: number }).currentCSSZoom)).toBeGreaterThanOrEqual(16);
     for (const name of ["Attach", "Send", "Remove one.png"]) {
       const size = (await panel(page).getByRole("button", { name, exact: true }).boundingBox())!;
       expect(Math.min(size.width, size.height), name).toBeGreaterThanOrEqual(44);

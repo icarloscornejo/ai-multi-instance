@@ -132,7 +132,7 @@ export function OutcomeMark({ outcome }: { outcome: Outcome }): ReactElement {
 
 // The line that opens a row: tools, groups, plans and subagent blocks share it. It ends in a chevron.
 export const SUMMARY: string =
-  "flex min-h-[32px] w-full cursor-pointer list-none items-center gap-[8px] rounded-sm text-left text-txt-secondary hover:bg-soft max-md:min-h-[44px] [&::-webkit-details-marker]:hidden after:mx-[4px] after:size-[6px] after:flex-none after:rotate-45 after:border-r-[1.5px] after:border-t-[1.5px] after:content-[''] [[open]>&]:after:rotate-[135deg] aria-expanded:after:rotate-[135deg]";
+  "flex min-h-[32px] w-full cursor-pointer list-none items-center gap-[8px] rounded-sm text-left text-txt-secondary hover:bg-soft max-md:min-h-[var(--convo-touch,44px)] [&::-webkit-details-marker]:hidden after:mx-[4px] after:size-[6px] after:flex-none after:rotate-45 after:border-r-[1.5px] after:border-t-[1.5px] after:content-[''] [[open]>&]:after:rotate-[135deg] aria-expanded:after:rotate-[135deg]";
 export const ROW_FONT: string = "font-mono text-[13px] max-md:text-[12px]";
 
 const BOX = "rounded-md border border-line bg-panel2 font-mono";

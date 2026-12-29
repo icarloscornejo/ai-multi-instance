@@ -213,7 +213,7 @@ test("bar: steps, limits, reset, separate sizes, kept on this device only", asyn
   await expect(percent(page)).toHaveText("90%");
   await tab(page, "Conversation").click();
   await expect(percent(page)).toHaveText("120%");
-  expect([await read(page, "ccdash.conversationSize"), await read(page, "ccdash.terminalSize")]).toEqual(["120", "90"]);
+  expect([await read(page, "ccdash.conversationTextSize"), await read(page, "ccdash.terminalTextSize")]).toEqual(["120", "90"]);
   // The update check is the app's own, on every load.
   expect(writes.filter((each) => !each.endsWith("/api/update/check"))).toEqual([]);
 
@@ -231,7 +231,7 @@ test("bar: steps, limits, reset, separate sizes, kept on this device only", asyn
 
 test("terminal: an old zoom, the keys, the real size and the side panel's own", async ({ page }) => {
   const { cols } = await open(page, { view: "terminal", stored: { "ccdash.fontSize": "14.9" } });
-  await expect(percent(page)).toHaveText("110%");
+  await expect(percent(page)).toHaveText("100%");
   await expect(page.getByRole("main").getByRole("button", { name: /text size/ })).toHaveCount(0);
   await expect(page.locator(".xterm-helper-textarea:focus")).toHaveCount(1);
   const last = (): number => cols.get("e2e-1")!.at(-1)!;
@@ -240,6 +240,7 @@ test("terminal: an old zoom, the keys, the real size and the side panel's own", 
     await expect(percent(page)).toHaveText(shown);
   };
   const first: number = last();
+  await sizeTo("=", "110%");
   await sizeTo("=", "120%");
   await sizeTo("=", "120%");
   await expect.poll(last).toBeLessThan(first);
@@ -252,8 +253,8 @@ test("terminal: the side panel keeps its own size", async ({ page }) => {
   await open(page, { view: "terminal", sidePanel: true, stored: { "ccdash.terminalSize": "70" } });
   const side: Locator = page.locator("[data-session-panel]");
   await smaller(side).click();
-  await expect.poll(() => read(page, "ccdash.panelTerminalSize")).toBe("90");
-  expect(await read(page, "ccdash.terminalSize")).toBe("70");
+  await expect.poll(() => read(page, "ccdash.panelTerminalTextSize")).toBe("90");
+  expect(await read(page, "ccdash.terminalTextSize")).toBeNull();
 });
 
 test("conversation: everything scales by the same factor and the column keeps its width", async ({ page }) => {
@@ -341,7 +342,7 @@ for (const { width, height, themes } of [
   for (const theme of themes) {
     for (const size of [70, 120]) {
       test(`nothing is cut at ${size}% in ${width} ${theme}`, async ({ page }) => {
-        await open(page, { width, height, theme, asking: true, stored: { "ccdash.conversationSize": String(size) } });
+        await open(page, { width, height, theme, asking: true, stored: { "ccdash.conversationTextSize": String(size) } });
         await expect(card(page)).toBeVisible();
         await input(page).fill(`A draft with a long word ${LONG_WORD}`);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -449,18 +450,18 @@ test.describe("phone", () => {
   test.use({ isMobile: true, hasTouch: true });
 
   test("uses the whole width, has no edges, respects the saved size", async ({ page }) => {
-    await open(page, { width: 390, height: 844, stored: { "ccdash.conversationSize": "120", "ccdash.conversationWidth": "400" } });
+    await open(page, { width: 390, height: 844, stored: { "ccdash.conversationTextSize": "120", "ccdash.conversationWidth": "400" } });
     await expect(input(page)).toBeVisible();
     expect(await widthOf(column(page))).toBe(362);
     await expect(panel(page).getByRole("separator")).toHaveCount(0);
-    expect(await column(page).evaluate((node) => getComputedStyle(node).zoom)).toBe("1.2");
+    expect(await column(page).evaluate((node) => getComputedStyle(node).zoom)).toBe("1.1");
     await tab(page, "Terminal").click();
     await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("button", { name: "Increase terminal text size" }).click();
-    await expect.poll(() => read(page, "ccdash.terminalSize")).toBe("110");
+    await expect.poll(() => read(page, "ccdash.terminalTextSize")).toBe("110");
     await page.getByRole("button", { name: "Decrease terminal text size" }).click();
-    await expect.poll(() => read(page, "ccdash.terminalSize")).toBe("100");
-    expect(await read(page, "ccdash.conversationSize")).toBe("120");
+    await expect.poll(() => read(page, "ccdash.terminalTextSize")).toBe("100");
+    expect(await read(page, "ccdash.conversationTextSize")).toBe("120");
   });
 });
 

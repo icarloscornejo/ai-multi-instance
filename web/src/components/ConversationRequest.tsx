@@ -83,7 +83,7 @@ const cardClassName: string =
 const detailClassName: string =
   "max-h-[30vh] min-h-[40px] flex-none overflow-auto whitespace-pre-wrap break-all rounded-sm p-[12px] font-mono text-[12.5px] text-txt-primary";
 const row: string = "flex flex-wrap items-center gap-[8px]";
-const choiceRow: string = "flex min-h-[44px] items-center gap-[10px] py-[2px]";
+const choiceRow: string = "flex min-h-[44px] items-center gap-[10px] py-[2px] pointer-coarse:min-h-[var(--convo-touch,44px)]";
 const small: string = "text-[12px] text-txt-secondary";
 
 const labelOf = (request: PendingRequest): string => (request.kind === "question" ? "Claude is asking" : "Permission request");
@@ -134,7 +134,7 @@ function Question({ name, question, answer, disabled, onChange, children }: Ques
           placeholder="Other…"
           value={answer.other}
           onChange={(event) => onChange({ selected: multiSelect ? answer.selected : [], other: event.target.value })}
-          className={`${inputClassName} min-w-[180px] flex-1 pointer-coarse:min-h-[44px] pointer-coarse:text-[16px]`}
+          className={`${inputClassName} min-w-[180px] flex-1 pointer-coarse:min-h-[var(--convo-touch,44px)] pointer-coarse:text-[length:var(--convo-input,16px)]`}
         />
         {children}
       </div>

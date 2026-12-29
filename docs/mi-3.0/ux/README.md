@@ -17,21 +17,21 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype dra
 - Recover, or Esc, takes the last held message back.
 - Images are picked, pasted or dropped. "/" lists the commands; picking one only completes it.
 - A draft found in the Terminal input raises a card: Replace and send, or Cancel.
-- When sending is off a line above the box says why. The text is 15 px, 16 px on touch screens so iOS does not zoom on focus.
+- When sending is off a line above the box says why. The text is 15 px; on touch screens it is never drawn under 16 px, at any text size, so iOS does not zoom on focus.
 - The draft lives in memory only: it survives view, tab, theme and session changes and is gone on reload. There is one per conversation.
 
 ## Tool rows
 
 - One line per action: icon, what it did, result, chevron. Every action is closed, the one at work too, which stays on screen outside its group; it opens only when you open it and stays as you left it. A question waiting for its answer is the exception: it shows whole.
 - Adjacent actions of a kind fold into a group. The plan and each subagent have their own block, and an answered question reads as an answer.
-- A native `<details>`, so click, Enter and Space toggle it. 44 px tall on phones.
+- A native `<details>`, so click, Enter and Space toggle it. At least 44 px tall on phones, at any text size.
 - The detail is mounted only when the row is opened: a preview at most 140 px tall that scrolls inside without dragging the thread, then "View full output" (or diff, or input).
 - The full view is a dialog up to 940 px or 94% of the window wide, with everything MI received and a copy button per field. Esc closes it and nothing else. Without clipboard access the text is left selected.
 - A failed action shows the error line first. A cut by the server or the agent is stated, with its limit when it is known.
 
 ## Spacing
 
-- Thread column and message box share one width, centered: 820 px by default, dragged by either edge on desktop from 360 px to the free space. Text size 70 to 120% scales the whole view. 20 px side padding, 14 px on phones.
+- Thread column and message box share one width, centered: 820 px by default, dragged by either edge on desktop from 360 px to the free space. Text size 70 to 120% scales the whole view; on a phone each step is one smaller (100% draws as 90% on desktop). 20 px side padding, 14 px on phones.
 - Text 15 px with line height 1.55; 24 px between turns, 10 px between the rows of an agent's turn.
 - Your messages are a bubble at the right of the column, at most 84% of its width, with "You" for screen readers only. The agent's text has no box and hangs on a timeline under its name.
 - A phone has one row of 49 px: Back, the session name with the icon of its state, the icon tabs and the menu. In Conversation it lies over the thread and leaves while you read down; a small move up, reaching the start, the menu or a dialog, or focus on the row brings it back. In Terminal and Details it stays.

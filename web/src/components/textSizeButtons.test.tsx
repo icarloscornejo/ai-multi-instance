@@ -11,28 +11,28 @@ const disabled = (markup: string): string[] =>
 
 const at = (size: number) => {
   vi.stubGlobal("localStorage", { getItem: (): string => String(size) });
-  return renderToStaticMarkup(<TextSizeButtons scope="conversation" basePx={13} percent />);
+  return renderToStaticMarkup(<TextSizeButtons scope="conversation" percent />);
 };
 
 describe("TextSizeButtons", () => {
   it("shows the percent only when asked, and names the reset after it", () => {
-    const withPercent: string = renderToStaticMarkup(<TextSizeButtons scope="main" basePx={13} percent />);
+    const withPercent: string = renderToStaticMarkup(<TextSizeButtons scope="main" percent />);
     expect(withPercent).toContain('aria-label="100%, reset terminal text size"');
     expect(withPercent).toContain(">A−</button>");
-    expect(renderToStaticMarkup(<TextSizeButtons scope="main" basePx={13} />)).not.toContain("reset terminal text size");
+    expect(renderToStaticMarkup(<TextSizeButtons scope="main" />)).not.toContain("reset terminal text size");
   });
 
   it("names the keys only for a terminal", () => {
-    expect(renderToStaticMarkup(<TextSizeButtons scope="panel" basePx={13} />)).toContain('title="Increase text size (Cmd +)"');
-    expect(renderToStaticMarkup(<TextSizeButtons scope="conversation" basePx={13} />)).toContain('title="Increase conversation text size"');
+    expect(renderToStaticMarkup(<TextSizeButtons scope="panel" />)).toContain('title="Increase text size (Cmd +)"');
+    expect(renderToStaticMarkup(<TextSizeButtons scope="conversation" />)).toContain('title="Increase conversation text size"');
   });
 
   it("says which text it changes, on screen only when asked", () => {
-    const named: string = renderToStaticMarkup(<TextSizeButtons scope="conversation" basePx={13} percent labelClassName="name" />);
+    const named: string = renderToStaticMarkup(<TextSizeButtons scope="conversation" percent labelClassName="name" />);
     expect(named).toContain('<span class="name">Conversation text</span>');
     expect(named).toContain('title="Reset conversation text size"');
-    expect(renderToStaticMarkup(<TextSizeButtons scope="main" basePx={13} labelClassName="name" />)).toContain('<span class="name">Terminal text</span>');
-    expect(renderToStaticMarkup(<TextSizeButtons scope="main" basePx={13} />)).not.toContain("<span");
+    expect(renderToStaticMarkup(<TextSizeButtons scope="main" labelClassName="name" />)).toContain('<span class="name">Terminal text</span>');
+    expect(renderToStaticMarkup(<TextSizeButtons scope="main" />)).not.toContain("<span");
   });
 
   it("disables the button at its limit", () => {

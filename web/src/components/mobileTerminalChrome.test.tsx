@@ -93,8 +93,8 @@ describe("the phone's row", () => {
 
 describe("the phone's menu", () => {
   it("lists its rows in order, with the count and a row for each text with its own size", () => {
-    stored.set("ccdash.terminalSize", "80");
-    stored.set("ccdash.conversationSize", "110");
+    stored.set("ccdash.terminalTextSize", "80");
+    stored.set("ccdash.conversationTextSize", "110");
     const html: string = menu();
     const order: number[] = [
       "Terminal text",
@@ -123,7 +123,7 @@ describe("the phone's menu", () => {
     expect(menu({ restartPending: true })).toMatch(/disabled="" title="[^"]+"[^>]*>(?:<svg.*?<\/svg>)?Restart/s);
   });
 
-  it("counts an old px zoom of the terminal from the phone's 12 px", () => {
+  it("turns an old px zoom of the terminal into a step", () => {
     stored.set("ccdash.fontSize", "14");
     expect(menu()).toContain("120%, reset terminal text size");
   });
