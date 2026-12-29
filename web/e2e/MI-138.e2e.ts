@@ -216,13 +216,16 @@ for (const theme of THEMES) {
     });
   }
 
-  test(`820x1180, ${theme}: the desktop bar and your messages at the left`, async ({ page }) => {
+  test(`820x1180, ${theme}: the desktop bar and your messages at the right`, async ({ page }) => {
     await open(page, { width: 820, height: 1180, theme });
     await scrollTo(page, 0);
     await expect(row(page)).toHaveCount(0);
-    await expect(own(page)).toHaveCSS("border-left-width", "3px");
-    expect((await rect(own(page).getByText("You", { exact: true }))).width).toBeGreaterThan(1);
-    expect((await rect(own(page))).x).toBeCloseTo((await rect(log(page).locator("h2.sr-only").locator(".."))).x, 0);
+    await expect(own(page)).toHaveCSS("border-left-width", "0px");
+    expect((await rect(own(page).getByText("You", { exact: true }))).width).toBeLessThanOrEqual(1);
+    const bubble = await rect(own(page));
+    const column = await rect(log(page).locator("h2.sr-only").locator(".."));
+    expect(bubble.width).toBeLessThanOrEqual(column.width * 0.84 + 1);
+    expect(bubble.x + bubble.width).toBeCloseTo(column.x + column.width, 0);
     expect(await log(page).evaluate((node) => node.clientHeight)).toBeGreaterThanOrEqual(700);
     await scrollBy(page, 200);
     await expect(page.getByRole("banner")).toBeInViewport();

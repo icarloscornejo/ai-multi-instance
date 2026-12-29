@@ -123,14 +123,14 @@ const PROVIDERS = [
 ];
 
 describe("Thread", () => {
-  it("puts the person's message in a bubble on phones only, still naming them", () => {
+  it("puts the person's message in a bubble at every width, named for screen readers only", () => {
     const html: string = render([say("user", "hello"), say("assistant", "hi")]);
     const [own, agent] = html.match(/<article[^>]*>/g)!;
-    expect(own).toContain("max-md:ml-auto");
-    expect(own).toContain("max-md:max-w-[84%]");
-    expect(own).toContain("border-l-[3px]");
-    expect(agent).not.toContain("max-md:max-w");
-    expect(html).toMatch(/<p class="[^"]*max-md:sr-only[^"]*">You<\/p>/);
+    expect(own).toContain("ml-auto");
+    expect(own).toContain("max-w-[84%]");
+    expect(own).not.toMatch(/max-md:|border-l/);
+    expect(agent).not.toContain("max-w");
+    expect(html).toContain('<p class="sr-only">You</p>');
   });
 
   it("tells user, agent, tool and error apart for $agent (every row)", () => eachRow(PROVIDERS, ({ agent, events }) => {
@@ -465,13 +465,37 @@ describe("groups and turns", () => {
     expect(unknown).not.toContain("Done");
   });
 
-  it("opens the running action with its full text, not the one before", () => {
+  it("shows the running action as one closed row, before and after its result", () => {
     const events = [call("a", "Bash", { tool: "command", summary: "ls" }), result("a", "success"), call("b", "Bash", { tool: "command", summary: "npm test -- --all" })];
     const [before, running] = rows(render(events, "Claude", "running"));
     expect(isOpen(before)).toBe(false);
-    expect(isOpen(running)).toBe(true);
-    expect(running).toContain("npm test -- --all</pre>");
+    expect(isOpen(running)).toBe(false);
+    for (const part of ["<svg", "Command", "npm test -- --all", "Running"]) expect(running).toContain(part);
+    expect(running).not.toContain("<pre");
+    const [, done] = rows(render([...events, result("b", "success", "ok")], "Claude", "running"));
+    expect(isOpen(done)).toBe(false);
   });
+
+  it("keeps the running row outside the closed group, its icon on the line", () => {
+    const events = [...reads("success", "success"), call("c", "Read", { tool: "read", summary: "c.ts" })];
+    const html: string = render(events, "Claude", "running");
+    expect(groupButtons(html)[0]).toContain('aria-expanded="false"');
+    const running: string = rows(html).at(-1)!;
+    expect(running).toContain("c.ts");
+    expect(running).toContain("data-rail");
+    const before: string = html.slice(0, html.lastIndexOf("<details"));
+    expect(before.slice(before.lastIndexOf("<div"))).not.toContain("hidden");
+  });
+
+  it("shows a pending question whole, and closes it once it has its result (<row>)", () =>
+    eachRow(["AskUserQuestion", "request_user_input"], (name) => {
+      const asked = call("q", name, { summary: "Which color?\nRed or blue?" });
+      const [open] = rows(render([asked], "Claude", "waiting"));
+      expect(isOpen(open)).toBe(true);
+      expect(open).toContain("Red or blue?</pre>");
+      const [answered] = rows(render([asked, result("q", "success", "ok")], "Claude", "running"));
+      expect(isOpen(answered)).toBe(false);
+    }));
 
   it("folds the groups and the plan when the turn ends or is interrupted, keeping what was said", () => {
     const events = [say("user", "Go"), say("assistant", "On it."), plan("p", ["in_progress"]), ...reads("success", "success"), say("assistant", "Answer.")];
@@ -489,7 +513,7 @@ describe("groups and turns", () => {
     const [old, next] = rows(render(events, "Claude", "running"));
     expect(isOpen(old)).toBe(false);
     expect(old).not.toContain("Running");
-    expect(isOpen(next)).toBe(true);
+    expect(isOpen(next)).toBe(false);
     expect(next).toContain("Running");
   });
 

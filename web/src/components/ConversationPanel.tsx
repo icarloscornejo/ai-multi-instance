@@ -32,7 +32,7 @@ function LocalRow({ conversationKey, message }: { conversationKey: string; messa
   const failed: boolean = phase === "failed";
   return (
     <article aria-label="You" className={`${OWN_MESSAGE} text-[15px] leading-[1.55] text-txt-primary`}>
-      <p className="text-[13px] font-[650] text-txt-secondary max-md:sr-only">You</p>
+      <p className="sr-only">You</p>
       {failed && <p className="text-[13px] text-diff-removed">{`Failed: ${detail ?? "it was not typed."}`}</p>}
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
         {message.text || `${files.length} image${files.length === 1 ? "" : "s"}`}

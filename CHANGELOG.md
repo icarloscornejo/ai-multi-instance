@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- MI-143: on desktop your messages are a bubble at the right of the conversation, as on a phone. A command or any other action stays closed while it runs; it opens only when you open it, and stays as you left it. A question waiting for its answer still shows whole.
 - MI-142: the text size controls say which text they change. A phone's menu has a row for Terminal text and one for Conversation text (only the first without a Conversation), and the desktop bar names the open tab's in its label and tooltip, and on screen when the bar is at least 900 px wide.
 - MI-138: a phone has one 49 px row (Back, the session with its state, icon tabs and a menu) that hides while you read a conversation; the message box is one line until you type; your messages are a bubble at the right. The text sizes, Needs you, Switch session, Settings, Restart and Close session are in the menu; rename, Ctrl+C and Detach are in Details.
 - MI-139: Details is shorter: model and effort in one line, an orchestrator's drivers with their children, a child's ticket stage, limits, cost, folder and branch, and Advanced (provider, command, GitHub updates) closed. External data is no longer drawn; the pending question of a session without a parent keeps its buttons above the sections. The side panel of a child shows the same Details.

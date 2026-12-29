@@ -232,7 +232,7 @@ function Arrival({ id, eventIds, ...div }: { id: string; eventIds: (string | und
   return <div ref={ref} {...div} />;
 }
 
-// The end of a turn starts afresh: what was chosen while it ran no longer applies.
+// Only a plan starts afresh at the end of the turn: what was chosen while it ran no longer applies.
 const foldKey = (state: TurnState, key: string): string => `${state === "ended" ? "after" : "during"}:${key}`;
 
 const onClickFold =
@@ -243,13 +243,15 @@ const onClickFold =
   };
 
 const muted = (text: string): ReactNode => <p className="break-words text-[13px] text-txt-secondary">{text}</p>;
-// The person's message: at the left on desktop, a bubble at the right on a phone.
-export const OWN_MESSAGE: string =
-  "min-w-0 border-l-[3px] border-line2 py-[2px] pl-[16px] pr-[14px] max-md:ml-auto max-md:w-fit max-md:max-w-[84%] max-md:rounded-[18px] max-md:rounded-br-[5px] max-md:border-l-0 max-md:bg-panel3 max-md:px-[14px] max-md:py-[9px]";
+// The person's message: a bubble at the right of the conversation column.
+export const OWN_MESSAGE: string = "ml-auto w-fit min-w-0 max-w-[84%] rounded-[18px] rounded-br-[5px] bg-panel3 px-[14px] py-[9px]";
 
-const caption = (text: string, hiding: string = ""): ReactNode => (
-  <p className={`text-[13px] font-[650] text-txt-secondary ${hiding}`}>{text}</p>
-);
+const caption = (text: string): ReactNode => <p className="text-[13px] font-[650] text-txt-secondary">{text}</p>;
+
+// A pending question is not an action: with no card, its row is the only place with the whole question.
+const QUESTIONS: ReadonlySet<string> = new Set(["AskUserQuestion", "request_user_input"]);
+// The mark of a row that was in a group when the person closed (false) or opened (true) it.
+const shut = (key: string): string => `shut:${key}`;
 
 function Content({ event }: { event: ConversationEvent }): ReactNode {
   const { fresh } = useContext(ArrivalContext);
@@ -385,9 +387,13 @@ function Group({ group, state, current, top }: { group: ActionGroup; state: Turn
   const { choices, onFold } = useContext(FoldContext);
   const settled: Action[] = group.actions.filter(({ key }) => !current.has(key));
   const grouped: boolean = settled.length > 1;
-  const id: string = foldKey(state, group.key);
-  // A row opened by hand opens the group it falls into, unless the person closed that group.
-  const open: boolean = choices.get(id) ?? settled.some(({ key }) => choices.get(foldKey(state, key)) === true);
+  const id: string = group.key;
+  // A row opened by hand opens the group it falls into, unless it was in it when the person closed it.
+  const open: boolean = choices.get(id) === true || settled.some(({ key }) => choices.get(key) === true && choices.get(shut(key)) !== false);
+  const toggle = (): void => {
+    for (const { key } of settled) onFold(shut(key), !open);
+    onFold(id, !open);
+  };
   // The scroll holds its place by what is really on screen (useThreadScroll).
   const anchor = (visible: boolean): "" | undefined => (top && visible ? "" : undefined);
   const failed: number = settled.filter((action) => outcomeOf(action, state) === "error").length;
@@ -395,7 +401,7 @@ function Group({ group, state, current, top }: { group: ActionGroup; state: Turn
   return (
     <div data-group="">
       {grouped && (
-        <button type="button" data-item={anchor(!open)} aria-expanded={open} onClick={() => onFold(id, !open)} className={`${SUMMARY} ${ROW_FONT}`}>
+        <button type="button" data-item={anchor(!open)} aria-expanded={open} onClick={toggle} className={`${SUMMARY} ${ROW_FONT}`}>
           <Icon name={settled[0].call?.tool ?? "unknown"} rail />
           <span className="min-w-0 font-[650] text-txt-primary">{groupTitle(settled)}</span>
           <span className="flex-1" />
@@ -406,7 +412,7 @@ function Group({ group, state, current, top }: { group: ActionGroup; state: Turn
       )}
       {group.actions.map((action) => {
         const working: boolean = current.has(action.key);
-        const key: string = foldKey(state, action.key);
+        const asking: boolean = working && action.result === undefined && QUESTIONS.has(action.call?.name ?? "");
         return (
           <Arrival
             key={action.key}
@@ -420,10 +426,11 @@ function Group({ group, state, current, top }: { group: ActionGroup; state: Turn
               call={action.call}
               result={action.result}
               outcome={outcomeOf(action, state)}
-              rail={!grouped}
-              foldKey={key}
-              pin={grouped && open ? id : undefined}
-              open={choices.get(key) ?? working}
+              rail={!grouped || working}
+              foldKey={action.key}
+              // A press holds its open group open, or takes the row out of an earlier closure.
+              pin={grouped && open && !working ? id : shut(action.key)}
+              open={choices.get(action.key) ?? asking}
               onFold={onFold}
             />
             {/* A question's hook record says "Allowed", which is not what was answered. */}
@@ -526,7 +533,7 @@ export function Thread({ events, agent, status }: { events: ConversationEvent[];
           const state: TurnState = index === turns.length - 1 && !turn.interrupted ? turnState(status) : "ended";
           return turn.user ? (
             <article aria-label="You" key={keys[index]} className={OWN_MESSAGE}>
-              {caption("You", "max-md:sr-only")}
+              <p className="sr-only">You</p>
               <Rows rows={turn.rows} state={state} top />
             </article>
           ) : (

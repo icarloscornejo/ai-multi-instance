@@ -262,7 +262,7 @@ interface RowProps extends ToolProps {
   open: boolean;
   rail: boolean;
   foldKey: string;
-  // The group to hold open while this row is toggled inside it.
+  // Also set true by a press on this row: its open group, or its way out of an earlier closure.
   pin?: string;
   onFold: (key: string, open: boolean, pin?: string) => void;
 }
@@ -278,7 +278,7 @@ export const Tool = memo(function Tool({ call, result, outcome, open, rail, fold
   const failed: string = result?.status === "error" ? "font-[650] text-diff-removed" : "";
   const recorded: boolean = Boolean(call?.summary || result?.output || changes.length > 0 || result?.status === "error");
   const more: string = `View full ${changes.length > 0 ? "diff" : result?.output ? "output" : "input"}`;
-  // The one at work, held open, stands out from the line it hangs on.
+  // An open row still at work stands out from the line it hangs on.
   const live: boolean = open && (outcome === "running" || outcome === "open");
   return (
     <details open={open} className={`text-[13px] ${live ? "rounded-r-sm border-l-2 border-status-info bg-panel px-[12px] pb-[8px]" : ""}`}>

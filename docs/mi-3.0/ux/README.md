@@ -22,7 +22,7 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype dra
 
 ## Tool rows
 
-- One line per action: icon, what it did, result, chevron. Settled actions are collapsed; the one at work is open.
+- One line per action: icon, what it did, result, chevron. Every action is closed, the one at work too, which stays on screen outside its group; it opens only when you open it and stays as you left it. A question waiting for its answer is the exception: it shows whole.
 - Adjacent actions of a kind fold into a group. The plan and each subagent have their own block, and an answered question reads as an answer.
 - A native `<details>`, so click, Enter and Space toggle it. 44 px tall on phones.
 - The detail is mounted only when the row is opened: a preview at most 140 px tall that scrolls inside without dragging the thread, then "View full output" (or diff, or input).
@@ -33,7 +33,7 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype dra
 
 - Thread column and message box share one width, centered: 820 px by default, dragged by either edge on desktop from 360 px to the free space. Text size 70 to 120% scales the whole view. 20 px side padding, 14 px on phones.
 - Text 15 px with line height 1.55; 24 px between turns, 10 px between the rows of an agent's turn.
-- On desktop your messages have a left border and "You". On phones they are a bubble at the right, at most 84% wide, with "You" for screen readers only. The agent's text has no box and hangs on a timeline under its name.
+- Your messages are a bubble at the right of the column, at most 84% of its width, with "You" for screen readers only. The agent's text has no box and hangs on a timeline under its name.
 - A phone has one row of 49 px: Back, the session name with the icon of its state, the icon tabs and the menu. In Conversation it lies over the thread and leaves while you read down; a small move up, reaching the start, the menu or a dialog, or focus on the row brings it back. In Terminal and Details it stays.
 - Small text uses the secondary text color; the dim one misses AA contrast in light.
 

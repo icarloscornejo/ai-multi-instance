@@ -118,11 +118,11 @@ test("keeps what was opened by hand through updates, late results and older page
   });
   const { log, send } = thread;
   const opened: Locator = row(log, "src/c.ts");
+  await expect(opened).not.toHaveAttribute("open");
+  await opened.locator("summary").click();
   await expect(opened).toHaveAttribute("open", "");
 
   send({ kind: "tool_call", callId: "d", name: "read", tool: "read", summary: "src/d.ts" });
-  await expect(opened).not.toHaveAttribute("open");
-  await opened.locator("summary").click();
   await expect(opened).toHaveAttribute("open", "");
 
   send({ kind: "tool_result", callId: "d", status: "success" });
@@ -132,8 +132,8 @@ test("keeps what was opened by hand through updates, late results and older page
   await expect(group).toHaveText(/Read 2 files/);
   await expect(group).toHaveAttribute("aria-expanded", "true");
   await expect(opened).toHaveAttribute("open", "");
-  await expect(row(log, "src/e.ts")).toHaveAttribute("open", "");
-  await expect(row(log, "src/f.ts")).toHaveAttribute("open", "");
+  await expect(row(log, "src/e.ts")).not.toHaveAttribute("open");
+  await expect(row(log, "src/f.ts")).not.toHaveAttribute("open");
 
   // Closing the row that opened the group leaves the group open.
   await opened.locator("summary").click();
@@ -156,10 +156,9 @@ test("keeps what was opened by hand through updates, late results and older page
   await expect(opened).toHaveAttribute("open", "");
 
   send({ kind: "status", value: "interrupted" });
-  await expect(group).toHaveAttribute("aria-expanded", "false");
   await expect(group).toHaveText(/Read 6 files/);
   await expect(group).toContainText("1 unknown");
-  await group.click();
+  // The person opened it: the end of the turn leaves it open.
   await expect(group).toHaveAttribute("aria-expanded", "true");
   await expect(opened).toBeVisible();
 });
@@ -182,14 +181,21 @@ test("holds the place when an older page folds the row being read", async ({ pag
 test("holds the place when the end of the turn folds what is above", async ({ page }) => {
   const thread = await openThread(page, {
     status: "running",
-    events: [call("c", "command", "npm test"), result("c", "success", { output: lines(40) }), say("assistant", paragraphs(40))],
+    events: [
+      event({
+        kind: "plan",
+        itemId: "p",
+        items: Array.from({ length: 20 }, (_, index) => ({ id: `s${index}`, text: `Step ${index}`, state: index === 0 ? "in_progress" : "pending" })),
+      }),
+      say("assistant", paragraphs(40)),
+    ],
   });
   const answer: Locator = thread.log.getByText("Paragraph 40 of the answer.");
   await thread.log.evaluate((node) => void (node.scrollTop = node.scrollHeight - node.clientHeight - 150));
   await expect(page.getByRole("button", { name: "Latest" })).toBeVisible();
   const before: number = await top(answer);
   thread.send({ kind: "status", source: "hook", value: "idle" });
-  await expect(row(thread.log, "npm test")).not.toHaveAttribute("open");
+  await expect(thread.log.locator("[data-plan]")).not.toHaveAttribute("open");
   expect(Math.abs((await top(answer)) - before)).toBeLessThanOrEqual(1);
 });
 
@@ -242,7 +248,7 @@ for (const { width, height } of [
 
 test("a long turn at work at 1440x900", async ({ page }) => {
   const { log } = await openThread(page, { status: "running", events: [...longTurn(), call("c3", "command", "npm run build")] });
-  await expect(row(log, "npm run build")).toHaveAttribute("open", "");
+  await expect(row(log, "npm run build")).not.toHaveAttribute("open");
   await toTop(log);
   await expect(log).toHaveScreenshot("working-1440x900-light.png");
 });

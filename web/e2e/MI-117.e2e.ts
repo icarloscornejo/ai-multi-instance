@@ -135,7 +135,7 @@ test("a 50,000 line output opens without freezing, and copies or selects exactly
   });
 
   const long: Locator = row(page, "cat build.log");
-  // The last action of a running turn is already open.
+  await long.locator("summary").click();
   await expect(long).toHaveAttribute("open", "");
   await long.getByRole("button", { name: "View full output: Command" }).click();
   const dialog: Locator = page.getByRole("dialog", { name: "Command" });

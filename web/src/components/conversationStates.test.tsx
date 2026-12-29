@@ -603,9 +603,9 @@ const returned = (id: string, seq: number, callId: string, extra: object = {}): 
   ...extra,
 });
 
-const reactHandlers = (node: FakeElement): Record<string, () => void> => {
+const reactHandlers = (node: FakeElement): Record<string, (event?: unknown) => void> => {
   const key: string = Object.keys(node).find((each) => each.startsWith("__reactProps$"))!;
-  return (node as unknown as Record<string, Record<string, () => void>>)[key];
+  return (node as unknown as Record<string, Record<string, (event?: unknown) => void>>)[key];
 };
 const logOf = (panel: Panel): FakeElement => panel.all().find((each) => each.getAttribute("role") === "log")!;
 // A thread 1000 px tall in a box of 400: the end is a scrollTop of 600.
@@ -665,12 +665,111 @@ describe("what the phone needs", () => {
     expect(panel.named("Send")).toHaveLength(1);
   });
 
-  it("draws an unsent message as the same bubble, keeping its own text size", async () => {
+  it("draws an unsent and a failed message as the same bubble, keeping its own text size", async () => {
     const panel = await running("phone-local", { turn: undefined }, { status: "idle" });
     await write(panel, "not there yet");
-    const row: FakeElement = panel.all().filter((each) => each.tagName === "ARTICLE" && each.textContent.includes("not there yet")).at(-1)!;
-    expect(row.getAttribute("class")).toContain("max-md:max-w-[84%]");
-    expect(row.getAttribute("class")).toContain("text-[15px]");
+    const bubble = (): FakeElement => panel.all().filter((each) => each.tagName === "ARTICLE" && each.textContent.includes("not there yet")).at(-1)!;
+    expect(bubble().getAttribute("class")).toContain("max-w-[84%]");
+    expect(bubble().getAttribute("class")).not.toContain("max-md:");
+    expect(bubble().getAttribute("class")).toContain("text-[15px]");
+    expect(elements(bubble()).find((each) => each.textContent === "You")!.getAttribute("class")).toBe("sr-only");
+    await sends.at(-1)!.answer(receipt("failed", "send_failed"));
+    for (const part of ["Failed", "Retry", "Edit", "Delete"]) expect(bubble().textContent).toContain(part);
+  });
+});
+
+// Settled reads "a" and "b", and "c" at work.
+const atWork = async (id: string) => {
+  const events = [
+    said(id, "u1", -90, "Go"),
+    called(id, 1, "a"),
+    returned(id, 2, "a"),
+    called(id, 3, "b"),
+    returned(id, 4, "b"),
+    called(id, 5, "c"),
+  ];
+  const panel = await running(id, {}, { events });
+  let seq = 1;
+  const rowsNow = (): FakeElement[] => panel.all().filter((each) => each.tagName === "DETAILS");
+  const press = async (node: FakeElement): Promise<void> => {
+    await act(async () => reactHandlers(node).onClick({ preventDefault() {} }));
+  };
+  const group = (): FakeElement => panel.all().find((each) => each.tagName === "BUTTON" && each.getAttribute("aria-expanded") !== null)!;
+  return {
+    give: async (event: (seq: number) => object): Promise<void> => change(id, ++seq, event(100 + seq)),
+    isOpen: (index: number): boolean => rowsNow()[index].getAttribute("open") !== null,
+    isHidden: (index: number): boolean => (rowsNow()[index].parentNode as FakeElement).getAttribute("hidden") !== null,
+    toggle: (index: number): Promise<void> => press(elements(rowsNow()[index]).find((each) => each.tagName === "SUMMARY")!),
+    toggleGroup: (): Promise<void> => press(group()),
+    expanded: (): boolean => group().getAttribute("aria-expanded") === "true",
+    status: async (value: string): Promise<void> => statusEvent(id, ++seq, value),
+  };
+};
+type AtWork = Awaited<ReturnType<typeof atWork>>;
+const finish = (id: string, callId: string) => (seq: number): object => returned(id, seq, callId);
+const start = (id: string, callId: string) => (seq: number): object => called(id, seq, callId);
+
+describe("rows stay as the person left them", () => {
+  it("keeps an opened row open through its result, the group and the end of the turn", async () => {
+    const view: AtWork = await atWork("kept-open");
+    expect(view.isOpen(2)).toBe(false);
+    await view.toggle(2);
+    await view.give(finish("kept-open", "c"));
+    expect(view.isOpen(2)).toBe(true);
+    await view.give(start("kept-open", "d"));
+    expect([view.isOpen(2), view.isHidden(2), view.expanded()]).toEqual([true, false, true]);
+    await view.status("idle");
+    expect([view.isOpen(2), view.isHidden(2), view.expanded()]).toEqual([true, false, true]);
+  });
+
+  it("keeps a closed row closed", async () => {
+    const view: AtWork = await atWork("kept-closed");
+    await view.toggle(2);
+    await view.toggle(2);
+    await view.give(finish("kept-closed", "c"));
+    await view.give(start("kept-closed", "d"));
+    await view.status("idle");
+    expect([view.isOpen(2), view.expanded()]).toEqual([false, false]);
+  });
+
+  it.each(["after", "before"])("shows a row opened by hand %s the group was closed, which can close again", async (order) => {
+    const id = `shut-${order}`;
+    const view: AtWork = await atWork(id);
+    // The running row is outside the group, so closing the group does not cover it in either order.
+    if (order === "before") await view.toggle(2);
+    await view.toggleGroup();
+    await view.toggleGroup();
+    if (order === "after") await view.toggle(2);
+    await view.give(finish(id, "c"));
+    await view.give(start(id, "d"));
+    expect([view.isOpen(2), view.isHidden(2), view.expanded()]).toEqual([true, false, true]);
+    await view.toggleGroup();
+    expect(view.isHidden(2)).toBe(true);
+    await view.give(finish(id, "d"));
+    await view.give(start(id, "e"));
+    expect(view.expanded()).toBe(false);
+  });
+
+  it("shows a row that left a closed group and was opened by hand, when it is back", async () => {
+    const view: AtWork = await atWork("back");
+    await view.give(finish("back", "c"));
+    await view.status("idle");
+    await view.toggleGroup();
+    await view.toggleGroup();
+    await view.status("running");
+    await view.toggle(2);
+    await view.give(start("back", "d"));
+    expect([view.isHidden(2), view.expanded()]).toEqual([false, true]);
+  });
+
+  it.each([false, true])("keeps the choice when an answered permission splits the group (reopened: %s)", async (reopened) => {
+    const id = `split-${reopened}`;
+    const view: AtWork = await atWork(id);
+    await view.toggle(0);
+    await view.toggleGroup();
+    if (reopened) await view.toggleGroup();
+    await view.give(() => ({ ...envelope(id, "allowed", 0), source: "hook", kind: "approval", requestId: "c", summary: "Allowed" }));
+    expect([view.expanded(), view.isHidden(0)]).toEqual([reopened, !reopened]);
   });
 });
 
