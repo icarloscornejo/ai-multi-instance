@@ -58,7 +58,7 @@ Colors, radii and fonts are the tokens of `web/src/index.css` (the prototype dra
 | loading | none | none | a skeleton, after 300 ms |
 | new conversation | on | none | the agent's mark, New conversation |
 | idle | on | none | the thread |
-| working | on, MI holds the message | Stop | Working, and for how long |
+| working | on, MI holds the message | Stop | Working, and for how long; a light goes around the box |
 | waiting for conversation | none | Open Terminal | Waiting for conversation |
 | read-only | none | Open Terminal | Conversation is read-only for this session, and why |
 | needs-input | editable, Send off | Open Terminal; the request card's answers when answering is on | the pending request |

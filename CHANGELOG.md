@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- MI-146: while a session works, a green light goes around its message box in Conversation. It stops when the agent ends, asks something or fails, or when the connection drops, and it stays still with reduced motion.
 - MI-145: 100% is now the comfortable text size of each screen. The terminal is drawn at 14 px on desktop and 10.8 px on a phone, Conversation on a phone is one step smaller, and each saved size becomes the step nearest to what was on screen.
 - MI-143: on desktop your messages are a bubble at the right of the conversation, as on a phone. A command or any other action stays closed while it runs; it opens only when you open it, and stays as you left it. A question waiting for its answer still shows whole.
 - MI-142: the text size controls say which text they change. A phone's menu has a row for Terminal text and one for Conversation text (only the first without a Conversation), and the desktop bar names the open tab's in its label and tooltip, and on screen when the bar is at least 900 px wide.

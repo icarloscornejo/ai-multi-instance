@@ -98,6 +98,10 @@ and network rules; requests carrying an orchestrator or conductor token are
 refused. What was tried against a real agent, and what is still open, is in
 [acceptance.md](docs/mi-3.0/acceptance.md).
 
+While the session works, a green light goes around the message box. It stops
+when the agent ends, asks something or fails, or when the connection drops. With
+reduced motion the border stays still.
+
 It is on by default. To turn it off, on the Mac (no restart, no agent is
 touched):
 

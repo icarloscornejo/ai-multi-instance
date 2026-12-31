@@ -31,6 +31,48 @@ const render = (attachments: "supported" | "unavailable", commands: "supported" 
     />,
   );
 
+const ring = (change: Partial<ConversationState>, wait?: "pending", turn?: string): boolean => {
+  vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+  return renderToStaticMarkup(
+    <ConversationComposer
+      instanceId="i"
+      state={{ ...state("unavailable", "unavailable"), ...change }}
+      wait={wait}
+      turn={turn}
+      onOpenTerminal={() => {}}
+      hideTerminal={false}
+      onResult={() => {}}
+      onWithdraw={() => {}}
+      onSent={() => {}}
+    />,
+  ).includes("data-working");
+};
+
+const TURN: string = "2026-01-01T00:00:00Z";
+
+describe("the working ring around the message box", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes around while the session works, an answered approval included", () => {
+    expect(ring({ status: "running" }, undefined, TURN)).toBe(true);
+    expect(ring({ status: "waiting" }, undefined, TURN)).toBe(true);
+  });
+
+  it.each<[string, Partial<ConversationState>, "pending"?, string?]>([
+    ["idle", { status: "idle" }],
+    ["asking", { status: "waiting" }, "pending", TURN],
+    ["running with a request open", { status: "running" }, "pending", TURN],
+    ["completed", { status: "completed" }],
+    ["failed", { status: "error" }],
+    ["interrupted", { status: "interrupted" }],
+    ["unknown", { status: "unknown" }],
+    ["disconnected", { status: "running", connection: "reconnecting" }, undefined, TURN],
+    ["stale", { status: "running", stale: true }, undefined, TURN],
+  ])("is off when %s", (_name, change, wait, turn) => {
+    expect(ring(change, wait, turn)).toBe(false);
+  });
+});
+
 describe("ConversationComposer", () => {
   afterEach(() => vi.unstubAllGlobals());
 

@@ -1,0 +1,84 @@
+/*!
+ * Copied from Tessera 0.2.0 (commit e87f208), src/ui/working.css.
+ * Do not edit: copy the new version.
+ *
+ * The angle and the stops of its light are adapted from border-beam by Jakub Antalik,
+ * https://github.com/Jakubantalik/Libraries.dev, folder packages/border-beam,
+ * commit 4287ad2256d13a53e707faed9528ad4903a9bb04.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 Jakub Antalik
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+/* The angle and the stops of the light come from border-beam (THIRD_PARTY.md). */
+@property --ui-working-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+/* No initial value, so without the keyframes the fallback colours the whole ring. */
+@property --ui-working-rest {
+  syntax: "*";
+  inherits: false;
+}
+/* A border and not a layer on top: it covers no focus ring and no menu. */
+.ui-working {
+  --ui-soft-bg: var(--ui-tint);
+  --ui-field-bg: var(--ui-fill);
+  border: var(--ui-working-width) solid transparent;
+  border-radius: var(--ui-radius);
+  background: var(--ui-sheet) padding-box;
+}
+/* Only the animation sets the rest of the ring apart, so without it the whole ring has the colour. */
+.ui-working[data-working] {
+  background:
+    linear-gradient(var(--ui-sheet), var(--ui-sheet)) padding-box,
+    conic-gradient(
+        from var(--ui-working-angle, 0deg),
+        var(--ui-working-rest, var(--ui-working)) 30%,
+        var(--ui-working) 52% 80%,
+        var(--ui-working-rest, var(--ui-working)) 95%
+      )
+      border-box;
+  animation: ui-working var(--ui-working-time) linear infinite;
+}
+/* After the shorthand above, which resets the play state. */
+.ui-working[data-paused] {
+  animation-play-state: paused;
+}
+@keyframes ui-working {
+  from {
+    --ui-working-rest: var(--ui-track);
+  }
+  to {
+    --ui-working-angle: 360deg;
+    --ui-working-rest: var(--ui-track);
+  }
+}
+.ui-working-text {
+  margin: 0;
+  padding: 8px 18px;
+  color: var(--ui-soft);
+  font-size: var(--ui-small);
+}
+.ui-working-text:empty {
+  padding: 0;
+}

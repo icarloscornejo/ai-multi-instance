@@ -563,7 +563,11 @@ export function ConversationComposer({ instanceId, state, wait, turn, onOpenTerm
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-end gap-[5px] rounded-[12px] border border-line2 bg-surface px-[10px] py-[9px] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-status-info">
+      <div className="relative isolate flex flex-wrap items-end gap-[5px] rounded-[12px] border border-line2 bg-surface px-[10px] py-[9px] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-status-info">
+        {/* A layer of its own, so the box keeps its size. */}
+        {running && wait === undefined && (
+          <span aria-hidden="true" data-working="" className="ui-working pointer-events-none absolute -inset-px -z-10" />
+        )}
         {files.length > 0 && (
           <ul aria-label="Attached images" className="flex w-full gap-[6px] overflow-x-auto">
             {files.map((file, index) => (

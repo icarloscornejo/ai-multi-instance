@@ -50,6 +50,13 @@ describe("V4 design tokens in index.css", () => {
     expect(css).toMatch(/\.rail-scroll :focus-visible \{\s*outline-offset: -2px;/);
   });
 
+  it("colours the working ring with theme tokens only", () => {
+    const block: string = /\n\.ui-working \{[^}]*\}/.exec(css)?.[0] ?? "";
+    for (const name of ["working", "track", "sheet"]) {
+      expect(block).toMatch(new RegExp(`--ui-${name}: var\\(--color-[a-z0-9-]+\\);`));
+    }
+  });
+
   it("disables non essential motion but keeps the spinners rotating", () => {
     const block: string = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
     expect(block).toContain("*:not(.spinner, .animate-spin)");

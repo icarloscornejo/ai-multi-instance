@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
+@import "./tessera-working.css";
 
 /* Sistema visual monocromatico (redisenio aprobado, ver
    ~/Downloads/ai-multi-instance-claude-code-handoff/CLAUDE_CODE_IMPLEMENTATION.md). Se
@@ -328,6 +329,16 @@ select {
 .spinner-on-accent {
   border-color: rgba(0, 0, 0, 0.25);
   border-top-color: var(--color-on-accent);
+}
+
+/* The ring around the message box while the agent works: tessera-working.css with MI's theme. */
+.ui-working {
+  --ui-working: var(--color-status-ok);
+  --ui-track: var(--color-raised-2);
+  --ui-sheet: var(--color-surface);
+  --ui-radius: var(--radius-md);
+  --ui-working-width: 2px;
+  --ui-working-time: 3s;
 }
 
 @keyframes shimmer {
