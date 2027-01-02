@@ -228,7 +228,9 @@ Text and Enter are refused while the agent is working or waits on a dialog,
 unless `raw` is true (the text rules and the session lock still apply);
 Escape goes through while it works. Text is one line, up to 4000 bytes, with no
 control characters and no trailing `;`. It is never logged or echoed back. Five
-wrong passwords from one address lock that address out for 15 minutes.
+wrong passwords from one address lock that address out for 15 minutes. 100 wrong
+passwords from all public addresses in that time, counted with the login, stop
+every public address except a device that logged in before.
 
 ## Screen tests
 

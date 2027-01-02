@@ -60,9 +60,11 @@ let port: number;
 
 function call(
   path: string,
-  options: { method?: "GET" | "POST"; authorization?: string; cookie?: string; body?: unknown; contentType?: string; raw?: string } = {}
+  options: { method?: "GET" | "POST"; authorization?: string; cookie?: string; body?: unknown; contentType?: string; raw?: string; clientIp?: string } = {}
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const headers: Record<string, string> = { host: "ai.local", "content-type": options.contentType ?? "application/json" };
+  // Cloudflare's header: present, the call is public and this is its address.
+  if (options.clientIp !== undefined) headers["cf-connecting-ip"] = options.clientIp;
   if (options.cookie !== undefined) headers.cookie = options.cookie;
   if (options.authorization !== undefined) headers.authorization = options.authorization;
   return new Promise((resolve, reject) => {
@@ -159,6 +161,44 @@ describe("script API", () => {
     expect((await call("/script/instances", { method: "GET", authorization: basic("wrong") })).status).toBe(429);
     // Locked even for the right password: a guess learns nothing.
     expect((await call("/script/instances", { method: "GET", authorization: basic(PASSWORD) })).status).toBe(429);
+  });
+
+  // 100 wrong passwords, five from each public address: the global limit of the login.
+  async function guessFromManyAddresses(paths: string[]): Promise<void> {
+    for (let address = 0; address < 20; address += 1) {
+      const path = paths[address % paths.length];
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await call(path, {
+          method: path === "/auth/login" ? "POST" : "GET",
+          clientIp: `203.0.113.${address}`,
+          authorization: path === "/auth/login" ? undefined : basic("wrong"),
+          body: { password: "wrong" },
+        });
+      }
+    }
+  }
+  const list = (clientIp?: string, password: string = PASSWORD, cookie?: string): Promise<{ status: number }> =>
+    call("/script/instances", { method: "GET", clientIp, authorization: basic(password), cookie });
+
+  it("stops guessing from many addresses at the login's global limit", async () => {
+    await guessFromManyAddresses(["/script/instances", "/auth/login"]);
+    expect((await list("198.51.100.1")).status).toBe(429);
+  });
+
+  it("counts the script failures for the login too", async () => {
+    await guessFromManyAddresses(["/script/instances"]);
+    const login = await call("/auth/login", { clientIp: "198.51.100.1", body: { password: PASSWORD } });
+    expect(login.status).toBe(429);
+  });
+
+  it("lets a device that logged in before, and a local script, past the global limit only", async () => {
+    const { TRUSTED_DEVICE_COOKIE_NAME, issueTrustedDeviceToken } = await import("./auth");
+    const cookie = `${TRUSTED_DEVICE_COOKIE_NAME}=${(await issueTrustedDeviceToken()).value}`;
+    await guessFromManyAddresses(["/script/instances"]);
+    expect((await list()).status).toBe(200);
+    expect((await list("198.51.100.1", PASSWORD, cookie)).status).toBe(200);
+    for (let attempt = 0; attempt < 5; attempt += 1) await list("198.51.100.1", "wrong", cookie);
+    expect((await list("198.51.100.1", PASSWORD, cookie)).status).toBe(429);
   });
 
   it("refuses a call with no login", async () => {

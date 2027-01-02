@@ -51,7 +51,9 @@ The architecture behind the [README](../README.md).
   login shell so each one inherits its normal credentials and environment. The
   dashboard's own password gate (`server/src/auth.ts`) is opt-in: it activates
   once a password is set (UI or `DASHBOARD_PASSWORD`), and protects both the
-  HTTP API and the WebSocket upgrade with a signed cookie.
+  HTTP API and the WebSocket upgrade with a signed cookie. The upgrade also
+  refuses a browser page that is not MI's own (403, one line with the origin in
+  the server log), password or not.
 - **Quick Tunnel** (`server/src/tunnel.ts`): manages the `cloudflared` child
   process, parses the assigned `*.trycloudflare.com` URL from its stderr log,
   and exposes start, stop and status to the Setup screen. It points cloudflared

@@ -738,6 +738,19 @@ function resolveHomePath(rawPath: string): string {
   return path.resolve(rawPath.trim().replace(/^~(?=\/|$)/, process.env.HOME ?? "~"));
 }
 
+// A device that logged in before is exempt from the GLOBAL failure ceiling only (its own five
+// failures still lock it, and the password is still required). Any error (a malformed cookie, an
+// unreadable secret) just means "not trusted"; it is logged with a fixed string because the error
+// message names the secret file.
+async function isTrustedDevice(request: Request): Promise<boolean> {
+  try {
+    return await verifyTrustedDeviceToken(readCookie(request.headers.cookie, TRUSTED_DEVICE_COOKIE_NAME));
+  } catch {
+    console.error("[auth] could not verify the trusted-device cookie, treating the device as untrusted");
+    return false;
+  }
+}
+
 // Registered before requireAuth below so the gate itself stays reachable
 // without a cookie; every route after this line is protected.
 apiRouter.post(
@@ -752,21 +765,11 @@ apiRouter.post(
     // learns nothing, not even from a correct guess.
     const isPublicRequest: boolean = !isLocalRequest(request);
     const clientKey: string = clientAddressOf(request);
-    // A device that logged in before is exempt from the GLOBAL ceiling only (its own five
-    // failures still lock it, and the password is still required). Resolved here, before the
-    // lock check, so nothing async sits between that check and recordFailedLogin below: parallel
-    // guesses from one address cannot all pass before the first failure is counted. Any error
-    // (a malformed cookie, an unreadable secret) just means "not trusted"; it is logged with a
-    // fixed string because the error message names the secret file.
-    let isTrustedDevice = false;
-    if (isPublicRequest) {
-      try {
-        isTrustedDevice = await verifyTrustedDeviceToken(readCookie(request.headers.cookie, TRUSTED_DEVICE_COOKIE_NAME));
-      } catch {
-        console.error("[auth] could not verify the trusted-device cookie, treating the device as untrusted");
-      }
-    }
-    if (isPublicRequest && isLoginLocked(clientKey, Date.now(), isTrustedDevice)) {
+    // Resolved before the lock check, so nothing async sits between that check and
+    // recordFailedLogin below: parallel guesses from one address cannot all pass before the first
+    // failure is counted.
+    const isTrusted: boolean = isPublicRequest && (await isTrustedDevice(request));
+    if (isPublicRequest && isLoginLocked(clientKey, Date.now(), isTrusted)) {
       response.status(429).json({ error: "Too many attempts, try again later." });
       return;
     }
@@ -868,7 +871,9 @@ apiRouter.use("/script", (request: Request, response: Response, next: NextFuncti
       return;
     }
     const clientKey = `script:${clientAddressOf(request)}`;
-    if (isLoginLocked(clientKey, Date.now(), true)) {
+    // The global ceiling as in the login: the home network and a device that logged in before are exempt.
+    const isExemptFromGlobal: boolean = isLocalRequest(request) || (await isTrustedDevice(request));
+    if (isLoginLocked(clientKey, Date.now(), isExemptFromGlobal)) {
       response.status(429).json({ error: "Too many attempts, try again later." });
       return;
     }
