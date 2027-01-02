@@ -3,6 +3,11 @@
 //
 // Opt-in, because it writes over 400 MB of synthetic transcripts, starts tmux and runs for minutes:
 //   RUN_CONVERSATION_BENCH=1 npx vitest run src/conversationBench.manual.test.ts
+//
+// Three sleeps are left and none waits for an event. Two are the load: the pace of the events, per
+// second (ADR-002 sets it for the live append and at the caps), and of the typing. The third, in the
+// slow consumer, is the deadline of a race that ends as soon as the socket closes. The latency and
+// memory of a real process have no unit test, so these tests stay.
 import { execFileSync, fork, type ChildProcess } from "node:child_process";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { cpus, tmpdir, totalmem } from "node:os";
@@ -95,8 +100,12 @@ async function closeAll(): Promise<void> {
 const stats = async (): Promise<{ rss: number; peakRss: number; ptys: number; watchers: number }> =>
   (await fetch(`http://${base}/stats`)).json() as never;
 
-// Appends `count` records to each transcript at `perSecond`, and returns each client's p95 from the
-// line written to the event received.
+// The server lets go of a conversation 30 s after its last client left; ADR-002 gives it 35 s.
+const released = (): Promise<void> =>
+  expect.poll(async () => (await stats()).watchers, { timeout: 35_000, interval: 500 }).toBe(0);
+
+// Appends `count` records to the transcripts of `ids` at `perSecond`, and returns the p95 of each
+// client, every one on one of those ids, from the line written to the event received.
 async function appendAndTime(ids: number[], clients: Client[], count: number, perSecond: number, bytes = 1024): Promise<number[]> {
   const written = new Map<string, number>();
   const started: number = performance.now();
@@ -108,17 +117,17 @@ async function appendAndTime(ids: number[], clients: Client[], count: number, pe
       appendFileSync(instances[id].transcript, record(mark, bytes));
     }
   }
-  await sleep(2000);
-  return clients.map((client) => {
-    const latencies: number[] = client.messages.flatMap(({ at, body }) => {
-      const mark: string | undefined = /live-\d+-\d+-/.exec(body.event?.text ?? "")?.[0];
-      const since: number | undefined = mark === undefined ? undefined : written.get(mark);
-      return since === undefined ? [] : [at - since];
-    });
-    // Every event written has to arrive: a lost or very late one is not left out of the p95.
-    expect(latencies).toHaveLength(count * ids.length);
-    return p95(latencies);
-  });
+  const latencies = (): number[][] =>
+    clients.map((client) =>
+      client.messages.flatMap(({ at, body }) => {
+        const mark: string | undefined = /live-\d+-\d+-/.exec(body.event?.text ?? "")?.[0];
+        const since: number | undefined = mark === undefined ? undefined : written.get(mark);
+        return since === undefined ? [] : [at - since];
+      })
+    );
+  // Every event written has to arrive: a lost or very late one is not left out of the p95.
+  await expect.poll(() => latencies().map((each) => each.length), { timeout: 2000 }).toEqual(clients.map(() => count));
+  return latencies().map(p95);
 }
 
 // A terminal on the pane of an instance, which runs `cat`: each key comes back.
@@ -132,8 +141,11 @@ async function attach(id = 0): Promise<{ socket: WebSocket; echo: () => Promise<
     waiting?.();
   });
   socket.on("close", () => open.delete(socket));
-  await new Promise((resolve, reject) => (socket.once("message", resolve), socket.once("error", reject)));
-  await sleep(500);
+  // The first escape sequence is tmux drawing the pane: from there on it takes keys.
+  await new Promise<void>((resolve, reject) => {
+    waiting = () => seen.includes("\x1b") && resolve();
+    socket.once("error", reject);
+  });
   let key = 0;
   return {
     socket,
@@ -262,7 +274,6 @@ describe.runIf(process.env.RUN_CONVERSATION_BENCH === "1")("conversation perform
   it("live append to one identity with 4 clients at 10 events/s", { timeout: 60_000 }, async () => {
     const clients: Client[] = Array.from({ length: 4 }, () => connect("i0"));
     await Promise.all(clients.map((client) => client.first));
-    await sleep(1500);
     const worst: number = Math.max(...(await appendAndTime([0], clients, 100, 10)));
     note("Live append, 4 clients, 10 events/s, on 100 MB", `p95 ${ms(worst)}`, "p95 1 s");
     await closeAll();
@@ -292,11 +303,11 @@ describe.runIf(process.env.RUN_CONVERSATION_BENCH === "1")("conversation perform
     }
     const [typing] = terminals;
     const quiet: number = await echoP95(typing.echo);
-    await sleep(31_000);
+    await released();
     const rest = await stats();
     const viewers: Client[] = [0, 1, 2, 0].map((id) => connect(`i${id}`));
     await Promise.all(viewers.map((client) => client.first));
-    const load = appendAndTime([0, 1, 2], [], 50, 5);
+    const load = appendAndTime([0, 1, 2], viewers, 50, 5);
     const busy: number = await echoP95(typing.echo);
     await load;
     const after = await stats();
@@ -315,7 +326,7 @@ describe.runIf(process.env.RUN_CONVERSATION_BENCH === "1")("conversation perform
     // Twenty instances exist; sixteen can be watched at once.
     const terminal = await attach();
     const quiet: number = await echoP95(terminal.echo);
-    await sleep(31_000);
+    await released();
     const rest = await stats();
     // One identity with 8 clients, 13 with 4, 2 with 2.
     const perIdentity: number[] = [8, ...Array<number>(13).fill(4), 2, 2];
@@ -332,7 +343,7 @@ describe.runIf(process.env.RUN_CONVERSATION_BENCH === "1")("conversation perform
     });
     note("A 65th socket", `HTTP ${refused}`, "503");
 
-    const load = appendAndTime(perIdentity.map((_, index) => index), [], 20, 1);
+    const load = appendAndTime(perIdentity.map((_, index) => index), clients, 20, 1);
     const busy: number = await echoP95(terminal.echo);
     await load;
     const { peakRss } = await stats();
@@ -364,7 +375,6 @@ describe.runIf(process.env.RUN_CONVERSATION_BENCH === "1")("conversation perform
   it("slow consumer: one of 4 clients stops reading", { timeout: 120_000 }, async () => {
     const clients: Client[] = Array.from({ length: 4 }, () => connect("i2"));
     await Promise.all(clients.map((client) => client.first));
-    await sleep(1500);
     const [slow, ...others] = clients;
     // Stops reading the TCP socket: the queue builds up in the server.
     (slow.socket as unknown as { _socket: { pause: () => void; resume: () => void } })._socket.pause();
@@ -384,13 +394,13 @@ describe.runIf(process.env.RUN_CONVERSATION_BENCH === "1")("conversation perform
     const client: Client = connect("i0");
     await client.first;
     await closeAll();
-    await sleep(35_000);
+    await released();
     const { watchers } = await stats();
     const held: number = execFileSync("lsof", ["-p", String(server.pid)])
       .toString()
       .split("\n")
       .filter((line) => line.endsWith(".jsonl")).length;
-    note("Release, after 35 s", `${watchers} watchers, ${held} transcript descriptors`, "0 and 0");
+    note("Release, within 35 s", `${watchers} watchers, ${held} transcript descriptors`, "0 and 0");
     expect([watchers, held]).toEqual([0, 0]);
   });
 });

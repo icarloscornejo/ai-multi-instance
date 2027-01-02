@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 const temporaryDirectories: string[] = [];
@@ -116,26 +116,31 @@ describe("Codex session watcher", () => {
     await t.writeRollout(sessionId, "/tmp/p");
     const claims = path.join(t.cacheRoot, "codex-claims");
     await fs.mkdir(claims, { recursive: true });
-    await fs.writeFile(path.join(claims, `${sessionId}.claim`), JSON.stringify({ instanceId: "other", paneJobPid: process.pid }));
-    // The only candidate is claimed by a live job: the watcher must keep waiting, so give it a
-    // short window and expect no snapshot.
-    // A different job that is alive (the test runner's parent), so the watcher neither exits
-    // for a dead job nor matches the claim's own pid.
-    const child = spawn(process.execPath, [t.script, "instance-a", "/tmp/p", String(Date.now() - 100), String(process.ppid)], { env: t.env, stdio: "ignore" });
-    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
-    // Negative check on a child process with no "waiting" signal: a short real wait is the
-    // documented exception to the no-sleep rule.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(child.exitCode).toBeNull();
-    child.kill();
-    await exited;
-    await expect(t.snapshot("instance-a")).rejects.toThrow();
-
-    // Owner gone (pid that cannot exist) -> a new job may take it.
-    await fs.writeFile(path.join(claims, `${sessionId}.claim`), JSON.stringify({ instanceId: "other", paneJobPid: 2147483000 }));
-    await runWatcher(t.script, t.env, "instance-a", "/tmp/p", Date.now() - 100, [String(process.pid)]);
+    const claim = path.join(claims, `${sessionId}.claim`);
+    await fs.writeFile(claim, JSON.stringify({ instanceId: "other", paneJobPid: process.pid }));
+    // Preloaded into the watcher: its first wait between looks means it refused the live claim.
+    // Only then it notes whether a snapshot exists and lets the owner die (a pid that cannot exist).
+    const hook = path.join(t.home, "first-wait.mjs");
+    const noted = path.join(t.home, "snapshot-at-first-wait");
+    const orphaned = JSON.stringify({ instanceId: "other", paneJobPid: 2147483000 });
+    await fs.writeFile(
+      hook,
+      `import { existsSync, writeFileSync } from "node:fs";
+const wait = globalThis.setTimeout;
+globalThis.setTimeout = (...args) => {
+  globalThis.setTimeout = wait;
+  writeFileSync(${JSON.stringify(noted)}, String(existsSync(${JSON.stringify(path.join(t.cacheRoot, "instance-a.json"))})));
+  writeFileSync(${JSON.stringify(claim)}, ${JSON.stringify(orphaned)});
+  return wait(...args);
+};
+`
+    );
+    const env = { ...t.env, NODE_OPTIONS: `--import=${pathToFileURL(hook).href}` };
+    // Another job that is alive (the test runner's parent), so the live claim is not the watcher's own.
+    await runWatcher(t.script, env, "instance-a", "/tmp/p", Date.now() - 100, [String(process.ppid)]);
+    expect(await fs.readFile(noted, "utf8")).toBe("false");
     expect((await t.snapshot("instance-a")).sessionId).toBe(sessionId);
-  }, 15_000);
+  }, 10_000);
 
   it("claims for a child only the rollout its pane holds open, and marks the snapshot", async () => {
     const t = await setup();
